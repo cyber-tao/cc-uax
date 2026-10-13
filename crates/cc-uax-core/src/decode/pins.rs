@@ -1,11 +1,10 @@
-use super::DecodedExport;
 use super::window::ExportSerialWindow;
+use super::{DecodedExport, read_object_guid_field};
 use crate::diagnostic::Diagnostic;
 use crate::package::Package;
 use crate::pin::{
-    PinSerCtx, UserDefinedPin, framework_pin_version, is_supported_framework_pin_version,
-    locate_legacy_pin_start, parse_node_pins_report, parse_object_guid_report,
-    parse_user_defined_pins_report,
+    PinParse, PinSerCtx, UserDefinedPin, framework_pin_version, is_supported_framework_pin_version,
+    locate_legacy_pin_start, parse_node_pins_report, parse_user_defined_pins_report,
 };
 use crate::property::ParseCtx;
 use crate::reader::Reader;
@@ -67,7 +66,24 @@ pub(super) fn decode_pins_for_export(
         let parsed = if pin_ctx.inline_pins() {
             parse_node_pins_report(reader, pin_end, ctx, pin_ctx, &path)
         } else {
-            parse_object_guid_report(reader, &path)
+            let start = reader.pos();
+            read_object_guid_field(reader, pin_end)
+                .map(|guid| PinParse {
+                    object_guid: guid
+                        .filter(|guid| !guid.is_zero())
+                        .map(|guid| guid.to_hex()),
+                    pins: Vec::new(),
+                })
+                .map_err(|error| {
+                    let failed_at = reader.pos();
+                    let _ = reader.seek(start);
+                    Diagnostic::warning(
+                        "pin_parse_failed",
+                        &path,
+                        format!("object GUID field failed: {error:#}"),
+                    )
+                    .with_offset(failed_at)
+                })
         }
         .map_err(|diagnostic| diagnostic.with_context(layout()))?;
         let mut user_defined_pins: Option<Vec<UserDefinedPin>> = None;

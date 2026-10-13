@@ -3,17 +3,20 @@ use crate::name::NameMap;
 use crate::object::{ObjectImport, PackageIndex};
 use crate::package::Package;
 use crate::reader::Reader;
-use crate::script::bytecode::{BytecodeContext, ScriptRefKind, TextLiteralLayout, disassemble};
+use crate::script::bytecode::{
+    BytecodeContext, ScriptRefKind, TextLiteralLayout, disassemble, layout_candidates,
+};
 use crate::script::expr_token::{
-    self, EX_EndFunctionParms, EX_EndOfScript, EX_FinalFunction, EX_IntConst, EX_LocalVariable,
-    EX_NameConst, EX_Nothing, EX_ObjectConst, EX_Return, EX_SoftObjectConst, EX_StringConst,
-    EX_SwitchValue, EX_TextConst, EX_UnicodeStringConst, EX_VectorConst,
+    self, EX_Context, EX_EndFunctionParms, EX_EndOfScript, EX_FinalFunction, EX_IntConst,
+    EX_IntOne, EX_Let, EX_LocalVariable, EX_NameConst, EX_Nothing, EX_ObjectConst, EX_Return,
+    EX_Self, EX_SoftObjectConst, EX_StringConst, EX_SwitchValue, EX_TextConst,
+    EX_UnicodeStringConst, EX_VectorConst,
 };
 use crate::script::field::{FieldContext, decode_property_list};
 use crate::script::{ScriptStructContext, decode_script_struct};
 use crate::version::{
     FCoreObjectVersion, FFortniteMainBranchObjectVersion, FFrameworkObjectVersion,
-    FReleaseObjectVersion, ue5,
+    FReleaseObjectVersion, ue4, ue5,
 };
 
 #[test]
@@ -86,6 +89,10 @@ fn bytecode_ctx<'a>(package: &'a Package, file_version_ue5: i32) -> BytecodeCont
         release_object_version: FReleaseObjectVersion::FFieldPathOwnerSerialization,
         fortnite_main_version: -1,
         text_literals: TextLiteralLayout::WithDevNotes,
+        layout: crate::script::bytecode::layout_candidates(
+            crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
+            FCoreObjectVersion::FProperties,
+        )[0],
     }
 }
 
@@ -629,4 +636,283 @@ fn a_generated_class_records_its_super_struct_index() {
         assert_eq!(decoded.super_struct_index, super_struct);
         assert!(decoded.super_struct.is_some());
     }
+}
+
+fn ue4_struct_ctx(package: &Package, file_version_ue4: i32) -> ScriptStructContext<'_> {
+    ScriptStructContext {
+        file_version_ue4,
+        ..editor_struct_ctx(package)
+    }
+}
+
+fn empty_struct_block(data: &mut Vec<u8>) {
+    push_i32(data, 0); // SuperStruct
+    push_i32(data, 0); // Children count
+    push_i32(data, 0); // ChildProperties count
+    push_i32(data, 0); // BytecodeBufferSize
+    push_i32(data, 0); // SerializedScriptSize
+}
+
+#[test]
+fn the_event_graph_pair_of_a_function_follows_its_ue4_version() {
+    let package = package();
+    for (ue4, has_pair) in [
+        (
+            ue4::VER_UE4_SERIALIZE_BLUEPRINT_EVENTGRAPH_FASTCALLS_IN_UFUNCTION - 1,
+            false,
+        ),
+        (
+            ue4::VER_UE4_SERIALIZE_BLUEPRINT_EVENTGRAPH_FASTCALLS_IN_UFUNCTION,
+            true,
+        ),
+    ] {
+        let mut data = Vec::new();
+        empty_struct_block(&mut data);
+        push_u32(&mut data, 0); // FunctionFlags
+        if has_pair {
+            push_i32(&mut data, -1); // EventGraphFunction
+            push_i32(&mut data, 7); // EventGraphCallOffset
+        }
+        let mut reader = Reader::new(&data);
+        let decoded = decode_script_struct(
+            &mut reader,
+            data.len() as u64,
+            "/Script/CoreUObject.Function",
+            &ue4_struct_ctx(&package, ue4),
+        )
+        .unwrap_or_else(|error| panic!("{ue4}: {error:#}"));
+        let function = decoded.function.unwrap();
+        assert_eq!(decoded.end, data.len() as u64, "{ue4}");
+        assert_eq!(
+            function.event_graph_call_offset,
+            if has_pair { 7 } else { 0 }
+        );
+        assert_eq!(function.event_graph_function.is_some(), has_pair);
+    }
+}
+
+fn class_block(ue4: i32) -> Vec<u8> {
+    let mut data = Vec::new();
+    empty_struct_block(&mut data);
+    push_i32(&mut data, 0); // FuncMap count
+    push_u32(&mut data, 0); // ClassFlags
+    push_i32(&mut data, 0); // ClassWithin
+    push_raw_name(&mut data, 0); // ClassConfigName
+    let interfaces = |data: &mut Vec<u8>| {
+        push_i32(data, 1);
+        push_i32(data, -1); // interface class
+        push_i32(data, 0);
+        push_u32(data, 0);
+    };
+    if ue4 < ue4::VER_UE4_UCLASS_SERIALIZE_INTERFACES_AFTER_LINKING {
+        interfaces(&mut data);
+        push_i32(&mut data, 0); // ClassGeneratedBy
+    } else {
+        push_i32(&mut data, 0); // ClassGeneratedBy
+        interfaces(&mut data);
+    }
+    push_u32(&mut data, 0); // bDeprecatedForceScriptOrder
+    push_raw_name(&mut data, 0); // reserved name
+    if ue4 >= ue4::VER_UE4_ADD_COOKED_TO_UCLASS {
+        push_u32(&mut data, 0); // bCooked
+    }
+    push_i32(&mut data, -1); // ClassDefaultObject
+    data
+}
+
+#[test]
+fn class_interfaces_and_the_cooked_flag_follow_their_ue4_versions() {
+    let package = package();
+    for ue4 in [
+        ue4::VER_UE4_ADD_COOKED_TO_UCLASS - 1,
+        ue4::VER_UE4_ADD_COOKED_TO_UCLASS,
+        ue4::VER_UE4_UCLASS_SERIALIZE_INTERFACES_AFTER_LINKING - 1,
+        ue4::VER_UE4_UCLASS_SERIALIZE_INTERFACES_AFTER_LINKING,
+    ] {
+        let data = class_block(ue4);
+        let mut reader = Reader::new(&data);
+        let decoded = decode_script_struct(
+            &mut reader,
+            data.len() as u64,
+            "/Script/Engine.BlueprintGeneratedClass",
+            &ue4_struct_ctx(&package, ue4),
+        )
+        .unwrap_or_else(|error| panic!("{ue4}: {error:#}"));
+        let class = decoded.class.unwrap();
+        assert_eq!(decoded.end, data.len() as u64, "{ue4}");
+        assert_eq!(class.interfaces, ["/Game/Fx/NS_Spark"], "{ue4}");
+        assert!(class.class_generated_by.is_none(), "{ue4}");
+        assert_eq!(
+            class.default_object.as_deref(),
+            Some("/Game/Fx/NS_Spark"),
+            "{ue4}"
+        );
+    }
+}
+
+#[test]
+fn field_flags_are_absent_only_from_a_filter_editor_only_package_saved_by_5_8() {
+    for (minor, has_flags) in [(7, true), (8, false)] {
+        let mut package = package();
+        package.summary.engine_version.major = 5;
+        package.summary.engine_version.minor = minor;
+        let ctx = FieldContext {
+            package: &package,
+            filter_editor_only: true,
+        };
+        let mut data = Vec::new();
+        push_i32(&mut data, 1);
+        push_raw_name(&mut data, 6); // IntProperty
+        push_raw_name(&mut data, 2); // Target
+        if has_flags {
+            push_u32(&mut data, 0);
+        }
+        push_u32(&mut data, 0); // bHasMetaData
+        push_i32(&mut data, 1); // ArrayDim
+        push_i32(&mut data, 4); // ElementSize
+        push_u64(&mut data, 0);
+        push_u16(&mut data, 0);
+        push_raw_name(&mut data, 0);
+        data.push(0);
+        let mut reader = Reader::new(&data);
+        let fields = decode_property_list(&mut reader, data.len() as u64, &ctx)
+            .unwrap_or_else(|error| panic!("5.{minor}: {error:#}"));
+        assert_eq!(fields[0].name, "Target");
+        assert_eq!(reader.pos(), data.len() as u64, "5.{minor}");
+    }
+}
+
+fn layout_ctx<'a>(
+    package: &'a Package,
+    file_version_ue4: i32,
+    core_object_version: i32,
+) -> BytecodeContext<'a> {
+    BytecodeContext {
+        layout: layout_candidates(file_version_ue4, core_object_version)[0],
+        ..bytecode_ctx(package, 0)
+    }
+}
+
+#[test]
+fn a_uproperty_pointer_is_an_object_index_below_fproperties() {
+    let package = package();
+    let mut script = vec![EX_Let];
+    push_i32(&mut script, -1); // UProperty*
+    script.push(EX_LocalVariable);
+    push_i32(&mut script, -1);
+    script.push(EX_IntConst);
+    push_i32(&mut script, 5);
+    script.push(EX_EndOfScript);
+    let ctx = layout_ctx(
+        &package,
+        ue4::VER_UE4_AUTOMATIC_VERSION,
+        FCoreObjectVersion::FProperties - 1,
+    );
+    let summary = run_with(&script, &ctx);
+    assert_eq!(summary.expressions, 4);
+    // 1 + 8 | 1 + 8 | 1 + 4 | 1
+    assert_eq!(summary.icode, 24);
+    assert_eq!(script.len(), 1 + 4 + 1 + 4 + 1 + 4 + 1);
+}
+
+#[test]
+fn a_4_8_stream_has_no_let_property_and_a_context_type_byte() {
+    let package = package();
+    let latest_4_8 = release_ue4_latest((4, 8));
+    let mut script = vec![EX_Let];
+    script.push(EX_LocalVariable);
+    push_i32(&mut script, -1);
+    script.push(EX_IntConst);
+    push_i32(&mut script, 1);
+    script.push(EX_Context);
+    script.push(EX_Self);
+    push_u32(&mut script, 0); // code skip
+    push_i32(&mut script, -1); // r-value property
+    script.push(0x20); // r-value property type
+    script.push(EX_Nothing);
+    script.push(EX_EndOfScript);
+    let ctx = layout_ctx(&package, latest_4_8, FCoreObjectVersion::FProperties - 1);
+    assert!(!ctx.layout.let_property && ctx.layout.context_type_byte);
+    let summary = run_with(&script, &ctx);
+    assert_eq!(summary.expressions, 7);
+}
+
+#[test]
+fn text_const_has_a_literal_byte_only_from_4_12() {
+    let package = package();
+    let three_strings = |script: &mut Vec<u8>| {
+        for _ in 0..3 {
+            script.push(EX_StringConst);
+            script.extend_from_slice(b"x\0");
+        }
+    };
+    let mut old = vec![EX_TextConst];
+    three_strings(&mut old);
+    old.push(EX_EndOfScript);
+    let ctx = layout_ctx(
+        &package,
+        release_ue4_latest((4, 10)),
+        FCoreObjectVersion::FProperties - 1,
+    );
+    assert_eq!(run_with(&old, &ctx).expressions, 5);
+
+    let mut new = vec![EX_TextConst, 1]; // LocalizedText
+    three_strings(&mut new);
+    new.push(EX_EndOfScript);
+    let ctx = layout_ctx(
+        &package,
+        release_ue4_latest((4, 12)) + 1,
+        FCoreObjectVersion::FProperties - 1,
+    );
+    assert_eq!(run_with(&new, &ctx).expressions, 5);
+}
+
+#[test]
+fn a_version_between_two_releases_falls_back_to_the_layout_both_sizes_agree_with() {
+    let package = package();
+    let between = release_ue4_latest((4, 8)) + 1;
+    assert!(layout_candidates(between, FCoreObjectVersion::FProperties - 1).len() == 2);
+
+    // An old-layout `EX_Context`: r-value property then a type byte that the new
+    // layout would read as an `EX_Jump` and overrun.
+    let mut script = vec![EX_Context, EX_Self];
+    push_u32(&mut script, 0);
+    push_i32(&mut script, -1);
+    script.push(0x06);
+    script.push(EX_IntOne);
+    script.push(EX_EndOfScript);
+    let mut data = Vec::new();
+    push_i32(&mut data, 0); // SuperStruct
+    push_i32(&mut data, 0); // Children count
+    push_i32(&mut data, 17); // BytecodeBufferSize (old layout: 1+1+4+8+1+1+1)
+    push_i32(&mut data, script.len() as i32);
+    data.extend_from_slice(&script);
+    push_u32(&mut data, 0); // FunctionFlags
+    push_i32(&mut data, 0);
+    push_i32(&mut data, 0);
+    let ctx = ScriptStructContext {
+        core_object_version: FCoreObjectVersion::FProperties - 1,
+        ..ue4_struct_ctx(&package, between)
+    };
+    let mut reader = Reader::new(&data);
+    let decoded = decode_script_struct(
+        &mut reader,
+        data.len() as u64,
+        "/Script/CoreUObject.Function",
+        &ctx,
+    )
+    .unwrap();
+    let code = decoded.bytecode.unwrap();
+    assert!(code.failure.is_none(), "{:?}", code.failure);
+    assert!(code.sizes_agree());
+    assert!(code.fallback);
+    assert!(!code.layout.let_property && code.layout.context_type_byte);
+}
+/// The newest `FileVersionUE4` a release writes, from the generated tables.
+fn release_ue4_latest(release: (u16, u16)) -> i32 {
+    let position = crate::version::RELEASES
+        .iter()
+        .position(|candidate| *candidate == release)
+        .unwrap();
+    ue4::LATEST_BY_RELEASE[position]
 }

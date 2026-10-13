@@ -13,6 +13,9 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 17: UE4 script-struct blocks, `UProperty` exports and Kismet bytecode decode, so
+/// cached statuses, capabilities and summaries for UE4 Blueprints differ.
+///
 /// 16: nodes of packages before `FBlueprintsObjectVersion::EdGraphPinOptimized` decode
 /// their pins from separate pin objects (and `FUserPinInfo` follows its UE4 layouts), so
 /// cached graph statuses, capabilities and summaries for UE4 Blueprints differ.
@@ -55,7 +58,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 16;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 17;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,

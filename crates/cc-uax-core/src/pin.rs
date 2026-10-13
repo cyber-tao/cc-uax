@@ -325,39 +325,6 @@ pub fn parse_node_pins_report(
     }
 }
 
-/// What a node writes after its tagged block in a package whose pins are separate
-/// objects (`PinSerCtx::inline_pins` is false): only `UObject`'s object-GUID
-/// field, no pin stream.
-pub(crate) fn parse_object_guid_report(
-    r: &mut Reader,
-    path: &str,
-) -> std::result::Result<PinParse, Diagnostic> {
-    let start = r.pos();
-    let guid = (|| -> Result<Option<String>> {
-        if r.read_bool32()? {
-            let guid = r.read_guid()?;
-            return Ok((!guid.is_zero()).then(|| guid.to_hex()));
-        }
-        Ok(None)
-    })();
-    match guid {
-        Ok(object_guid) => Ok(PinParse {
-            object_guid,
-            pins: Vec::new(),
-        }),
-        Err(err) => {
-            let failed_at = r.pos();
-            let _ = r.seek(start);
-            Err(Diagnostic::warning(
-                "pin_parse_failed",
-                path,
-                format!("object GUID field failed: {err:#}"),
-            )
-            .with_offset(failed_at))
-        }
-    }
-}
-
 pub(crate) fn parse_user_defined_pins_report(
     r: &mut Reader,
     end: u64,

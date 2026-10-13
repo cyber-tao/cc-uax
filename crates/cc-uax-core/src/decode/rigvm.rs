@@ -273,6 +273,7 @@ mod tests {
             metadata: None,
             pins: None,
             user_defined_pins: None,
+            uproperty: None,
             member: None,
             rigvm_link: None,
             script_struct: None,

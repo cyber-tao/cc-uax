@@ -16,6 +16,14 @@
 //! opcode that already existed kept its encoding. The one layout gate a reader
 //! must honour is `LARGE_WORLD_COORDINATES`, which widens the vector, rotation
 //! and transform constants.
+//!
+//! UE4 changed a few encodings (`ScriptSerialization.h`, diffed branch by
+//! branch): the in-memory name width (4.5), `EX_Let`'s property pointer and
+//! `EX_Context`'s r-value type byte (4.9), `EX_TextConst`'s literal-type byte
+//! (4.12), `EX_SetArray` (`VER_UE4_CHANGE_SETARRAY_BYTECODE`) and the pointer kind
+//! (`UProperty*` objects until `FCoreObjectVersion::FProperties`). The bytecode
+//! carries no version of its own, so [`BytecodeLayout`] is chosen from
+//! `FileVersionUE4` and, between two releases, confirmed by the declared sizes.
 
 use crate::package::Package;
 use crate::reader::{RAW_NAME_BYTES, Reader};
@@ -41,7 +49,9 @@ use crate::script::expr_token::{
     EX_SwitchValue, EX_TextConst, EX_Tracepoint, EX_TransformConst, EX_True, EX_UInt64Const,
     EX_UnicodeStringConst, EX_Vector3fConst, EX_VectorConst, EX_VirtualFunction, EX_WireTracepoint,
 };
-use crate::version::{FFortniteMainBranchObjectVersion, ue5};
+use crate::version::{
+    FCoreObjectVersion, FFortniteMainBranchObjectVersion, ReleaseEra, release_era, ue4, ue5,
+};
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -49,8 +59,11 @@ use std::collections::{BTreeMap, BTreeSet};
 /// pointer the bytecode stores, regardless of how it is serialized.
 const SCRIPT_POINTER_ICODE_BYTES: u64 = 8;
 
-/// `sizeof(FScriptName)`: two `FNameEntryId`s plus the number.
+/// `sizeof(FScriptName)`: two `FNameEntryId`s plus the number (4.5 and later).
 const SCRIPT_NAME_ICODE_BYTES: u64 = 12;
+
+/// `sizeof(FName)` in the 4.0-4.4 executed buffer: one index and the number.
+const LEGACY_NAME_ICODE_BYTES: u64 = 8;
 
 /// On-disk width of an `FPackageIndex`, which is how a linker archive writes any
 /// `UObject*` the bytecode references.
@@ -162,6 +175,114 @@ enum TextLiteral {
     StringTableEntry,
 }
 
+/// How a bytecode property pointer (`XFERPTR(UProperty*)`/`XFERPTR(FProperty*)`)
+/// is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PropertyPointer {
+    /// A `UProperty` object: an `FPackageIndex`, before `FCoreObjectVersion::FProperties`.
+    Object,
+    /// An `FFieldPath` (`PropertyProxyArchive`).
+    FieldPath,
+}
+
+/// How `EX_TextConst` is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextConstLayout {
+    /// Three sub-expressions with no literal-type byte (4.0-4.11).
+    ThreeExpressions,
+    /// `XFERTEXT`: a literal-type byte selects the sub-expressions (4.12 on).
+    Literal,
+}
+
+/// The encodings of the opcodes that differ across UE4 releases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BytecodeLayout {
+    pub(crate) property_pointer: PropertyPointer,
+    /// In-memory width of an `XFERNAME` (the disk width is always the 8-byte FName).
+    pub(crate) name_icode_bytes: u64,
+    /// `EX_Let` starts with a property pointer (4.9 on).
+    pub(crate) let_property: bool,
+    /// `EX_Context` writes an r-value property-type byte after its property
+    /// pointer (through 4.8).
+    pub(crate) context_type_byte: bool,
+    pub(crate) text_const: TextConstLayout,
+    /// `EX_SetArray` writes the inner property instead of the target expression
+    /// (below `VER_UE4_CHANGE_SETARRAY_BYTECODE`).
+    pub(crate) set_array_property: bool,
+}
+
+impl BytecodeLayout {
+    pub(crate) fn describe(&self) -> String {
+        format!(
+            "{:?} pointers, {}-byte names, EX_Let {}, EX_Context {}, EX_TextConst {:?}, EX_SetArray {}",
+            self.property_pointer,
+            self.name_icode_bytes,
+            if self.let_property {
+                "with a property"
+            } else {
+                "without a property"
+            },
+            if self.context_type_byte {
+                "with a type byte"
+            } else {
+                "without a type byte"
+            },
+            self.text_const,
+            if self.set_array_property {
+                "writes the inner property"
+            } else {
+                "writes the target"
+            },
+        )
+    }
+}
+
+/// The layouts a package can use, the most likely first. A change introduced in
+/// release R+1 is certain only outside `(latest(R), latest(R+1)]`; inside that
+/// band the package may come from a mainline build on either side of it, so both
+/// layouts are offered, the newer one first, and the declared sizes decide.
+pub(crate) fn layout_candidates(
+    file_version_ue4: i32,
+    core_object_version: i32,
+) -> Vec<BytecodeLayout> {
+    let name_era = release_era(file_version_ue4, (4, 4), (4, 5));
+    let let_era = release_era(file_version_ue4, (4, 8), (4, 9));
+    let text_era = release_era(file_version_ue4, (4, 11), (4, 12));
+    let options = |era: ReleaseEra| match era {
+        ReleaseEra::Before => vec![false],
+        ReleaseEra::After => vec![true],
+        ReleaseEra::Ambiguous => vec![true, false],
+    };
+    let mut candidates = Vec::new();
+    for new_names in options(name_era) {
+        for new_let in options(let_era) {
+            for new_text in options(text_era) {
+                candidates.push(BytecodeLayout {
+                    property_pointer: if core_object_version >= FCoreObjectVersion::FProperties {
+                        PropertyPointer::FieldPath
+                    } else {
+                        PropertyPointer::Object
+                    },
+                    name_icode_bytes: if new_names {
+                        SCRIPT_NAME_ICODE_BYTES
+                    } else {
+                        LEGACY_NAME_ICODE_BYTES
+                    },
+                    let_property: new_let,
+                    context_type_byte: !new_let,
+                    text_const: if new_text {
+                        TextConstLayout::Literal
+                    } else {
+                        TextConstLayout::ThreeExpressions
+                    },
+                    set_array_property: file_version_ue4 < ue4::VER_UE4_CHANGE_SETARRAY_BYTECODE,
+                });
+            }
+        }
+    }
+    candidates
+}
+
 pub(crate) struct BytecodeContext<'a> {
     pub(crate) package: &'a Package,
     pub(crate) file_version_ue5: i32,
@@ -171,6 +292,7 @@ pub(crate) struct BytecodeContext<'a> {
     pub(crate) release_object_version: i32,
     pub(crate) fortnite_main_version: i32,
     pub(crate) text_literals: TextLiteralLayout,
+    pub(crate) layout: BytecodeLayout,
 }
 
 impl BytecodeContext<'_> {
@@ -264,7 +386,9 @@ fn read_expr_payload(
         }
         // EX_Let falls through to the two-expression cases after its property.
         EX_Let => {
-            xfer_field_path(reader, end, ctx, summary)?;
+            if ctx.layout.let_property {
+                xfer_property(reader, end, ctx, summary)?;
+            }
             read_expr(reader, end, ctx, summary, depth + 1)?;
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
@@ -280,7 +404,7 @@ fn read_expr_payload(
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
         EX_LetValueOnPersistentFrame | EX_StructMemberContext => {
-            xfer_field_path(reader, end, ctx, summary)?;
+            xfer_property(reader, end, ctx, summary)?;
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
         EX_Jump | EX_PushExecutionFlow | EX_SkipOffsetConst => {
@@ -301,7 +425,7 @@ fn read_expr_payload(
         | EX_LocalOutVariable
         | EX_ClassSparseDataVariable
         | EX_PropertyConst => {
-            xfer_field_path(reader, end, ctx, summary)?;
+            xfer_property(reader, end, ctx, summary)?;
         }
         EX_NothingInt32 | EX_IntConst => {
             xfer_bytes(reader, end, ctx, summary, 4, 4)?;
@@ -334,7 +458,10 @@ fn read_expr_payload(
         EX_ClassContext | EX_Context | EX_Context_FailSilent => {
             read_expr(reader, end, ctx, summary, depth + 1)?;
             xfer_code_skip(reader, end, ctx, summary)?;
-            xfer_field_path(reader, end, ctx, summary)?;
+            xfer_property(reader, end, ctx, summary)?;
+            if ctx.layout.context_type_byte {
+                xfer_u8(reader, end, ctx, summary)?;
+            }
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
         EX_Int64Const | EX_UInt64Const | EX_DoubleConst => {
@@ -387,10 +514,14 @@ fn read_expr_payload(
             xfer_bytes(reader, end, ctx, summary, 4, 4)?;
             read_until(reader, end, ctx, summary, depth, EX_EndStructConst)?;
         }
-        // The pre-`CHANGE_SETARRAY_BYTECODE` layout wrote the inner property
-        // instead of the target expression, but that predates UE5 entirely.
+        // Below `VER_UE4_CHANGE_SETARRAY_BYTECODE` the inner property stands in
+        // for the target expression.
         EX_SetArray => {
-            read_expr(reader, end, ctx, summary, depth + 1)?;
+            if ctx.layout.set_array_property {
+                xfer_property(reader, end, ctx, summary)?;
+            } else {
+                read_expr(reader, end, ctx, summary, depth + 1)?;
+            }
             read_until(reader, end, ctx, summary, depth, EX_EndArray)?;
         }
         EX_SetSet => {
@@ -404,23 +535,23 @@ fn read_expr_payload(
             read_until(reader, end, ctx, summary, depth, EX_EndMap)?;
         }
         EX_ArrayConst => {
-            xfer_field_path(reader, end, ctx, summary)?;
+            xfer_property(reader, end, ctx, summary)?;
             xfer_bytes(reader, end, ctx, summary, 4, 4)?;
             read_until(reader, end, ctx, summary, depth, EX_EndArrayConst)?;
         }
         EX_SetConst => {
-            xfer_field_path(reader, end, ctx, summary)?;
+            xfer_property(reader, end, ctx, summary)?;
             xfer_bytes(reader, end, ctx, summary, 4, 4)?;
             read_until(reader, end, ctx, summary, depth, EX_EndSetConst)?;
         }
         EX_MapConst => {
-            xfer_field_path(reader, end, ctx, summary)?;
-            xfer_field_path(reader, end, ctx, summary)?;
+            xfer_property(reader, end, ctx, summary)?;
+            xfer_property(reader, end, ctx, summary)?;
             xfer_bytes(reader, end, ctx, summary, 4, 4)?;
             read_until(reader, end, ctx, summary, depth, EX_EndMapConst)?;
         }
         EX_BitFieldConst => {
-            xfer_field_path(reader, end, ctx, summary)?;
+            xfer_property(reader, end, ctx, summary)?;
             xfer_u8(reader, end, ctx, summary)?;
         }
         EX_ByteConst | EX_IntConstByte => {
@@ -562,7 +693,7 @@ fn xfer_name(
 ) -> Result<String> {
     reader.ensure_within(end, RAW_NAME_BYTES, "script name")?;
     let raw = reader.read_raw_name()?;
-    summary.icode += SCRIPT_NAME_ICODE_BYTES;
+    summary.icode += ctx.layout.name_icode_bytes;
     Ok(ctx.package.names.resolve_raw(raw))
 }
 
@@ -583,6 +714,24 @@ fn xfer_object(
             .insert((kind, ctx.package.resolve_full_name(index)));
     }
     Ok(())
+}
+
+/// A property pointer in whichever form the package stores it.
+fn xfer_property(
+    reader: &mut Reader,
+    end: u64,
+    ctx: &BytecodeContext<'_>,
+    summary: &mut BytecodeSummary,
+) -> Result<()> {
+    match ctx.layout.property_pointer {
+        PropertyPointer::FieldPath => xfer_field_path(reader, end, ctx, summary),
+        PropertyPointer::Object => {
+            reader.ensure_within(end, PACKAGE_INDEX_BYTES, "script property pointer")?;
+            reader.read_i32()?;
+            summary.icode += SCRIPT_POINTER_ICODE_BYTES;
+            Ok(())
+        }
+    }
 }
 
 /// `XFERPTR(FProperty*)`/`XFERPTR(FField*)`. A field is not a `UObject`, so
@@ -665,6 +814,12 @@ fn xfer_text(
     summary: &mut BytecodeSummary,
     depth: u32,
 ) -> Result<()> {
+    if ctx.layout.text_const == TextConstLayout::ThreeExpressions {
+        for _ in 0..3 {
+            read_expr(reader, end, ctx, summary, depth + 1)?;
+        }
+        return Ok(());
+    }
     let literal = xfer_u8(reader, end, ctx, summary)?;
     let Some(literal) = ctx.text_literals.literal(literal) else {
         bail!(

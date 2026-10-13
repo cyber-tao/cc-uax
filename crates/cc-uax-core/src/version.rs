@@ -6,6 +6,42 @@ mod generated;
 
 pub use generated::*;
 
+/// Which side of a release boundary a `FileVersionUE4` puts a package on, for a
+/// layout change that shipped in `first_after` and was absent from `last_before`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseEra {
+    /// At or below the last version `last_before` wrote: saved by it or earlier.
+    Before,
+    /// Above everything `first_after` wrote: saved after it.
+    After,
+    /// Between the two: a mainline build that may be on either side.
+    Ambiguous,
+}
+
+/// Places `file_version_ue4` against the latest `FileVersionUE4` each of the two
+/// releases wrote (`ue4::LATEST_BY_RELEASE`), for layout changes UE made without a
+/// version bump.
+pub fn release_era(
+    file_version_ue4: i32,
+    last_before: (u16, u16),
+    first_after: (u16, u16),
+) -> ReleaseEra {
+    let latest = |release: (u16, u16)| {
+        RELEASES
+            .iter()
+            .position(|candidate| *candidate == release)
+            .map(|position| ue4::LATEST_BY_RELEASE[position])
+            .expect("release is tracked in RELEASES")
+    };
+    if file_version_ue4 <= latest(last_before) {
+        ReleaseEra::Before
+    } else if file_version_ue4 > latest(first_after) {
+        ReleaseEra::After
+    } else {
+        ReleaseEra::Ambiguous
+    }
+}
+
 /// Whether an `FFieldPath` carries its owner `UStruct` after the path names
 /// (`operator<<(FArchive&, FFieldPath&)`, FieldPath.cpp): either the FortniteMain
 /// or the Release stream reached `FFieldPathOwnerSerialization`. A missing version

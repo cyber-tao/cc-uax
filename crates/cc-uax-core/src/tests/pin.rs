@@ -1159,6 +1159,7 @@ fn decoded_export(index: i32, name: &str, pins: Option<Vec<Pin>>) -> DecodedExpo
         metadata: None,
         pins,
         user_defined_pins: None,
+        uproperty: None,
         member: None,
         rigvm_link: None,
         script_struct: None,

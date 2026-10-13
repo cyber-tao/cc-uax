@@ -5,6 +5,7 @@ pub(crate) mod pins;
 mod properties;
 mod reflection;
 pub(crate) mod rigvm;
+mod uproperty;
 mod window;
 
 pub(crate) use import_data::ImportSourceFile;
@@ -20,7 +21,8 @@ use crate::reader::{Guid, Reader};
 pub(crate) use crate::script::is_script_bytecode_class;
 
 use crate::script::{
-    DecodedScriptStruct, ScriptStructContext, decode_script_struct, is_reflected_class,
+    DecodedScriptStruct, ScriptStructContext, decode_script_struct, is_function_class,
+    is_reflected_class,
 };
 use crate::structured_value::{Value, json};
 use crate::version::{
@@ -44,6 +46,7 @@ use rigvm::{
     DecodedRigVmLink, decode_rigvm_link_for_export, is_rigvm_link_class,
     is_rigvm_model_object_class,
 };
+use uproperty::{DecodedUProperty, assemble_property_chains, decode_uproperty, is_uproperty_class};
 use window::{ExportSerialWindow, export_serial_window, preview_range};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -95,6 +98,9 @@ pub(crate) struct DecodedExport {
     pub(crate) metadata: Option<Value>,
     pub(crate) pins: Option<Vec<Pin>>,
     pub(crate) user_defined_pins: Option<Vec<UserDefinedPin>>,
+    /// The `UProperty` block of a property export, in a package that stores
+    /// properties as objects (below `FCoreObjectVersion::FProperties`).
+    pub(crate) uproperty: Option<DecodedUProperty>,
     pub(crate) member: Option<MemberRef>,
     pub(crate) rigvm_link: Option<DecodedRigVmLink>,
     /// The `UStruct`/`UFunction` serializer block, for the classes that write
@@ -347,9 +353,15 @@ impl Package {
         let mut slots: Vec<Option<(DecodedExport, Vec<Diagnostic>)>> =
             (0..self.exports.len()).map(|_| None).collect();
         let mut reflection = None;
+        // Below `FProperties` the class's properties are separate exports, and the
+        // chain that lists them runs through functions too, so those decode with
+        // the classes.
+        let has_property_objects = script_ctx.core_object_version < FCoreObjectVersion::FProperties;
         for reflected_pass in [true, false] {
             for (i, exp) in self.exports.iter().enumerate() {
-                if is_reflected_class(&class_names[i]) != reflected_pass {
+                if decodes_before_reflection(&class_names[i], has_property_objects)
+                    != reflected_pass
+                {
                     continue;
                 }
                 let mut export_diagnostics = Vec::new();
@@ -365,6 +377,9 @@ impl Package {
                 slots[i] = Some((export, export_diagnostics));
             }
             if reflected_pass {
+                if has_property_objects {
+                    assemble_property_chains(self, script_ctx.keeps_ufield_next(), &mut slots);
+                }
                 reflection = Some(PackageReflection::from_classes(
                     slots.iter().flatten().map(|(export, _)| export),
                 ));
@@ -432,6 +447,7 @@ impl Package {
             metadata: None,
             pins: None,
             user_defined_pins: None,
+            uproperty: None,
             member: None,
             rigvm_link: None,
             script_struct: None,
@@ -607,6 +623,14 @@ impl Package {
     }
 }
 
+/// Whether an export decodes in the first pass: the reflected classes, and below
+/// `FProperties` the property and function exports their field chains run through.
+fn decodes_before_reflection(class_full: &str, has_property_objects: bool) -> bool {
+    is_reflected_class(class_full)
+        || (has_property_objects
+            && (is_uproperty_class(class_full) || is_function_class(class_full)))
+}
+
 /// Registers every export byte that no decoder claimed as classified opaque so
 /// that `serial_size == decoded + opaque` holds and `unclassified_bytes` is 0.
 /// The pre-script region and the post-decoder tail are the only two gaps a
@@ -678,13 +702,19 @@ fn account_export_tail(
                 decoded_end = script_end;
                 if let Some(code) = &script_struct.bytecode {
                     if let Some(failure) = &code.failure {
-                        diagnostics.push(Diagnostic::warning(
-                            "script_bytecode_undecoded",
-                            export_path.to_string(),
-                            format!(
-                                "compiled script bytecode could not be disassembled: {failure}"
-                            ),
-                        ));
+                        diagnostics.push(
+                            Diagnostic::warning(
+                                "script_bytecode_undecoded",
+                                export_path.to_string(),
+                                format!(
+                                    "compiled script bytecode could not be disassembled: {failure}"
+                                ),
+                            )
+                            .with_context(json!({
+                                "layout": code.layout.describe(),
+                                "fallback_layout": code.fallback,
+                            })),
+                        );
                     } else if !code.sizes_agree() {
                         // The disk length is enforced by the bounded read, so a
                         // mismatch here means an expression's in-memory width is
@@ -697,7 +727,11 @@ fn account_export_tail(
                                 code.summary.as_ref().map_or(0, |summary| summary.icode),
                                 code.buffer_size
                             ),
-                        ));
+                        )
+                        .with_context(json!({
+                            "layout": code.layout.describe(),
+                            "fallback_layout": code.fallback,
+                        })));
                     }
                 }
                 export.script_struct = Some(script_struct);
@@ -707,6 +741,34 @@ fn account_export_tail(
                     "script_struct_undecoded",
                     export_path.to_string(),
                     format!("{class_full} script serializer could not be decoded: {error:#}"),
+                ));
+            }
+        }
+    }
+    if property_block_closed
+        && decoded_end < window.serial_end
+        && !script_ctx.has_child_properties()
+        && is_uproperty_class(class_full)
+        && reader.seek(decoded_end).is_ok()
+    {
+        match decode_uproperty(
+            reader,
+            window.serial_end,
+            &export.identity.name,
+            class_full,
+            script_ctx,
+        ) {
+            Ok(property) => {
+                let property_end = reader.pos().clamp(decoded_end, window.serial_end);
+                export.claim_span(decoded_end, property_end);
+                decoded_end = property_end;
+                export.uproperty = Some(property);
+            }
+            Err(error) => {
+                diagnostics.push(Diagnostic::warning(
+                    "uproperty_undecoded",
+                    export_path.to_string(),
+                    format!("{class_full} property block could not be decoded: {error:#}"),
                 ));
             }
         }

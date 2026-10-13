@@ -348,11 +348,13 @@ fn class_decided_export_shapes_survive_the_real_parse_path() {
 // where the tags are legacy), so the export order, the class walk and the tag
 // loop are exercised together.
 
-/// One `FField` of the builder's FilterEditorOnly package, which writes no flags
-/// word: type name, field name, then `FProperty`'s fixed block.
+/// One `FField` of an engine 5.3 package: UE 4.25-5.7 write the flags word even
+/// in a FilterEditorOnly package. Type name, field name, flags, then `FProperty`'s
+/// fixed block.
 fn push_reflected_field(data: &mut Vec<u8>, type_name: i32, name: i32, none: i32) {
     push_raw_name(data, type_name);
     push_raw_name(data, name);
+    push_u32(data, 0); // field flags
     push_i32(data, 0); // bHasMetaData, a 32-bit legacy bool
     push_i32(data, 1); // ArrayDim
     push_i32(data, 8); // ElementSize

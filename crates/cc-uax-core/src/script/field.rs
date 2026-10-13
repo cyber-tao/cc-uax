@@ -21,8 +21,6 @@ const MAX_FIELD_DEPTH: u32 = 32;
 
 pub(crate) struct FieldContext<'a> {
     pub(crate) package: &'a Package,
-    /// `FField::Serialize` writes its flags word only when the archive keeps
-    /// editor-only data.
     pub(crate) filter_editor_only: bool,
 }
 
@@ -96,7 +94,11 @@ fn decode_field(
 
     // FField::Serialize.
     let name = read_name(reader, end, ctx, "field name")?;
-    if !ctx.filter_editor_only {
+    // `FField::Serialize` (Field.cpp) writes the flags word unconditionally in
+    // 4.25-5.7; only 5.8 writes it just when `!IsFilterEditorOnly()`. The saving
+    // engine is the only signal for that split, as in `import_has_package_name`.
+    let engine = &ctx.package.summary.engine_version;
+    if !ctx.filter_editor_only || (engine.major, engine.minor) < (5, 8) {
         reader.ensure_within(end, 4, "field flags")?;
         reader.read_u32()?;
     }
