@@ -22,3 +22,6 @@ Thumbs.db
 
 # ---- Project-specific ----
 /.serena/
+
+# ---- Python (tools/) ----
+__pycache__/

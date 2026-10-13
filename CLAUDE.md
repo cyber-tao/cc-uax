@@ -23,6 +23,8 @@ cargo build --workspace --release --locked
 cargo run -p cc-uax-cli -- asset <file.uasset> --view summary
 cargo run -p cc-uax-cli -- asset <file.uasset> --view logic
 cargo run -p cc-uax-cli -- project <project-or-content-dir>
+
+python -m unittest discover -s tools   # tests for the tools/ scripts
 ```
 
 Real-corpus acceptance is separate from ordinary workspace tests.
@@ -195,18 +197,19 @@ An empty diagnostics array alone does not prove completeness. Status is computed
 
 ## Validation
 
-Real-corpus acceptance is separate from ordinary workspace tests, and is run by `tools/corpus-acceptance.ps1`:
+Real-corpus acceptance is separate from ordinary workspace tests, and is run by `tools/corpus_acceptance.py`:
 
-```pwsh
-./tools/corpus-acceptance.ps1 -Project <PROJECT_OR_CONTENT_DIR>[,<MORE>...] [-UpdateBaseline]
+```
+python tools/corpus_acceptance.py <PROJECT_OR_CONTENT_DIR> [<MORE>...] [--update-baseline] [--output-dir <DIR>]
 ```
 
-It is not a workspace member. Corpus paths are arguments, and every report and the baseline go to `-OutputDirectory` (default: a directory under the OS temp dir), so nothing corpus-specific enters the repository. Do not commit external assets, generated corpus reports, caches, absolute local paths, or secrets.
+It is not a workspace member. Corpus paths are arguments, and every report and the baseline go to `--output-dir` (default: a directory under the OS temp dir), so nothing corpus-specific enters the repository. Do not commit external assets, generated corpus reports, caches, absolute local paths, or secrets.
 
 The harness checks invariants that hold for any corpus — `unclassified_bytes == 0`, `discovered == indexed + failed` (no remainder term: a remainder made it hold by construction), asset-status accounting, grouped opaque regions and bytes reconciling with `coverage` — then compares against a recorded baseline in one direction only: evidence may improve, never degrade. Run it after any decoder, classification, or report-shape change; a change that silently reclassifies packages or loses evidence shows up there and not in `cargo test`. Record the FileVersionUE5 distribution it reports, since it is the only statement of which version gates real assets actually exercised.
 
 ## Conventions
 
+- Scripts under `tools/` are Python 3.9+ using only the standard library, so they run unchanged on Windows, Linux and macOS; each has a `test_*.py` beside it, run by `python -m unittest discover -s tools` (CI runs it on Linux).
 - Preserve little-endian behavior and checked window arithmetic.
 - Prefer existing dependencies; core remains small and filesystem-independent.
 - Add hand-built byte-vector regression tests for parser changes and integration tests for project/CLI behavior.

@@ -38,6 +38,10 @@ jobs:
         run: |
           bash -n install.sh
           bash -n dev-install.sh
+      # The tools/ scripts are standard-library Python; their tests need neither
+      # a UE source tree nor a corpus.
+      - name: Tools tests
+        run: python3 -m unittest discover -s tools
 
   windows:
     name: Windows stable
@@ -63,9 +67,9 @@ jobs:
         shell: powershell
         run: |
           $errors = @()
-          # corpus-acceptance.ps1 is the only validation gate that is not a
-          # workspace member, so nothing else would catch a syntax error in it.
-          @('install.ps1', 'dev-install.ps1', 'tools/corpus-acceptance.ps1') | ForEach-Object {
+          # The installers are the only PowerShell in the repository and run
+          # nowhere in CI, so nothing else would catch a syntax error in them.
+          @('install.ps1', 'dev-install.ps1') | ForEach-Object {
             $tokens = $null
             $parseErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile(
