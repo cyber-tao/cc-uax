@@ -13,6 +13,7 @@
 //! exactly that way.
 
 pub(crate) mod bytecode;
+pub(crate) mod expr_token;
 pub(crate) mod field;
 
 use crate::package::Package;

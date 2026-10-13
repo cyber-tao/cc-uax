@@ -4,6 +4,11 @@ use crate::object::{ObjectImport, PackageIndex};
 use crate::package::Package;
 use crate::reader::Reader;
 use crate::script::bytecode::{BytecodeContext, ScriptRefKind, TextLiteralLayout, disassemble};
+use crate::script::expr_token::{
+    self, EX_EndFunctionParms, EX_EndOfScript, EX_FinalFunction, EX_IntConst, EX_LocalVariable,
+    EX_NameConst, EX_Nothing, EX_ObjectConst, EX_Return, EX_SoftObjectConst, EX_StringConst,
+    EX_SwitchValue, EX_TextConst, EX_UnicodeStringConst, EX_VectorConst,
+};
 use crate::script::field::{FieldContext, decode_property_list};
 use crate::script::{ScriptStructContext, decode_script_struct};
 use crate::version::{
@@ -11,22 +16,11 @@ use crate::version::{
     FReleaseObjectVersion, ue5,
 };
 
-// Opcodes exercised below, spelled out so a test reads like the stream it builds.
-const EX_LOCAL_VARIABLE: u8 = 0x00;
-const EX_RETURN: u8 = 0x04;
-const EX_NOTHING: u8 = 0x0B;
-const EX_END_FUNCTION_PARMS: u8 = 0x16;
-const EX_FINAL_FUNCTION: u8 = 0x1C;
-const EX_INT_CONST: u8 = 0x1D;
-const EX_STRING_CONST: u8 = 0x1F;
-const EX_OBJECT_CONST: u8 = 0x20;
-const EX_NAME_CONST: u8 = 0x21;
-const EX_VECTOR_CONST: u8 = 0x23;
-const EX_TEXT_CONST: u8 = 0x29;
-const EX_UNICODE_STRING_CONST: u8 = 0x34;
-const EX_END_OF_SCRIPT: u8 = 0x53;
-const EX_SOFT_OBJECT_CONST: u8 = 0x67;
-const EX_SWITCH_VALUE: u8 = 0x69;
+#[test]
+fn opcode_names_come_from_the_generated_expr_token_table() {
+    assert_eq!(expr_token::name(EX_EndOfScript), Some("EX_EndOfScript"));
+    assert_eq!(expr_token::name(0x03), None);
+}
 
 fn names() -> NameMap {
     NameMap {
@@ -129,15 +123,15 @@ fn push_field_path(script: &mut Vec<u8>, names: &[i32]) {
 fn consumes_every_expression_and_agrees_with_both_declared_sizes() {
     let package = package();
     let mut script = Vec::new();
-    script.push(EX_LOCAL_VARIABLE);
+    script.push(EX_LocalVariable);
     push_field_path(&mut script, &[2]);
-    script.push(EX_INT_CONST);
+    script.push(EX_IntConst);
     push_i32(&mut script, 7);
-    script.push(EX_NAME_CONST);
+    script.push(EX_NameConst);
     push_raw_name(&mut script, 1);
-    script.push(EX_OBJECT_CONST);
+    script.push(EX_ObjectConst);
     push_i32(&mut script, -1);
-    script.push(EX_END_OF_SCRIPT);
+    script.push(EX_EndOfScript);
 
     let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
@@ -159,12 +153,12 @@ fn consumes_every_expression_and_agrees_with_both_declared_sizes() {
 fn a_call_consumes_parameters_up_to_its_terminator() {
     let package = package();
     let mut script = Vec::new();
-    script.push(EX_FINAL_FUNCTION);
+    script.push(EX_FinalFunction);
     push_i32(&mut script, -1); // stack node
-    script.push(EX_INT_CONST);
+    script.push(EX_IntConst);
     push_i32(&mut script, 1);
-    script.push(EX_NOTHING);
-    script.push(EX_END_FUNCTION_PARMS);
+    script.push(EX_Nothing);
+    script.push(EX_EndFunctionParms);
 
     let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
@@ -184,12 +178,12 @@ fn a_call_consumes_parameters_up_to_its_terminator() {
 fn vector_constants_follow_the_large_world_coordinates_gate() {
     let package = package();
     let narrow = {
-        let mut script = vec![EX_VECTOR_CONST];
+        let mut script = vec![EX_VectorConst];
         script.extend_from_slice(&[0u8; 12]);
         script
     };
     let wide = {
-        let mut script = vec![EX_VECTOR_CONST];
+        let mut script = vec![EX_VectorConst];
         script.extend_from_slice(&[0u8; 24]);
         script
     };
@@ -213,17 +207,17 @@ fn text_literal_kinds_follow_the_saving_engine_numbering() {
     let package = package();
     // `EX_TextConst` with an invariant string: kind byte, then one EX_StringConst.
     let invariant = |kind: u8| {
-        let mut script = vec![EX_TEXT_CONST, kind, EX_STRING_CONST];
+        let mut script = vec![EX_TextConst, kind, EX_StringConst];
         script.extend_from_slice(b"hi\0");
         script
     };
     // A string-table entry: kind byte, object pointer, then table id and key.
     let string_table = |kind: u8| {
-        let mut script = vec![EX_TEXT_CONST, kind];
+        let mut script = vec![EX_TextConst, kind];
         push_i32(&mut script, -1);
-        script.push(EX_STRING_CONST);
+        script.push(EX_StringConst);
         script.extend_from_slice(b"/Game/T\0");
-        script.push(EX_STRING_CONST);
+        script.push(EX_StringConst);
         script.extend_from_slice(b"Key\0");
         script
     };
@@ -271,7 +265,7 @@ fn text_literal_layout_is_selected_by_saving_engine_or_dev_notes_version() {
 fn a_failed_walk_keeps_the_expressions_decoded_before_it_stopped() {
     let package = package();
     let mut script = Vec::new();
-    script.push(EX_OBJECT_CONST);
+    script.push(EX_ObjectConst);
     push_i32(&mut script, -1);
     script.push(0x7F); // not an opcode
     let mut reader = Reader::new(&script);
@@ -292,7 +286,7 @@ fn a_failed_walk_keeps_the_expressions_decoded_before_it_stopped() {
 #[test]
 fn a_soft_object_constant_yields_the_path_its_string_literal_holds() {
     let package = package();
-    let mut script = vec![EX_SOFT_OBJECT_CONST, EX_STRING_CONST];
+    let mut script = vec![EX_SoftObjectConst, EX_StringConst];
     script.extend_from_slice(b"/Game/Runtime/Loaded.Loaded\0");
 
     let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
@@ -306,12 +300,12 @@ fn a_soft_object_constant_yields_the_path_its_string_literal_holds() {
 #[test]
 fn a_unicode_string_constant_ends_at_its_two_byte_terminator() {
     let package = package();
-    let mut script = vec![EX_UNICODE_STRING_CONST];
+    let mut script = vec![EX_UnicodeStringConst];
     for unit in "Hi".encode_utf16() {
         push_u16(&mut script, unit);
     }
     push_u16(&mut script, 0);
-    script.push(EX_END_OF_SCRIPT);
+    script.push(EX_EndOfScript);
 
     let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
@@ -324,16 +318,16 @@ fn a_unicode_string_constant_ends_at_its_two_byte_terminator() {
 #[test]
 fn switch_value_reads_exactly_its_declared_case_count() {
     let package = package();
-    let mut script = vec![EX_SWITCH_VALUE];
+    let mut script = vec![EX_SwitchValue];
     push_u16(&mut script, 2); // cases
     push_i32(&mut script, 0); // end offset
-    script.push(EX_NOTHING); // index term
+    script.push(EX_Nothing); // index term
     for _ in 0..2 {
-        script.push(EX_NOTHING); // case index value
+        script.push(EX_Nothing); // case index value
         push_i32(&mut script, 0); // next-case offset
-        script.push(EX_NOTHING); // case term
+        script.push(EX_Nothing); // case term
     }
-    script.push(EX_NOTHING); // default term
+    script.push(EX_Nothing); // default term
 
     let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
@@ -354,7 +348,7 @@ fn an_unknown_opcode_stops_the_walk_instead_of_guessing_a_width() {
 fn a_truncated_expression_is_an_error_rather_than_a_short_read() {
     let package = package();
     // EX_IntConst promises four bytes and only two are present.
-    let script = [EX_INT_CONST, 0x01, 0x02];
+    let script = [EX_IntConst, 0x01, 0x02];
 
     fails_with(&script, &bytecode_ctx(&package, ue5::AUTOMATIC_VERSION));
 }
@@ -362,9 +356,9 @@ fn a_truncated_expression_is_an_error_rather_than_a_short_read() {
 #[test]
 fn a_call_missing_its_terminator_reports_the_missing_opcode() {
     let package = package();
-    let mut script = vec![EX_FINAL_FUNCTION];
+    let mut script = vec![EX_FinalFunction];
     push_i32(&mut script, 0);
-    script.push(EX_NOTHING);
+    script.push(EX_Nothing);
 
     let error = fails_with(&script, &bytecode_ctx(&package, ue5::AUTOMATIC_VERSION));
 
@@ -441,7 +435,7 @@ fn a_function_struct_decodes_its_shape_script_and_flags() {
     let package = package();
     let ctx = editor_struct_ctx(&package);
 
-    let script = vec![EX_RETURN, EX_NOTHING, EX_END_OF_SCRIPT];
+    let script = vec![EX_Return, EX_Nothing, EX_EndOfScript];
 
     let mut data = Vec::new();
     push_i32(&mut data, -1); // SuperStruct
