@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 11 when a pin stored as a `UEdGraphPin_Deprecated` object, in
+/// packages before `FBlueprintsObjectVersion::EdGraphPinOptimized`, became a
+/// graph pin identified as `export:<N>` instead of by a GUID.
 /// Bumped to 10 when a value no decoder could read became one typed `@opaque`
 /// value instead of five ad-hoc shapes guessed back by `known_opaque`: every
 /// value-level region now carries a byte range, `coverage.opaque_bytes` counts
@@ -15,7 +18,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 10;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 11;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.

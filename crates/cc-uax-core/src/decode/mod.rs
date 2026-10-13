@@ -1,3 +1,4 @@
+mod deprecated_pins;
 mod import_data;
 mod member;
 pub(crate) mod pins;
@@ -32,6 +33,7 @@ use crate::version::{
 };
 use std::collections::HashMap;
 
+use deprecated_pins::{assemble_deprecated_pins, is_deprecated_pin_class};
 use import_data::{
     decode_import_data_prefix, is_asset_import_data_class, writes_import_data_prefix,
 };
@@ -114,6 +116,9 @@ pub(crate) struct DecodedExport {
     /// The pin decoder ran on a graph node and could not decode its region. The
     /// bytes are then unattributed even though the property block closed.
     pub(crate) pins_failed: bool,
+    /// The node's pins came from separate pin objects and at least one of them
+    /// could not be built, so the pin list is a subset of what the node has.
+    pub(crate) pins_incomplete: bool,
     /// Every byte range a decoder actually consumed, in claim order. Byte
     /// conservation is computed from the union of these, so a decoder that starts
     /// past where the previous one stopped leaves a visible gap rather than a
@@ -370,6 +375,9 @@ impl Package {
             diagnostics.extend(export_diagnostics);
             decoded.push(export);
         }
+        if options.pins && !env.pin_ctx.inline_pins() {
+            assemble_deprecated_pins(self, &mut decoded, diagnostics);
+        }
         decoded
     }
 
@@ -397,10 +405,16 @@ impl Package {
         let pkg_index = (i as i32) + 1;
         let is_node = is_graph_node_class(class_full);
         let is_rigvm_link = is_rigvm_link_class(class_full);
+        // Before `EdGraphPinOptimized` a node's pins are separate objects: the
+        // node's pin list and each pin object's properties are the evidence.
+        let deprecated_pin_object = options.pins
+            && !pin_ctx.inline_pins()
+            && (is_node || is_deprecated_pin_class(class_full));
         let capture_adapter_properties = options.pins
             && ((is_rigvm_model_object_class(class_full) && !is_rigvm_link)
                 || is_pcg_model_object_class(class_full)
-                || is_state_tree_model_object_class(class_full));
+                || is_state_tree_model_object_class(class_full))
+            || deprecated_pin_object;
         let mut export = DecodedExport {
             identity: DecodedExportIdentity {
                 index: pkg_index,
@@ -424,6 +438,7 @@ impl Package {
             property_block_closed: false,
             property_block_end: None,
             pins_failed: false,
+            pins_incomplete: false,
             decoded_spans: Vec::new(),
             decoded_gaps: Vec::new(),
             decoded_end: None,

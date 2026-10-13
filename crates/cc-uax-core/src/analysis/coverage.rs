@@ -125,7 +125,11 @@ pub(super) fn compute_graph_coverage(
         .count();
     let nodes_decoded = counted
         .clone()
-        .filter(|export| is_graph_node_class(&export.identity.class) && export.pins.is_some())
+        .filter(|export| {
+            is_graph_node_class(&export.identity.class)
+                && export.pins.is_some()
+                && !export.pins_incomplete
+        })
         .count();
     let pins_decoded = counted
         .map(|export| export.pins.as_ref().map_or(0, Vec::len))

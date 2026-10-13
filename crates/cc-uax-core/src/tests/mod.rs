@@ -10,4 +10,5 @@ mod reader;
 mod references;
 mod script;
 mod ue4_package;
+mod ue4_pins;
 mod version;

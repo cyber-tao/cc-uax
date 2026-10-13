@@ -4,7 +4,8 @@ use crate::diagnostic::Diagnostic;
 use crate::package::Package;
 use crate::pin::{
     PinSerCtx, UserDefinedPin, framework_pin_version, is_supported_framework_pin_version,
-    locate_legacy_pin_start, parse_node_pins_report, parse_user_defined_pins_report,
+    locate_legacy_pin_start, parse_node_pins_report, parse_object_guid_report,
+    parse_user_defined_pins_report,
 };
 use crate::property::ParseCtx;
 use crate::reader::Reader;
@@ -54,14 +55,21 @@ pub(super) fn decode_pins_for_export(
     // consume win over the correct one.
     let layout = || {
         json!({
+            "inline_pins": pin_ctx.inline_pins(),
             "has_source_index": pin_ctx.has_source_index,
             "has_uobject_wrapper": pin_ctx.has_uobject_wrapper,
             "has_single_precision_float": pin_ctx.has_single_precision_float,
         })
     };
     let outcome = (|| {
-        let parsed = parse_node_pins_report(reader, pin_end, ctx, pin_ctx, &path)
-            .map_err(|diagnostic| diagnostic.with_context(layout()))?;
+        // Before `EdGraphPinOptimized` the pins are separate objects and a node
+        // writes only the object-GUID field here.
+        let parsed = if pin_ctx.inline_pins() {
+            parse_node_pins_report(reader, pin_end, ctx, pin_ctx, &path)
+        } else {
+            parse_object_guid_report(reader, &path)
+        }
+        .map_err(|diagnostic| diagnostic.with_context(layout()))?;
         let mut user_defined_pins: Option<Vec<UserDefinedPin>> = None;
         let mut selected_diagnostics = Vec::new();
         if editable_pin_class {
@@ -85,12 +93,12 @@ pub(super) fn decode_pins_for_export(
                         })));
                     }
                 }
-                if framework_version.is_none() {
+                if framework_version.is_none() && pin_ctx.file_version_ue5 > 0 {
                     selected_diagnostics.push(
                         Diagnostic::warning(
                             "framework_pin_version_missing",
                             format!("{path}/user_defined"),
-                            "Dev-Framework custom version is absent; parsed FUserPinInfo with the legacy FString name layout",
+                            "Dev-Framework custom version is absent from a UE5-format package; parsed FUserPinInfo with the legacy FString name layout",
                         )
                         .with_offset(reader.pos()),
                     );

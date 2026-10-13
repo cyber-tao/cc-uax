@@ -279,6 +279,7 @@ mod tests {
             property_block_closed: true,
             property_block_end: None,
             pins_failed: false,
+            pins_incomplete: false,
             decoded_spans: Vec::new(),
             decoded_gaps: Vec::new(),
             decoded_end: None,

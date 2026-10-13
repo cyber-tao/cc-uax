@@ -7,7 +7,7 @@ use crate::structured_value::{Value, json};
 use crate::summary::PackageFileSummary;
 use crate::version::{
     FBlueprintsObjectVersion, FFrameworkObjectVersion, FReleaseObjectVersion,
-    FUE5MainStreamObjectVersion, FUE5ReleaseStreamObjectVersion, ue4,
+    FUE5MainStreamObjectVersion, FUE5ReleaseStreamObjectVersion, ue4, ue5,
 };
 use anyhow::{Result, bail};
 
@@ -34,6 +34,8 @@ pub struct PinSerCtx {
     /// From `FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision`
     /// on float pin default values are single precision.
     pub has_single_precision_float: bool,
+    /// `FileVersionUE5`; a UE5-format package always writes inline pins.
+    pub file_version_ue5: i32,
     /// `FileVersionUE4` and the two custom versions that choose the
     /// `FEdGraphPinType` / `FEdGraphTerminalType` layout (`-1` when the package
     /// lacks the custom version). `Default` is the newest layout.
@@ -49,6 +51,7 @@ impl Default for PinSerCtx {
             has_source_index: false,
             has_uobject_wrapper: false,
             has_single_precision_float: false,
+            file_version_ue5: ue5::AUTOMATIC_VERSION,
             file_version_ue4: ue4::VER_UE4_AUTOMATIC_VERSION,
             framework_version: FFrameworkObjectVersion::LatestVersion,
             blueprints_version: FBlueprintsObjectVersion::LatestVersion,
@@ -57,6 +60,16 @@ impl Default for PinSerCtx {
 }
 
 impl PinSerCtx {
+    /// Whether nodes of this package write their pins inline
+    /// (`UEdGraphPin::SerializeAsOwningNode`, `UEdGraphNode::Serialize`): from
+    /// `FBlueprintsObjectVersion::EdGraphPinOptimized` on, and always in a
+    /// UE5-format package. Before it a node writes no pin stream and its pins are
+    /// separate `UEdGraphPin_Deprecated` objects.
+    pub fn inline_pins(&self) -> bool {
+        self.file_version_ue5 > 0
+            || self.blueprints_version >= FBlueprintsObjectVersion::EdGraphPinOptimized
+    }
+
     pub fn from_summary(s: &PackageFileSummary) -> Self {
         let main = s
             .custom_version(FUE5MainStreamObjectVersion::GUID)
@@ -72,6 +85,7 @@ impl PinSerCtx {
                 >= FReleaseObjectVersion::PinTypeIncludesUObjectWrapperFlag,
             has_single_precision_float: ue5_release
                 >= FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision,
+            file_version_ue5: s.file_version_ue5,
             file_version_ue4: s.file_version_ue4,
             framework_version: s
                 .custom_version(FFrameworkObjectVersion::GUID)
@@ -83,10 +97,33 @@ impl PinSerCtx {
     }
 }
 
+/// How a pin is identified: by the GUID a serialized pin carries, or, for a pin
+/// stored as a `UEdGraphPin_Deprecated` object (before
+/// `FBlueprintsObjectVersion::EdGraphPinOptimized`), by that object's package index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PinId {
+    Guid([u32; 4]),
+    Export(i32),
+}
+
+impl PinId {
+    pub fn guid(guid: Guid) -> Self {
+        PinId::Guid(guid.0)
+    }
+
+    /// The rendered identifier: GUID hex, or `export:<N>`.
+    pub fn render(self) -> String {
+        match self {
+            PinId::Guid(words) => Guid(words).to_hex(),
+            PinId::Export(index) => format!("export:{index}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PinRef {
     pub node_index: i32,
-    pub pin_id: Guid,
+    pub pin_id: PinId,
 }
 
 #[derive(Debug, Clone)]
@@ -128,7 +165,7 @@ pub struct PinEditorFlags {
 
 #[derive(Debug, Clone)]
 pub struct Pin {
-    pub pin_id: Guid,
+    pub pin_id: PinId,
     pub name: String,
     pub friendly_name: Option<Value>,
     pub source_index: Option<i32>,
@@ -288,6 +325,39 @@ pub fn parse_node_pins_report(
     }
 }
 
+/// What a node writes after its tagged block in a package whose pins are separate
+/// objects (`PinSerCtx::inline_pins` is false): only `UObject`'s object-GUID
+/// field, no pin stream.
+pub(crate) fn parse_object_guid_report(
+    r: &mut Reader,
+    path: &str,
+) -> std::result::Result<PinParse, Diagnostic> {
+    let start = r.pos();
+    let guid = (|| -> Result<Option<String>> {
+        if r.read_bool32()? {
+            let guid = r.read_guid()?;
+            return Ok((!guid.is_zero()).then(|| guid.to_hex()));
+        }
+        Ok(None)
+    })();
+    match guid {
+        Ok(object_guid) => Ok(PinParse {
+            object_guid,
+            pins: Vec::new(),
+        }),
+        Err(err) => {
+            let failed_at = r.pos();
+            let _ = r.seek(start);
+            Err(Diagnostic::warning(
+                "pin_parse_failed",
+                path,
+                format!("object GUID field failed: {err:#}"),
+            )
+            .with_offset(failed_at))
+        }
+    }
+}
+
 pub(crate) fn parse_user_defined_pins_report(
     r: &mut Reader,
     end: u64,
@@ -311,8 +381,13 @@ pub(crate) fn parse_user_defined_pins_report(
             } else {
                 r.read_fstring()?
             };
-            let pin_type = parse_pin_type(r, ctx, vc)?;
-            let direction = r.read_u8()?;
+            let (pin_type, direction) =
+                if vc.file_version_ue4 >= ue4::VER_UE4_SERIALIZE_PINTYPE_CONST {
+                    let pin_type = parse_pin_type(r, ctx, vc)?;
+                    (pin_type, r.read_u8()?)
+                } else {
+                    (parse_legacy_user_pin_type(r)?, USER_PIN_DEFAULT_DIRECTION)
+                };
             let default_value = r.read_fstring()?;
             if r.pos() > end {
                 bail!("user-defined pin region overrun");
@@ -351,6 +426,40 @@ pub(crate) fn parse_user_defined_pins_report(
     }
 }
 
+/// `EGPD_MAX`, the direction `FUserPinInfo`'s constructor leaves when the archive
+/// predates `VER_UE4_SERIALIZE_PINTYPE_CONST` and writes none.
+const USER_PIN_DEFAULT_DIRECTION: u8 = 2;
+
+/// The `FUserPinInfo` pin type below `VER_UE4_SERIALIZE_PINTYPE_CONST`
+/// (`operator<<(FArchive&, FUserPinInfo&)`): `bIsArray`, `bIsReference`, the
+/// category and sub-category as FStrings, then the sub-category object.
+fn parse_legacy_user_pin_type(r: &mut Reader) -> Result<PinType> {
+    let is_array = r.read_bool32()?;
+    let is_reference = r.read_bool32()?;
+    let category = r.read_fstring()?;
+    let sub_category = r.read_fstring()?;
+    let sub_category_object = r.read_i32()?;
+    Ok(PinType {
+        category,
+        sub_category,
+        sub_category_object,
+        container_type: if is_array {
+            CONTAINER_TYPE_ARRAY
+        } else {
+            CONTAINER_TYPE_NONE
+        },
+        value_type: None,
+        is_reference,
+        is_weak_pointer: false,
+        member_parent: 0,
+        member_name: String::new(),
+        member_guid: Guid([0; 4]),
+        is_const: false,
+        is_uobject_wrapper: false,
+        serialize_as_single_precision_float: false,
+    })
+}
+
 fn parse_pins_inner(
     r: &mut Reader,
     end: u64,
@@ -386,8 +495,14 @@ fn parse_pins_inner(
 
 fn parse_pin(r: &mut Reader, end: u64, ctx: &ParseCtx, vc: &PinSerCtx) -> Result<Pin> {
     let _owning_node = r.read_i32()?;
-    let pin_id = r.read_guid()?;
-    let name = ctx.names.resolve_raw(r.read_raw_name()?);
+    let pin_id = PinId::guid(r.read_guid()?);
+    // `UEdGraphPin::Serialize`: PinName is an FName from
+    // `FFrameworkObjectVersion::PinsStoreFName`, an FString before it.
+    let name = if vc.framework_version >= FFrameworkObjectVersion::PinsStoreFName {
+        ctx.names.resolve_raw(r.read_raw_name()?)
+    } else {
+        r.read_fstring()?
+    };
     let friendly_name = if !vc.filter_editor_only {
         Some(parse_text(r, ctx, end, 0)?)
     } else {
@@ -619,6 +734,6 @@ fn parse_pin_ref(r: &mut Reader) -> Result<Option<PinRef>> {
         return Ok(None);
     }
     let node_index = r.read_i32()?;
-    let pin_id = r.read_guid()?;
+    let pin_id = PinId::guid(r.read_guid()?);
     Ok(Some(PinRef { node_index, pin_id }))
 }

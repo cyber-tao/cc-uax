@@ -8,10 +8,9 @@ use crate::graph_models::*;
 use crate::model::MemberReference;
 use crate::package::Package;
 use crate::pin::{
-    CONTAINER_TYPE_ARRAY, CONTAINER_TYPE_MAP, CONTAINER_TYPE_NONE, CONTAINER_TYPE_SET, Pin,
+    CONTAINER_TYPE_ARRAY, CONTAINER_TYPE_MAP, CONTAINER_TYPE_NONE, CONTAINER_TYPE_SET, Pin, PinId,
     PinTerminalType, PinType, UserDefinedPin,
 };
-use crate::reader::Guid;
 use crate::structured_value::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -47,7 +46,7 @@ pub(crate) fn build_logic_graphs(
         node_graph.insert(export.identity.index, graph_index);
     }
 
-    let mut pin_by_id: HashMap<(i32, Guid), PinEndpoint<'_>> = HashMap::new();
+    let mut pin_by_id: HashMap<(i32, PinId), PinEndpoint<'_>> = HashMap::new();
     for export in &report.exports {
         let Some(&graph_index) = node_graph.get(&export.identity.index) else {
             continue;
@@ -77,7 +76,7 @@ fn graph_from_exports(
     report: &DecodeReport<'_>,
     graph_index: i32,
     nodes: &[&DecodedExport],
-    pin_by_id: &HashMap<(i32, Guid), PinEndpoint<'_>>,
+    pin_by_id: &HashMap<(i32, PinId), PinEndpoint<'_>>,
 ) -> LogicGraph {
     let graph_name = positive_export(report, graph_index)
         .map(|export| export.identity.name.clone())
@@ -136,7 +135,7 @@ fn graph_from_exports(
 
     // Intra-graph connectivity is fully carried by `edges`; keep only cross-graph
     // and unresolved targets on each pin's `linked_to` so it is not duplicated.
-    let intra_graph_pins: HashSet<(i32, Guid)> = nodes
+    let intra_graph_pins: HashSet<(i32, PinId)> = nodes
         .iter()
         .filter_map(|export| {
             export
@@ -164,7 +163,7 @@ fn graph_from_exports(
 fn graph_node_from_export(
     package: &Package,
     export: &DecodedExport,
-    intra_graph_pins: &HashSet<(i32, Guid)>,
+    intra_graph_pins: &HashSet<(i32, PinId)>,
 ) -> GraphNode {
     GraphNode {
         index: export.identity.index,
@@ -210,7 +209,7 @@ fn ftext_is_empty(value: &Value) -> bool {
 fn graph_pin_from_pin(
     package: &Package,
     pin: &Pin,
-    intra_graph_pins: &HashSet<(i32, Guid)>,
+    intra_graph_pins: &HashSet<(i32, PinId)>,
 ) -> GraphPin {
     let pin_type = PinType {
         category: pin.category.clone(),
@@ -228,7 +227,7 @@ fn graph_pin_from_pin(
         serialize_as_single_precision_float: pin.serialize_as_single_precision_float,
     };
     GraphPin {
-        pin_id: pin.pin_id.to_hex(),
+        pin_id: pin.pin_id.render(),
         name: pin.name.clone(),
         friendly_name: pin
             .friendly_name
@@ -280,7 +279,7 @@ fn graph_pin_from_pin(
 fn pin_reference_to_model(reference: &crate::pin::PinRef) -> GraphPinReference {
     GraphPinReference {
         node_index: reference.node_index,
-        pin_id: reference.pin_id.to_hex(),
+        pin_id: reference.pin_id.render(),
     }
 }
 
@@ -362,7 +361,7 @@ fn orient_edge<'a>(
     }
 }
 
-fn canonical_pair(left: PinEndpoint<'_>, right: PinEndpoint<'_>) -> (i32, Guid, i32, Guid) {
+fn canonical_pair(left: PinEndpoint<'_>, right: PinEndpoint<'_>) -> (i32, PinId, i32, PinId) {
     if endpoint_key(left) <= endpoint_key(right) {
         (
             left.node_index,
@@ -380,14 +379,14 @@ fn canonical_pair(left: PinEndpoint<'_>, right: PinEndpoint<'_>) -> (i32, Guid, 
     }
 }
 
-fn endpoint_key(endpoint: PinEndpoint<'_>) -> (i32, [u32; 4]) {
-    (endpoint.node_index, endpoint.pin.pin_id.0)
+fn endpoint_key(endpoint: PinEndpoint<'_>) -> (i32, PinId) {
+    (endpoint.node_index, endpoint.pin.pin_id)
 }
 
 fn graph_endpoint(endpoint: PinEndpoint<'_>) -> GraphEndpoint {
     GraphEndpoint {
         node_index: endpoint.node_index,
-        pin_id: endpoint.pin.pin_id.to_hex(),
+        pin_id: endpoint.pin.pin_id.render(),
     }
 }
 

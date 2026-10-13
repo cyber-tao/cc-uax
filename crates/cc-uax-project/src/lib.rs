@@ -13,6 +13,10 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 16: nodes of packages before `FBlueprintsObjectVersion::EdGraphPinOptimized` decode
+/// their pins from separate pin objects (and `FUserPinInfo` follows its UE4 layouts), so
+/// cached graph statuses, capabilities and summaries for UE4 Blueprints differ.
+///
 /// 15: UE4-format packages are analysed instead of indexed as unsupported with
 /// their reference tables, so cached statuses, capabilities and summaries for
 /// them differ.
@@ -51,7 +55,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 15;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 16;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,

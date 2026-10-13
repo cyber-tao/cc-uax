@@ -302,7 +302,7 @@ fn node_pin_array_decodes() {
 
     assert!(p.serialize_as_single_precision_float);
 
-    assert_eq!(p.pin_id.to_hex(), "00000001000000020000000300000004");
+    assert_eq!(p.pin_id.render(), "00000001000000020000000300000004");
 
     assert_eq!(p.linked_to.len(), 1);
 
@@ -317,7 +317,7 @@ fn node_pin_array_decodes() {
     assert_eq!(pass_through.node_index, 5);
 
     assert_eq!(
-        pass_through.pin_id.to_hex(),
+        pass_through.pin_id.render(),
         "00000008000000080000000800000008"
     );
 
@@ -1165,6 +1165,7 @@ fn decoded_export(index: i32, name: &str, pins: Option<Vec<Pin>>) -> DecodedExpo
         property_block_closed: true,
         property_block_end: None,
         pins_failed: false,
+        pins_incomplete: false,
         decoded_spans: Vec::new(),
         decoded_gaps: Vec::new(),
         decoded_end: None,
@@ -1175,7 +1176,7 @@ fn decoded_export(index: i32, name: &str, pins: Option<Vec<Pin>>) -> DecodedExpo
 
 fn graph_pin(pin_id: Guid, direction: u8, category: &str, links: Vec<(i32, Guid)>) -> Pin {
     Pin {
-        pin_id,
+        pin_id: crate::pin::PinId::guid(pin_id),
         name: "Pin".into(),
         friendly_name: None,
         source_index: None,
@@ -1190,7 +1191,10 @@ fn graph_pin(pin_id: Guid, direction: u8, category: &str, links: Vec<(i32, Guid)
         default_text: crate::DecodedValue::Null,
         linked_to: links
             .into_iter()
-            .map(|(node_index, pin_id)| crate::pin::PinRef { node_index, pin_id })
+            .map(|(node_index, pin_id)| crate::pin::PinRef {
+                node_index,
+                pin_id: crate::pin::PinId::guid(pin_id),
+            })
             .collect(),
         sub_pins: Vec::new(),
         parent_pin: None,
