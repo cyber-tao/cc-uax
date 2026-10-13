@@ -65,6 +65,7 @@ impl Package {
             &names,
             summary.soft_object_paths_offset,
             summary.soft_object_paths_count,
+            ue4,
             ue5,
         );
 
@@ -156,6 +157,7 @@ fn parse_soft_object_path_table(
     names: &NameMap,
     offset: i32,
     count: i32,
+    file_version_ue4: i32,
     file_version_ue5: i32,
 ) -> (Vec<Value>, Option<String>) {
     let mut out = Vec::new();
@@ -178,7 +180,7 @@ fn parse_soft_object_path_table(
     // only bound the entries have.
     let table_end = r.len();
     for i in 0..count {
-        match read_soft_object_path(r, names, file_version_ue5, table_end) {
+        match read_soft_object_path(r, names, file_version_ue4, file_version_ue5, table_end) {
             Ok(v) => out.push(v),
             Err(err) => {
                 return (
@@ -299,7 +301,13 @@ fn read_linker_soft_object_path(r: &mut Reader, package: &Package, end: u64) -> 
             .and_then(|index| package.soft_object_paths.get(index).cloned())
             .ok_or_else(|| anyhow::anyhow!("soft object path index out of range: {index}"));
     }
-    read_soft_object_path(r, &package.names, package.summary.file_version_ue5, end)
+    read_soft_object_path(
+        r,
+        &package.names,
+        package.summary.file_version_ue4,
+        package.summary.file_version_ue5,
+        end,
+    )
 }
 
 fn read_name_string_map(r: &mut Reader, names: &NameMap, end: u64) -> Result<Value> {

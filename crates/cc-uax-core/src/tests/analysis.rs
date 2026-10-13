@@ -388,6 +388,7 @@ fn bytes_between_decoders_are_a_visible_gap_not_decoded_bytes() {
     use crate::reader::RawName;
 
     let mut package = Package::parse(&build_minimal_package()).unwrap();
+    package.summary.custom_versions = modern_custom_versions();
     package.names = NameMap {
         names: vec![
             "MyPin".into(),

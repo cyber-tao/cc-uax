@@ -37,14 +37,15 @@ pub struct TypeName {
 /// [`read_inner_array_struct_name`]. `FSetProperty::SerializeItem` and
 /// `FMapProperty::SerializeItem` write no such tag, so a set element or map
 /// key/value struct is recoverable only from the declaring type: the package's own
-/// generated class, or the source-verified [`LEGACY_CONTAINER_STRUCT_NAMES`].
-fn has_unnamed_inner_struct(ty: &TypeName) -> bool {
-    let element_struct_name_is_in_payload = ty.name == "ArrayProperty";
+/// generated class, or the source-verified [`LEGACY_CONTAINER_TYPES`].
+fn has_unnamed_inner_struct(ty: &TypeName, file_version_ue4: i32) -> bool {
+    let element_struct_name_is_in_payload =
+        ty.name == "ArrayProperty" && file_version_ue4 >= ue4::VER_UE4_INNER_ARRAY_TAG_INFO;
     ty.params.iter().any(|param| {
         (!element_struct_name_is_in_payload
             && param.name == "StructProperty"
             && param.params.is_empty())
-            || has_unnamed_inner_struct(param)
+            || has_unnamed_inner_struct(param, file_version_ue4)
     })
 }
 
@@ -112,6 +113,8 @@ const PROPERTY_TYPE_NAMES: &[&str] = &[
     "LazyObjectProperty",
     "SoftObjectProperty",
     "SoftClassProperty",
+    "AssetObjectProperty",
+    "AssetClassProperty",
     "DelegateProperty",
     "MulticastDelegateProperty",
     "MulticastInlineDelegateProperty",
@@ -205,27 +208,27 @@ fn fallback_value(
 }
 
 impl TypeName {
-    fn leaf(name: String) -> Self {
+    pub(crate) fn leaf(name: String) -> Self {
         TypeName {
             name,
             params: Vec::new(),
         }
     }
 
-    fn with_params(name: String, params: Vec<TypeName>) -> Self {
+    pub(crate) fn with_params(name: String, params: Vec<TypeName>) -> Self {
         TypeName { name, params }
     }
 
     /// A `StructProperty` carrying a resolved `UScriptStruct` name, shaped the same
     /// way a complete type name would carry it.
-    pub(super) fn struct_of(struct_name: String) -> Self {
+    pub(crate) fn struct_of(struct_name: String) -> Self {
         Self::with_params("StructProperty".to_string(), vec![Self::leaf(struct_name)])
     }
 
     /// A `ByteProperty` known to hold enum names, shaped the way a complete type
     /// name carries the enum: the only fact the value decoder needs is that a
     /// parameter is present.
-    pub(super) fn byte_enum_of(enum_name: String) -> Self {
+    pub(crate) fn byte_enum_of(enum_name: String) -> Self {
         Self::with_params("ByteProperty".to_string(), vec![Self::leaf(enum_name)])
     }
 
@@ -515,7 +518,8 @@ pub(crate) fn parse_properties_report(
                     let _ = r.seek(value_start);
                     let n = (tag.size as usize).min(PREVIEW_MAX);
                     let preview = r.read_bytes(n).unwrap_or_default();
-                    let unnamed_struct = has_unnamed_inner_struct(&tag.type_name);
+                    let unnamed_struct =
+                        has_unnamed_inner_struct(&tag.type_name, ctx.file_version_ue4);
                     let message = format!(
                         "decoded property '{}' as {} past its declared value window: read to {consumed_to}, expected end {aligned}",
                         tag.name,
@@ -550,7 +554,8 @@ pub(crate) fn parse_properties_report(
                     let _ = r.seek(value_start);
                     let n = (tag.size as usize).min(PREVIEW_MAX);
                     let preview = r.read_bytes(n).unwrap_or_default();
-                    let unnamed_struct = has_unnamed_inner_struct(&tag.type_name);
+                    let unnamed_struct =
+                        has_unnamed_inner_struct(&tag.type_name, ctx.file_version_ue4);
                     let message = format!(
                         "failed to decode property '{}' as {}: {err:#}",
                         tag.name,
@@ -681,7 +686,7 @@ fn read_legacy_property_tag(
     let size = r.read_i32_within(end_limit, "tag size")?;
     let array_index = r.read_i32_within(end_limit, "tag array index")?;
     let (mut type_name, bool_val) = read_legacy_type_name(r, ctx, end_limit, &property_type)?;
-    resolve_legacy_container_structs(owner, &name, &mut type_name);
+    resolve_legacy_container_types(owner, &name, &mut type_name, ctx.file_version_ue4);
     // FPropertyTag stores HasPropertyGuid as uint8 (PropertyTag.h), not a
     // 4-byte FArchive::SerializeBool. Reading it as bool32 desyncs every
     // following tag on UE5.0–5.4 packages (FileVersionUE5 < 1012).
@@ -709,32 +714,59 @@ fn read_legacy_property_tag(
     })
 }
 
-/// A `TSet`/`TMap` property whose legacy tag cannot name its element structs, and
-/// the structs its declaration gives them.
+/// The declared property type of one element, key or value slot.
+#[derive(Clone, Copy)]
+enum Slot {
+    /// A `StructProperty` of the named `UScriptStruct` (short name).
+    Struct(&'static str),
+    /// Any other property type, by its `FProperty` class name.
+    Prop(&'static str),
+}
+
+impl Slot {
+    fn type_name(self) -> TypeName {
+        match self {
+            Slot::Struct(name) => TypeName::struct_of(name.to_string()),
+            Slot::Prop(name) => TypeName::leaf(name.to_string()),
+        }
+    }
+}
+
+/// A `TSet`/`TMap`/`TArray` property whose legacy tag cannot name its element
+/// types, and the types its declaration gives them.
 struct LegacyContainerDeclaration {
     /// Declaring struct or class short names. Empty when the property is declared
     /// on a type whose subclasses appear as the export class (UBlueprintGeneratedClass,
-    /// UNiagaraNodeFunctionCall) or on several structs (FNiagaraParameterStore and its
-    /// redirection subclass), where only the name can match; the exact-fit check on the
-    /// value window remains the guard for those.
+    /// UNiagaraNodeFunctionCall, UMaterialInstance) or on several structs
+    /// (FNiagaraParameterStore and its redirection subclass), where only the name
+    /// can match; the exact-fit check on the value window remains the guard for those.
     owners: &'static [&'static str],
     property: &'static str,
-    key_struct: Option<&'static str>,
-    value_struct: Option<&'static str>,
+    /// The element type of a set or array, or the key type of a map.
+    key: Option<Slot>,
+    value: Option<Slot>,
 }
 
 const fn declaration(
     owners: &'static [&'static str],
     property: &'static str,
-    key_struct: Option<&'static str>,
-    value_struct: Option<&'static str>,
+    key: Option<Slot>,
+    value: Option<Slot>,
 ) -> LegacyContainerDeclaration {
     LegacyContainerDeclaration {
         owners,
         property,
-        key_struct,
-        value_struct,
+        key,
+        value,
     }
+}
+
+const fn st(name: &'static str) -> Option<Slot> {
+    Some(Slot::Struct(name))
+}
+
+const fn pr(name: &'static str) -> Option<Slot> {
+    Some(Slot::Prop(name))
 }
 
 /// Element struct types of the `TSet`/`TMap` properties whose legacy tag cannot
@@ -783,104 +815,170 @@ const fn declaration(
 ///   tagged struct `FIKRetargetPose` declares `TMap<FName, FQuat>
 ///   BoneRotationOffsets`.
 ///
+/// The last group names the element type of struct arrays below
+/// `VER_UE4_INNER_ARRAY_TAG_INFO`, whose payload carries no inner tag:
+/// - `UMaterial::ReferencedTextureGuids` and `UMaterialInstance::ReferencedTextureGuids`
+///   (Material.h, MaterialInstance.h, 4.0 on; gone by 5.8): `TArray<FGuid>`.
+/// - `FKConvexElem::VertexData` (BodySetup.h in 4.0-4.13, ConvexElem.h from 4.14):
+///   `TArray<FVector>`.
+/// - `UBlueprint::LastEditedDocuments` (Blueprint.h, 4.0 on): `TArray<FEditedDocumentInfo>`;
+///   the export class is any Blueprint subclass, so the entry lists no owner.
+/// - `UStaticMesh::SourceModels`, `UMaterial::MaterialFunctionInfos` (4.0-4.14),
+///   `UMaterialExpressionMaterialFunctionCall::FunctionInputs`/`FunctionOutputs` and
+///   `FKAggregateGeom::SphereElems`/`BoxElems`/`SphylElems`/`ConvexElems`
+///   (StaticMesh.h, Material.h, MaterialExpressionMaterialFunctionCall.h and
+///   BodySetup.h from 4.0, AggregateGeom.h from 4.14): `TArray` of the same-named
+///   `FStaticMeshSourceModel`, `FMaterialFunctionInfo`, `FFunctionExpressionInput`,
+///   `FFunctionExpressionOutput`, `FKSphereElem`, `FKBoxElem`, `FKSphylElem` and
+///   `FKConvexElem`.
+///
+/// Below `VER_UE4_PROPERTY_TAG_SET_MAP_SUPPORT` a set or map tag carries no inner
+/// types at all, so every entry also supplies the key and value property types.
+///
 /// A wrong entry cannot misalign the stream: the value window is still bounded by
-/// the tag's `Size`, so a struct that does not fit fails into the usual fallback.
-const LEGACY_CONTAINER_STRUCT_NAMES: &[LegacyContainerDeclaration] = &[
-    declaration(&[], "PropertyGuids", None, Some("Guid")),
-    declaration(&[], "BoundPinNames", Some("Guid"), None),
+/// the tag's `Size`, so a type that does not fit fails into the usual fallback.
+const LEGACY_CONTAINER_TYPES: &[LegacyContainerDeclaration] = &[
+    declaration(&[], "PropertyGuids", pr("NameProperty"), st("Guid")),
+    declaration(&[], "BoundPinNames", st("Guid"), pr("NameProperty")),
     declaration(
         &[],
         "PinOutputToPinDefaultPersistentId",
-        Some("Guid"),
-        Some("Guid"),
+        st("Guid"),
+        st("Guid"),
     ),
     declaration(
         &[],
         "ParameterGuidMapping",
-        Some("NiagaraVariable"),
-        Some("Guid"),
+        st("NiagaraVariable"),
+        st("Guid"),
     ),
     declaration(
         &[],
         "VariableToScriptVariable",
-        Some("NiagaraVariable"),
-        None,
+        st("NiagaraVariable"),
+        pr("ObjectProperty"),
     ),
-    declaration(&[], "InputDescriptions", Some("NiagaraVariableBase"), None),
-    declaration(&[], "OutputDescriptions", Some("NiagaraVariableBase"), None),
+    declaration(
+        &[],
+        "InputDescriptions",
+        st("NiagaraVariableBase"),
+        pr("TextProperty"),
+    ),
+    declaration(
+        &[],
+        "OutputDescriptions",
+        st("NiagaraVariableBase"),
+        pr("TextProperty"),
+    ),
     declaration(
         &[],
         "UserParameterRedirects",
-        Some("NiagaraVariable"),
-        Some("NiagaraVariable"),
+        st("NiagaraVariable"),
+        st("NiagaraVariable"),
     ),
-    declaration(&[], "MessageKeyToMessageMap", Some("Guid"), None),
+    declaration(
+        &[],
+        "MessageKeyToMessageMap",
+        st("Guid"),
+        pr("ObjectProperty"),
+    ),
     declaration(
         &[],
         "TemplateParameterOverrides",
-        Some("NiagaraVariableBase"),
-        Some("NiagaraVariant"),
+        st("NiagaraVariableBase"),
+        st("NiagaraVariant"),
     ),
     declaration(
         &[],
         "InstanceParameterOverrides",
-        Some("NiagaraVariableBase"),
-        Some("NiagaraVariant"),
+        st("NiagaraVariableBase"),
+        st("NiagaraVariant"),
     ),
     declaration(
         &[],
         "AttributeCurves",
-        Some("AnimationAttributeIdentifier"),
-        Some("AttributeCurve"),
+        st("AnimationAttributeIdentifier"),
+        st("AttributeCurve"),
     ),
     declaration(
         &["LevelSequenceBindingReferences"],
         "BindingIdToReferences",
-        Some("Guid"),
-        Some("LevelSequenceBindingReferenceArray"),
+        st("Guid"),
+        st("LevelSequenceBindingReferenceArray"),
     ),
     declaration(
         &["LevelSequenceBindingReferences"],
         "AnimSequenceInstances",
-        Some("Guid"),
+        st("Guid"),
         None,
     ),
     declaration(
         &["LevelSequenceBindingReferences"],
         "PostProcessInstances",
-        Some("Guid"),
+        st("Guid"),
         None,
     ),
     declaration(
         &["DatasmithMaterialInstanceTemplate"],
         "VectorParameterValues",
-        None,
-        Some("LinearColor"),
+        pr("NameProperty"),
+        st("LinearColor"),
     ),
     declaration(
         &["IKRetargeter"],
         "RetargetPoses",
-        None,
-        Some("IKRetargetPose"),
+        pr("NameProperty"),
+        st("IKRetargetPose"),
     ),
     declaration(
         &["IKRetargeter"],
         "SourceRetargetPoses",
-        None,
-        Some("IKRetargetPose"),
+        pr("NameProperty"),
+        st("IKRetargetPose"),
     ),
     declaration(
         &["IKRetargeter"],
         "TargetRetargetPoses",
-        None,
-        Some("IKRetargetPose"),
+        pr("NameProperty"),
+        st("IKRetargetPose"),
     ),
     declaration(
         &["IKRetargetPose"],
         "BoneRotationOffsets",
-        None,
-        Some("Quat"),
+        pr("NameProperty"),
+        st("Quat"),
     ),
+    declaration(&[], "ReferencedTextureGuids", st("Guid"), None),
+    declaration(&["KConvexElem"], "VertexData", st("Vector"), None),
+    declaration(&[], "LastEditedDocuments", st("EditedDocumentInfo"), None),
+    declaration(
+        &["StaticMesh"],
+        "SourceModels",
+        st("StaticMeshSourceModel"),
+        None,
+    ),
+    declaration(
+        &["Material"],
+        "MaterialFunctionInfos",
+        st("MaterialFunctionInfo"),
+        None,
+    ),
+    declaration(
+        &["MaterialExpressionMaterialFunctionCall"],
+        "FunctionInputs",
+        st("FunctionExpressionInput"),
+        None,
+    ),
+    declaration(
+        &["MaterialExpressionMaterialFunctionCall"],
+        "FunctionOutputs",
+        st("FunctionExpressionOutput"),
+        None,
+    ),
+    declaration(&["KAggregateGeom"], "SphereElems", st("KSphereElem"), None),
+    declaration(&["KAggregateGeom"], "BoxElems", st("KBoxElem"), None),
+    declaration(&["KAggregateGeom"], "SphylElems", st("KSphylElem"), None),
+    declaration(&["KAggregateGeom"], "ConvexElems", st("KConvexElem"), None),
 ];
 
 /// The short name of the type `owner` reads the block of, when it has one: a
@@ -894,32 +992,56 @@ fn owner_short_name<'o>(owner: BlockOwner<'o>) -> Option<&'o str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Fills in the struct names a legacy set/map tag omitted. The declaring type
-/// comes first: a generated class of this package names the key and value struct
-/// of every Blueprint variable (see [`BlockOwner::Class`]), and that beats a table
-/// keyed by property name. Otherwise the property must be one whose declaration
-/// is known (see [`LEGACY_CONTAINER_STRUCT_NAMES`]) and whose owners, when the
-/// entry lists any, include the type being read.
-fn resolve_legacy_container_structs(
+/// Fills in the types a legacy container tag omitted. The declaring type comes
+/// first: a generated class of this package names the key and value type of every
+/// Blueprint variable (see [`BlockOwner::Class`]), and that beats a table keyed by
+/// property name. Otherwise the property must be one whose declaration is known
+/// (see [`LEGACY_CONTAINER_TYPES`]) and whose owners, when the entry lists any,
+/// include the type being read.
+///
+/// Three layouts leave something to fill. Below
+/// `VER_UE4_PROPERTY_TAG_SET_MAP_SUPPORT` a set or map tag carries no inner types
+/// (UE takes them from the property, `FMapProperty::SerializeItem`), so they are
+/// supplied whole, but only when the declaration names every slot. From it on, a
+/// set or map slot that is a bare `StructProperty` gets its struct name. Below
+/// `VER_UE4_INNER_ARRAY_TAG_INFO` an array payload carries no inner tag, so a bare
+/// `StructProperty` element gets its struct name the same way.
+fn resolve_legacy_container_types(
     owner: BlockOwner<'_>,
     property_name: &str,
     type_name: &mut TypeName,
+    file_version_ue4: i32,
 ) {
-    if !matches!(type_name.name.as_str(), "SetProperty" | "MapProperty") {
-        return;
+    let is_bare_struct =
+        |param: &TypeName| param.name == "StructProperty" && param.params.is_empty();
+    let is_array = type_name.name == "ArrayProperty";
+    match type_name.name.as_str() {
+        "ArrayProperty" => {
+            if file_version_ue4 >= ue4::VER_UE4_INNER_ARRAY_TAG_INFO
+                || !type_name.params.first().is_some_and(is_bare_struct)
+            {
+                return;
+            }
+        }
+        "SetProperty" | "MapProperty" => {
+            if !type_name.params.is_empty() && !type_name.params.iter().any(is_bare_struct) {
+                return;
+            }
+        }
+        _ => return,
     }
-    let reflected_names = match owner {
+    let reflected_types = match owner {
         BlockOwner::Class {
             reflected: Some(reflected),
             ..
-        } => reflected.container_struct_names(property_name, &type_name.name),
+        } => reflected.container_types(property_name, &type_name.name),
         _ => None,
     };
-    let (key_struct, value_struct) = if let Some(names) = reflected_names {
-        (names.key, names.value)
+    let (key, value) = if let Some(types) = reflected_types {
+        (types.key, types.value)
     } else {
         let owner_name = owner_short_name(owner);
-        let Some(declaration) = LEGACY_CONTAINER_STRUCT_NAMES.iter().find(|declaration| {
+        let Some(declaration) = LEGACY_CONTAINER_TYPES.iter().find(|declaration| {
             declaration.property == property_name
                 && (declaration.owners.is_empty()
                     || owner_name.is_some_and(|name| declaration.owners.contains(&name)))
@@ -927,21 +1049,32 @@ fn resolve_legacy_container_structs(
             return;
         };
         (
-            declaration.key_struct.map(str::to_string),
-            declaration.value_struct.map(str::to_string),
+            declaration.key.map(Slot::type_name),
+            declaration.value.map(Slot::type_name),
         )
     };
-    let fill = |param: Option<&mut TypeName>, struct_name: Option<String>| {
-        if let (Some(param), Some(struct_name)) = (param, struct_name)
-            && param.name == "StructProperty"
-            && param.params.is_empty()
+    if type_name.params.is_empty() {
+        match (type_name.name.as_str(), key, value) {
+            ("SetProperty", Some(key), _) => type_name.params = vec![key],
+            ("MapProperty", Some(key), Some(value)) => type_name.params = vec![key, value],
+            _ => {}
+        }
+        return;
+    }
+    let fill = |param: Option<&mut TypeName>, declared: Option<TypeName>| {
+        if let (Some(param), Some(declared)) = (param, declared)
+            && is_bare_struct(param)
+            && declared.name == "StructProperty"
+            && !declared.params.is_empty()
         {
-            param.params.push(TypeName::leaf(struct_name));
+            *param = declared;
         }
     };
     let mut params = type_name.params.iter_mut();
-    fill(params.next(), key_struct);
-    fill(params.next(), value_struct);
+    fill(params.next(), key);
+    if !is_array {
+        fill(params.next(), value);
+    }
 }
 fn read_legacy_type_name(
     r: &mut Reader,

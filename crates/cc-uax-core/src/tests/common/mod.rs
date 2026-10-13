@@ -730,3 +730,28 @@ pub fn push_empty_ftext(v: &mut Vec<u8>) {
     v.push(0xFF);
     push_i32(v, 0);
 }
+
+/// A policy for a package that carries the editor custom version at its newest
+/// value, as every real editor package does; the rest are missing (-1).
+pub fn modern_policy() -> crate::version::SerializationPolicy {
+    crate::version::SerializationPolicy {
+        editor_version: crate::version::FEditorObjectVersion::LatestVersion,
+        ..Default::default()
+    }
+}
+
+/// The custom versions every real editor package records for the editor and
+/// framework streams, at their newest values.
+pub fn modern_custom_versions() -> Vec<crate::summary::CustomVersion> {
+    use crate::version::{FEditorObjectVersion, FFrameworkObjectVersion};
+    vec![
+        crate::summary::CustomVersion {
+            key: FEditorObjectVersion::GUID,
+            version: FEditorObjectVersion::LatestVersion,
+        },
+        crate::summary::CustomVersion {
+            key: FFrameworkObjectVersion::GUID,
+            version: FFrameworkObjectVersion::LatestVersion,
+        },
+    ]
+}

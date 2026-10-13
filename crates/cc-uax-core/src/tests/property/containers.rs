@@ -3,7 +3,7 @@ use crate::model::OpaqueReason;
 use crate::name::NameMap;
 use crate::pin::PinSerCtx;
 use crate::property::{
-    BlockOwner, ContainerStructNames, ContainerStructs, ParseCtx, parse_object_properties_report,
+    BlockOwner, ContainerDeclarations, ContainerTypes, ParseCtx, parse_object_properties_report,
     parse_properties, parse_properties_report, parse_struct_properties_report,
 };
 use crate::reader::Reader;
@@ -358,12 +358,14 @@ struct FakeDeclarations {
     value_struct: &'static str,
 }
 
-impl ContainerStructNames for FakeDeclarations {
-    fn container_struct_names(&self, property: &str, container: &str) -> Option<ContainerStructs> {
+impl ContainerDeclarations for FakeDeclarations {
+    fn container_types(&self, property: &str, container: &str) -> Option<ContainerTypes> {
         (property == "VectorParameterValues" && container == self.container).then(|| {
-            ContainerStructs {
+            ContainerTypes {
                 key: None,
-                value: Some(self.value_struct.to_string()),
+                value: Some(crate::property::TypeName::struct_of(
+                    self.value_struct.to_string(),
+                )),
             }
         })
     }
@@ -911,6 +913,7 @@ fn read_soft_object_path_pre_1007_is_single_fname() {
     let value = crate::property::read_soft_object_path(
         &mut r,
         &names,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::LARGE_WORLD_COORDINATES, // 1004 < 1007
         data.len() as u64,
     )
@@ -938,6 +941,7 @@ fn read_soft_object_path_from_1007_is_top_level_asset_path_pair() {
     let value = crate::property::read_soft_object_path(
         &mut r,
         &names,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES,
         data.len() as u64,
     )
@@ -968,6 +972,7 @@ fn read_soft_object_path_utf8_subpath_without_nul_is_consumed() {
     let value = crate::property::read_soft_object_path(
         &mut r,
         &names,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES,
         data.len() as u64,
     )

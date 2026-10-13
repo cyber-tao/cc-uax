@@ -41,7 +41,7 @@ use crate::script::expr_token::{
     EX_SwitchValue, EX_TextConst, EX_Tracepoint, EX_TransformConst, EX_True, EX_UInt64Const,
     EX_UnicodeStringConst, EX_Vector3fConst, EX_VectorConst, EX_VirtualFunction, EX_WireTracepoint,
 };
-use crate::version::{FFortniteMainBranchObjectVersion, FReleaseObjectVersion, ue5};
+use crate::version::{FFortniteMainBranchObjectVersion, ue5};
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -165,9 +165,11 @@ enum TextLiteral {
 pub(crate) struct BytecodeContext<'a> {
     pub(crate) package: &'a Package,
     pub(crate) file_version_ue5: i32,
-    /// `FReleaseObjectVersion`, which decides whether an `FFieldPath` carries its
-    /// owner. Missing (`-1`) selects the pre-owner layout, as UE does.
+    /// `FReleaseObjectVersion` and `FFortniteMainBranchObjectVersion`, which decide
+    /// whether an `FFieldPath` carries its owner. Missing (`-1`) selects the
+    /// pre-owner layout, as UE does.
     pub(crate) release_object_version: i32,
+    pub(crate) fortnite_main_version: i32,
     pub(crate) text_literals: TextLiteralLayout,
 }
 
@@ -177,7 +179,10 @@ impl BytecodeContext<'_> {
     }
 
     fn field_path_has_owner(&self) -> bool {
-        self.release_object_version >= FReleaseObjectVersion::FFieldPathOwnerSerialization
+        crate::version::field_path_has_owner(
+            self.fortnite_main_version,
+            self.release_object_version,
+        )
     }
 }
 

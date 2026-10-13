@@ -1,6 +1,7 @@
 use crate::property::ParseCtx;
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
+use crate::version::{FFortniteMainBranchObjectVersion, FSequencerObjectVersion};
 use anyhow::{Result, bail};
 // Sequencer MovieScene channels/ranges.
 pub(super) fn parse_sequencer_struct(
@@ -9,6 +10,18 @@ pub(super) fn parse_sequencer_struct(
     ctx: &ParseCtx,
     value_end: u64,
 ) -> Result<Option<Value>> {
+    // FMovieSceneFloatChannel::Serialize (MovieSceneFloatChannel.cpp 4.25-4.27,
+    // TMovieSceneCurveChannelImpl::Serialize in 5.x) returns false, leaving the
+    // channel tagged, unless FSequencerObjectVersion reached
+    // SerializeFloatChannelCompletely or FortniteMain reached SerializeFloatChannelShowCurve.
+    if matches!(name, "MovieSceneFloatChannel" | "MovieSceneDoubleChannel")
+        && ctx.serialization.sequencer_version
+            < FSequencerObjectVersion::SerializeFloatChannelCompletely
+        && ctx.serialization.fortnite_main_version
+            < FFortniteMainBranchObjectVersion::SerializeFloatChannelShowCurve
+    {
+        return Ok(None);
+    }
     let v = match name {
         "MovieSceneFrameRange" => {
             let lower_type = r.read_u8()?;

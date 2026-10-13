@@ -24,7 +24,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Analyze one versioned, uncooked UE5 package.
+    /// Analyze one versioned, uncooked UE4 or UE5 package.
     Asset(AssetArgs),
     /// Index and analyze an Unreal project or Content directory.
     Project(ProjectArgs),

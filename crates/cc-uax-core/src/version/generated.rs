@@ -1301,3 +1301,54 @@ pub mod FCoreObjectVersion {
     pub const SkeletalMaterialEditorDataStripping: i32 = 3;
     pub const FProperties: i32 = 4;
 }
+
+/// `FBlueprintsObjectVersion` (Engine/Source/Runtime/Core/Public/UObject/BlueprintsObjectVersion.h).
+pub mod FBlueprintsObjectVersion {
+    use super::Guid;
+    pub const GUID: Guid = Guid([0xB0D8_32E4, 0x1F89_4F0D, 0xACCF_7EB7, 0x36FD_4AA2]);
+    /// Latest version of each release in `RELEASES`; -1 where it is not declared.
+    pub const LATEST_BY_RELEASE: [i32; 37] = [
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 3, 5, 7, 8, 9, 10, 10, 10, 10, 10, 10, 10,
+        10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+    ];
+    /// Latest version of the newest release in `RELEASES`.
+    pub const LatestVersion: i32 = 10;
+    pub const BeforeCustomVersionWasAdded: i32 = 0;
+    pub const OverridenEventReferenceFixup: i32 = 1;
+    pub const CleanBlueprintFunctionFlags: i32 = 2;
+    pub const ArrayGetByRefUpgrade: i32 = 3;
+    pub const EdGraphPinOptimized: i32 = 4;
+    pub const AllowDeletionConformed: i32 = 5;
+    pub const AdvancedContainerSupport: i32 = 6;
+    pub const SCSHasComponentTemplateClass: i32 = 7;
+    pub const ComponentTemplateClassSupport: i32 = 8;
+    pub const ArrayGetFuncsReplacedByCustomNode: i32 = 9;
+    pub const DisallowObjectConfigVars: i32 = 10;
+}
+
+/// `FSequencerObjectVersion` (Engine/Source/Runtime/Core/Public/UObject/SequencerObjectVersion.h).
+pub mod FSequencerObjectVersion {
+    use super::Guid;
+    pub const GUID: Guid = Guid([0x7B5A_E74C, 0xD270_4C10, 0xA958_5798, 0x0B21_2A5A]);
+    /// Latest version of each release in `RELEASES`; -1 where it is not declared.
+    pub const LATEST_BY_RELEASE: [i32; 37] = [
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 1, 3, 4, 4, 4, 6, 9, 9, 11, 11, 11,
+        12, 12, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13,
+    ];
+    /// Latest version of the newest release in `RELEASES`.
+    pub const LatestVersion: i32 = 13;
+    pub const BeforeCustomVersionWasAdded: i32 = 0;
+    pub const RenameMediaSourcePlatformPlayers: i32 = 1;
+    pub const ConvertEnableRootMotionToForceRootLock: i32 = 2;
+    pub const ConvertMultipleRowsToTracks: i32 = 3;
+    pub const WhenFinishedDefaultsToRestoreState: i32 = 4;
+    pub const EvaluationTree: i32 = 5;
+    pub const WhenFinishedDefaultsToProjectDefault: i32 = 6;
+    pub const FloatToIntConversion: i32 = 7;
+    pub const PurgeSpawnableBlueprints: i32 = 8;
+    pub const FinishUMGEvaluation: i32 = 9;
+    pub const SerializeFloatChannel: i32 = 10;
+    pub const ModifyLinearKeysForOldInterp: i32 = 11;
+    pub const SerializeFloatChannelCompletely: i32 = 12;
+    pub const SpawnableImprovements: i32 = 13;
+}

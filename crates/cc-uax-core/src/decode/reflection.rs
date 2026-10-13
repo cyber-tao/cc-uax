@@ -1,13 +1,13 @@
 //! The package's own reflected class declarations.
 //!
 //! A legacy (`FileVersionUE5` < 1012) `TSet`/`TMap` tag records no element struct
-//! name, but a generated class's `ChildProperties` do: every Blueprint variable is
-//! an `FProperty` whose inner fields name the key and value struct. An export whose
+//! name (below `VER_UE4_PROPERTY_TAG_SET_MAP_SUPPORT` no element type at all), but a
+//! generated class's `ChildProperties` do: every Blueprint variable is an `FProperty` whose inner fields name the key and value struct. An export whose
 //! class is a reflected class of the same package can therefore be resolved from
 //! the package alone, with no table of engine declarations.
 
 use super::DecodedExport;
-use crate::property::{ContainerStructNames, ContainerStructs};
+use crate::property::{ContainerDeclarations, ContainerTypes, TypeName};
 use crate::script::field::DecodedField;
 use std::collections::HashMap;
 
@@ -65,8 +65,8 @@ pub(super) struct ReflectedClass<'r> {
     class: i32,
 }
 
-impl ContainerStructNames for ReflectedClass<'_> {
-    fn container_struct_names(&self, property: &str, container: &str) -> Option<ContainerStructs> {
+impl ContainerDeclarations for ReflectedClass<'_> {
+    fn container_types(&self, property: &str, container: &str) -> Option<ContainerTypes> {
         let mut index = self.class;
         for _ in 0..MAX_SUPER_STRUCT_DEPTH {
             let declaration = self.reflection.structs.get(&index)?;
@@ -80,9 +80,9 @@ impl ContainerStructNames for ReflectedClass<'_> {
                 if field.type_name != container {
                     return None;
                 }
-                return Some(ContainerStructs {
-                    key: struct_slot(field.inner.first()),
-                    value: struct_slot(field.inner.get(1)),
+                return Some(ContainerTypes {
+                    key: slot_type(field.inner.first()),
+                    value: slot_type(field.inner.get(1)),
                 });
             }
             index = declaration.super_struct?;
@@ -91,16 +91,30 @@ impl ContainerStructNames for ReflectedClass<'_> {
     }
 }
 
-/// The short struct name a container slot declares: `LinearColor` for
-/// `/Script/CoreUObject.LinearColor`, `S_Foo` for `/Game/X/S_Foo.S_Foo`. Only a
-/// `StructProperty` that names its struct contributes; an enum-backed byte is left
-/// to the exact-fit width probe.
-fn struct_slot(field: Option<&DecodedField>) -> Option<String> {
+/// The property type a container slot declares. A `StructProperty` carries the
+/// short struct name (`LinearColor` for `/Script/CoreUObject.LinearColor`, `S_Foo`
+/// for `/Game/X/S_Foo.S_Foo`); an enum-backed byte or `EnumProperty` keeps its
+/// enum; anything else is its bare property class.
+fn slot_type(field: Option<&DecodedField>) -> Option<TypeName> {
     let field = field?;
-    if field.type_name != "StructProperty" {
-        return None;
-    }
-    let full_name = field.type_object.as_deref()?;
-    let short = full_name.rsplit(['.', '/']).next()?;
-    (!short.is_empty()).then(|| short.to_string())
+    let short_object = || {
+        let full_name = field.type_object.as_deref()?;
+        let short = full_name.rsplit(['.', '/']).next()?;
+        (!short.is_empty()).then(|| short.to_string())
+    };
+    Some(match field.type_name.as_str() {
+        "StructProperty" => TypeName::struct_of(short_object()?),
+        "ByteProperty" => match short_object() {
+            Some(enum_name) => TypeName::byte_enum_of(enum_name),
+            None => TypeName::leaf("ByteProperty".to_string()),
+        },
+        "EnumProperty" => TypeName::with_params(
+            "EnumProperty".to_string(),
+            vec![
+                TypeName::leaf(short_object()?),
+                TypeName::leaf("ByteProperty".to_string()),
+            ],
+        ),
+        other => TypeName::leaf(other.to_string()),
+    })
 }

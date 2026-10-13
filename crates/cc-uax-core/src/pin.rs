@@ -6,8 +6,8 @@ use crate::reader::{Guid, Reader};
 use crate::structured_value::{Value, json};
 use crate::summary::PackageFileSummary;
 use crate::version::{
-    FFrameworkObjectVersion, FReleaseObjectVersion, FUE5MainStreamObjectVersion,
-    FUE5ReleaseStreamObjectVersion,
+    FBlueprintsObjectVersion, FFrameworkObjectVersion, FReleaseObjectVersion,
+    FUE5MainStreamObjectVersion, FUE5ReleaseStreamObjectVersion, ue4,
 };
 use anyhow::{Result, bail};
 
@@ -22,7 +22,7 @@ pub(crate) const CONTAINER_TYPE_MAP: u8 = 3;
 #[cfg(test)]
 pub(crate) const PIN_DIRECTION_INPUT: u8 = 0;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct PinSerCtx {
     pub filter_editor_only: bool,
     /// From `FUE5MainStreamObjectVersion::EdGraphPinSourceIndex` on an
@@ -34,6 +34,26 @@ pub struct PinSerCtx {
     /// From `FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision`
     /// on float pin default values are single precision.
     pub has_single_precision_float: bool,
+    /// `FileVersionUE4` and the two custom versions that choose the
+    /// `FEdGraphPinType` / `FEdGraphTerminalType` layout (`-1` when the package
+    /// lacks the custom version). `Default` is the newest layout.
+    pub file_version_ue4: i32,
+    pub framework_version: i32,
+    pub blueprints_version: i32,
+}
+
+impl Default for PinSerCtx {
+    fn default() -> Self {
+        Self {
+            filter_editor_only: false,
+            has_source_index: false,
+            has_uobject_wrapper: false,
+            has_single_precision_float: false,
+            file_version_ue4: ue4::VER_UE4_AUTOMATIC_VERSION,
+            framework_version: FFrameworkObjectVersion::LatestVersion,
+            blueprints_version: FBlueprintsObjectVersion::LatestVersion,
+        }
+    }
 }
 
 impl PinSerCtx {
@@ -52,6 +72,13 @@ impl PinSerCtx {
                 >= FReleaseObjectVersion::PinTypeIncludesUObjectWrapperFlag,
             has_single_precision_float: ue5_release
                 >= FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision,
+            file_version_ue4: s.file_version_ue4,
+            framework_version: s
+                .custom_version(FFrameworkObjectVersion::GUID)
+                .unwrap_or(-1),
+            blueprints_version: s
+                .custom_version(FBlueprintsObjectVersion::GUID)
+                .unwrap_or(-1),
         }
     }
 }
@@ -432,22 +459,65 @@ fn parse_pin(r: &mut Reader, end: u64, ctx: &ParseCtx, vc: &PinSerCtx) -> Result
     })
 }
 
+/// `FEdGraphPinType::Serialize` (EdGraphPin.cpp). Below
+/// `VER_UE4_EDGRAPHPINTYPE_SERIALIZATION` the struct is tagged, not this layout;
+/// callers that decode a struct property check that before calling.
 pub(crate) fn parse_pin_type(r: &mut Reader, ctx: &ParseCtx, vc: &PinSerCtx) -> Result<PinType> {
-    let category = ctx.names.resolve_raw(r.read_raw_name()?);
-    let sub_category = ctx.names.resolve_raw(r.read_raw_name()?);
+    let (mut category, sub_category) = read_pin_category_pair(r, ctx, vc)?;
+    if vc.file_version_ue4 < ue4::VER_UE4_ADDED_SOFT_OBJECT_PATH {
+        rename_asset_category(&mut category);
+    }
     let sub_category_object = r.read_i32()?;
-    let container_type = r.read_u8()?;
-    let value_type = if container_type == CONTAINER_TYPE_MAP {
-        Some(parse_terminal_type(r, ctx, vc)?)
-    } else {
-        None
-    };
+    let (container_type, value_type) =
+        if vc.framework_version >= FFrameworkObjectVersion::EdGraphPinContainerType {
+            let container_type = r.read_u8()?;
+            let value_type = if container_type == CONTAINER_TYPE_MAP {
+                Some(parse_terminal_type(r, ctx, vc)?)
+            } else {
+                None
+            };
+            (container_type, value_type)
+        } else {
+            let mut is_map = false;
+            let mut is_set = false;
+            let mut value_type = None;
+            if vc.blueprints_version >= FBlueprintsObjectVersion::AdvancedContainerSupport {
+                is_map = r.read_bool32()?;
+                if is_map {
+                    value_type = Some(parse_terminal_type(r, ctx, vc)?);
+                }
+                is_set = r.read_bool32()?;
+            }
+            let is_array = r.read_bool32()?;
+            // ToPinContainerType(bIsArray, bIsSet, bIsMap)
+            let container_type = if is_array {
+                CONTAINER_TYPE_ARRAY
+            } else if is_set {
+                CONTAINER_TYPE_SET
+            } else if is_map {
+                CONTAINER_TYPE_MAP
+            } else {
+                CONTAINER_TYPE_NONE
+            };
+            (container_type, value_type)
+        };
     let is_reference = r.read_bool32()?;
     let is_weak_pointer = r.read_bool32()?;
-    let member_parent = r.read_i32()?;
-    let member_name = ctx.names.resolve_raw(r.read_raw_name()?);
-    let member_guid = r.read_guid()?;
-    let is_const = r.read_bool32()?;
+    let (member_parent, member_name, member_guid) =
+        if vc.file_version_ue4 >= ue4::VER_UE4_MEMBERREFERENCE_IN_PINTYPE {
+            (
+                r.read_i32()?,
+                ctx.names.resolve_raw(r.read_raw_name()?),
+                r.read_guid()?,
+            )
+        } else {
+            (0, String::new(), Guid([0; 4]))
+        };
+    let is_const = if vc.file_version_ue4 >= ue4::VER_UE4_SERIALIZE_PINTYPE_CONST {
+        r.read_bool32()?
+    } else {
+        false
+    };
     let is_uobject_wrapper = if vc.has_uobject_wrapper {
         r.read_bool32()?
     } else {
@@ -475,9 +545,43 @@ pub(crate) fn parse_pin_type(r: &mut Reader, ctx: &ParseCtx, vc: &PinSerCtx) -> 
     })
 }
 
+/// Category and sub-category: FNames from `FFrameworkObjectVersion::PinsStoreFName`,
+/// FStrings before it.
+fn read_pin_category_pair(
+    r: &mut Reader,
+    ctx: &ParseCtx,
+    vc: &PinSerCtx,
+) -> Result<(String, String)> {
+    if vc.framework_version >= FFrameworkObjectVersion::PinsStoreFName {
+        let category = ctx.names.resolve_raw(r.read_raw_name()?);
+        let sub_category = ctx.names.resolve_raw(r.read_raw_name()?);
+        Ok((category, sub_category))
+    } else {
+        let category = r.read_fstring()?;
+        let sub_category = r.read_fstring()?;
+        Ok((category, sub_category))
+    }
+}
+
+/// The `asset`/`assetclass` to `softobject`/`softclass` rename UE applies on load
+/// below `VER_UE4_ADDED_SOFT_OBJECT_PATH`.
+fn rename_asset_category(category: &mut String) {
+    match category.as_str() {
+        "asset" => *category = "softobject".to_string(),
+        "assetclass" => *category = "softclass".to_string(),
+        _ => {}
+    }
+}
+
+/// `operator<<(FArchive&, FEdGraphTerminalType&)` (EdGraphNode.cpp). The category
+/// rename lives in its FString branch only, as in UE.
 fn parse_terminal_type(r: &mut Reader, ctx: &ParseCtx, vc: &PinSerCtx) -> Result<PinTerminalType> {
-    let category = ctx.names.resolve_raw(r.read_raw_name()?);
-    let sub_category = ctx.names.resolve_raw(r.read_raw_name()?);
+    let (mut category, sub_category) = read_pin_category_pair(r, ctx, vc)?;
+    if vc.framework_version < FFrameworkObjectVersion::PinsStoreFName
+        && vc.file_version_ue4 < ue4::VER_UE4_ADDED_SOFT_OBJECT_PATH
+    {
+        rename_asset_category(&mut category);
+    }
     let sub_category_object = r.read_i32()?;
     let is_const = r.read_bool32()?;
     let is_weak_pointer = r.read_bool32()?;

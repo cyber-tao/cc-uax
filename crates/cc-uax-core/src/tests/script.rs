@@ -84,6 +84,7 @@ fn bytecode_ctx<'a>(package: &'a Package, file_version_ue5: i32) -> BytecodeCont
         package,
         file_version_ue5,
         release_object_version: FReleaseObjectVersion::FFieldPathOwnerSerialization,
+        fortnite_main_version: -1,
         text_literals: TextLiteralLayout::WithDevNotes,
     }
 }

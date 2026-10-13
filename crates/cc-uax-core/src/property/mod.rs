@@ -59,24 +59,24 @@ pub enum BlockOwner<'o> {
     /// when the class is a `UStruct` export of this package.
     Class {
         name: &'o str,
-        reflected: Option<&'o dyn ContainerStructNames>,
+        reflected: Option<&'o dyn ContainerDeclarations>,
     },
 }
 
-/// Key/element and value struct short names a declaration supplies for one
-/// legacy set/map property.
-pub struct ContainerStructs {
-    pub key: Option<String>,
-    pub value: Option<String>,
+/// Key/element and value types a declaration supplies for one legacy container
+/// property (a struct slot is a `StructProperty` carrying its short struct name).
+pub struct ContainerTypes {
+    pub key: Option<TypeName>,
+    pub value: Option<TypeName>,
 }
 
 /// A source of reflected declarations (implemented by the decode module over
 /// the package's own `ChildProperties`); the property module must not depend on
 /// `script`.
-pub trait ContainerStructNames {
+pub trait ContainerDeclarations {
     /// `None` when this source knows nothing about `property` or declares it as
     /// something other than the container kind the tag carries.
-    fn container_struct_names(&self, property: &str, container: &str) -> Option<ContainerStructs>;
+    fn container_types(&self, property: &str, container: &str) -> Option<ContainerTypes>;
 }
 
 #[derive(Debug, Clone)]

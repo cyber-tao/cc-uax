@@ -111,6 +111,8 @@ DEFAULT_CONFIG = Config(
         "FEditorObjectVersion",
         "FAnimPhysObjectVersion",
         "FCoreObjectVersion",
+        "FBlueprintsObjectVersion",
+        "FSequencerObjectVersion",
     ),
     expr_token=ExprTokenEnum("EExprToken", SCRIPT_HEADER, frozenset({"EX_Max"})),
 )

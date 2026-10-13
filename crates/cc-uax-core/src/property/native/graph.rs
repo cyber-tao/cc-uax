@@ -1,6 +1,7 @@
 use crate::property::ParseCtx;
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
+use crate::version::ue4;
 use anyhow::Result;
 
 // Blueprint pin type embedded as a native struct payload.
@@ -11,6 +12,11 @@ pub(super) fn parse_graph_pin_struct(
 ) -> Result<Option<Value>> {
     let v = match name {
         "EdGraphPinType" => {
+            // FEdGraphPinType::Serialize returns false below
+            // VER_UE4_EDGRAPHPINTYPE_SERIALIZATION, which leaves the struct tagged.
+            if ctx.file_version_ue4 < ue4::VER_UE4_EDGRAPHPINTYPE_SERIALIZATION {
+                return Ok(None);
+            }
             let pin_type = crate::pin::parse_pin_type(r, ctx, &ctx.pins)?;
             let mut o = Map::new();
             o.insert("category".into(), json!(pin_type.category));

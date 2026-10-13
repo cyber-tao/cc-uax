@@ -2361,6 +2361,7 @@ fn native_struct_edgraph_pin_type_decodes() {
             has_source_index: false,
             has_uobject_wrapper: true,
             has_single_precision_float: true,
+            ..PinSerCtx::default()
         },
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,

@@ -1,7 +1,7 @@
 use crate::property::ParseCtx;
 use crate::reader::Reader;
 use crate::structured_value::{Value, json};
-use crate::version::ue5;
+use crate::version::{ue4, ue5};
 use anyhow::Result;
 
 fn large_world(ctx: &ParseCtx) -> bool {
@@ -37,12 +37,55 @@ fn vec4(r: &mut Reader, lwc: bool) -> Result<Value> {
     }))
 }
 
+/// The core structs a UE4-format package stores natively: the `immutable` set of
+/// NoExportTypes.h (which `FIntVector` and `FBox2D` joined in 4.5 and 4.9, and
+/// `FPackedRGB10A2N`/`FPackedRGBA16N` in 4.14) and the structs whose `Serialize`
+/// writes a fixed layout.
+fn is_ue4_native_math_struct(name: &str) -> bool {
+    matches!(
+        name,
+        "Guid"
+            | "Vector"
+            | "Vector4"
+            | "Vector2D"
+            | "TwoVectors"
+            | "Plane"
+            | "Rotator"
+            | "Quat"
+            | "PackedNormal"
+            | "PackedRGB10A2N"
+            | "PackedRGBA16N"
+            | "IntPoint"
+            | "IntVector"
+            | "Color"
+            | "LinearColor"
+            | "Box"
+            | "Box2D"
+            | "OrientedBox"
+            | "Matrix"
+            | "DateTime"
+            | "Timespan"
+            | "RichCurveKey"
+            | "FrameNumber"
+    )
+}
+
 pub(super) fn parse_math_struct(
     r: &mut Reader,
     name: &str,
     ctx: &ParseCtx,
 ) -> Result<Option<Value>> {
     let lwc = large_world(ctx);
+    // A UE4-format package only has the UE4 `immutable` core types (NoExportTypes.h)
+    // plus the structs with their own `Serialize` below; every other math struct,
+    // IntRect and Sphere included, is a plain tagged USTRUCT there.
+    if ctx.file_version_ue5 == 0 && !is_ue4_native_math_struct(name) {
+        return Ok(None);
+    }
+    // FRichCurveKey::Serialize returns false below VER_UE4_SERIALIZE_RICH_CURVE_KEY.
+    if name == "RichCurveKey" && ctx.file_version_ue4 < ue4::VER_UE4_SERIALIZE_RICH_CURVE_KEY {
+        return Ok(None);
+    }
     let v = match name {
         // Note: FVector_NetQuantize* subclasses only declare WithNetSerializer, so
         // their package payload is tagged properties — do not decode them natively.

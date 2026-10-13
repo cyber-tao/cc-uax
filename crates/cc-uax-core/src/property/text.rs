@@ -1,7 +1,9 @@
 use super::{PREVIEW_MAX, ParseCtx, to_hex, validate_count};
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
-use crate::version::{FFortniteMainBranchObjectVersion, FUE5ReleaseStreamObjectVersion};
+use crate::version::{
+    FEditorObjectVersion, FFortniteMainBranchObjectVersion, FUE5ReleaseStreamObjectVersion, ue4,
+};
 use anyhow::{Result, bail};
 
 /// Decode an `FText`. Every read is bounded by `end`, the declared end of the
@@ -12,12 +14,35 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
     if depth > 32 {
         bail!("FText nesting too deep");
     }
+    // FText::SerializeText: below VER_UE4_FTEXT_HISTORY an FText is its source
+    // string, then (from VER_UE4_ADDED_NAMESPACE_AND_KEY_DATA_TO_FTEXT) the
+    // namespace and key, then the flags, with no history byte.
+    if ctx.file_version_ue4 < ue4::VER_UE4_FTEXT_HISTORY {
+        let source = r.read_fstring_within(end, "FText source")?;
+        let (namespace, key) =
+            if ctx.file_version_ue4 >= ue4::VER_UE4_ADDED_NAMESPACE_AND_KEY_DATA_TO_FTEXT {
+                (
+                    r.read_fstring_within(end, "FText namespace")?,
+                    r.read_fstring_within(end, "FText key")?,
+                )
+            } else {
+                (String::new(), String::new())
+            };
+        let flags = r.read_u32_within(end, "FText flags")?;
+        return Ok(json!({
+            "text": source, "namespace": namespace, "key": key, "flags": flags
+        }));
+    }
     let flags = r.read_u32_within(end, "FText flags")?;
     let history_type = r.read_i8_within(end, "FText history type")?;
     match history_type {
+        // ETextHistoryType::None: the `default:` branch of the loader switch, which
+        // reads the culture-invariant string only from
+        // FEditorObjectVersion::CultureInvariantTextSerializationKeyStability.
         -1 => {
-            let has_culture_invariant =
-                r.read_i32_within(end, "FText culture invariant flag")? != 0;
+            let has_culture_invariant = ctx.serialization.editor_version
+                >= FEditorObjectVersion::CultureInvariantTextSerializationKeyStability
+                && r.read_i32_within(end, "FText culture invariant flag")? != 0;
             if has_culture_invariant {
                 let s = r.read_fstring_within(end, "FText culture invariant string")?;
                 Ok(json!({ "text": s, "flags": flags }))
@@ -87,7 +112,7 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
             validate_count(count, end.saturating_sub(r.pos()), 5, "FText argument-data")?;
             let mut arguments = Vec::with_capacity(count as usize);
             for _ in 0..count {
-                let name = r.read_fstring_within(end, "FText argument name")?;
+                let name = parse_format_argument_name(r, ctx, end, depth + 1)?;
                 let value = parse_format_argument_data(r, ctx, end, depth + 1)?;
                 arguments.push(json!({ "name": name, "value": value }));
             }
@@ -97,12 +122,25 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
         }
         4 => parse_number_format_history(r, ctx, end, "AsNumber", flags, false, depth),
         5 => parse_number_format_history(r, ctx, end, "AsPercent", flags, false, depth),
-        6 => parse_number_format_history(r, ctx, end, "AsCurrency", flags, true, depth),
+        6 => parse_number_format_history(
+            r,
+            ctx,
+            end,
+            "AsCurrency",
+            flags,
+            ctx.file_version_ue4 >= ue4::VER_UE4_ADDED_CURRENCY_CODE_TO_FTEXT,
+            depth,
+        ),
         7 => {
-            // AsDate: SourceDateTime (int64) + DateStyle (int8) + TimeZone + Culture.
+            // AsDate: SourceDateTime (int64) + DateStyle (int8) + TimeZone (from
+            // VER_UE4_FTEXT_HISTORY_DATE_TIMEZONE) + Culture.
             let datetime = r.read_i64_within(end, "FText date value")?;
             let date_style = r.read_i8_within(end, "FText date style")?;
-            let time_zone = r.read_fstring_within(end, "FText time zone")?;
+            let time_zone = if ctx.file_version_ue4 >= ue4::VER_UE4_FTEXT_HISTORY_DATE_TIMEZONE {
+                r.read_fstring_within(end, "FText time zone")?
+            } else {
+                String::new()
+            };
             let culture = r.read_fstring_within(end, "FText culture")?;
             Ok(json!({
                 "history": "AsDate", "datetime": datetime, "date_style": date_style,
@@ -232,7 +270,7 @@ fn parse_number_format_history(
     };
     let source_value = parse_format_argument(r, ctx, end, depth + 1)?;
     let format_options = if r.read_bool32_within(end, "FText format options flag")? {
-        Some(parse_number_formatting_options(r, end)?)
+        Some(parse_number_formatting_options(r, ctx, end)?)
     } else {
         None
     };
@@ -251,11 +289,12 @@ fn parse_number_format_history(
     Ok(Value::Object(o))
 }
 
-/// FNumberFormattingOptions::operator<<. AlwaysSign is version-gated on
-/// FEditorObjectVersion, but that threshold predates UE5, so any in-scope (UE5)
-/// package always serializes it.
-fn parse_number_formatting_options(r: &mut Reader, end: u64) -> Result<Value> {
-    let always_sign = r.read_bool32_within(end, "FText always sign")?;
+/// FNumberFormattingOptions::operator<<. AlwaysSign exists from
+/// FEditorObjectVersion::AddedAlwaysSignNumberFormattingOption.
+fn parse_number_formatting_options(r: &mut Reader, ctx: &ParseCtx, end: u64) -> Result<Value> {
+    let always_sign = ctx.serialization.editor_version
+        >= FEditorObjectVersion::AddedAlwaysSignNumberFormattingOption
+        && r.read_bool32_within(end, "FText always sign")?;
     let use_grouping = r.read_bool32_within(end, "FText use grouping")?;
     let rounding_mode = r.read_i8_within(end, "FText rounding mode")?;
     let minimum_integral_digits = r.read_i32_within(end, "FText minimum integral digits")?;
@@ -273,15 +312,43 @@ fn parse_number_formatting_options(r: &mut Reader, end: u64) -> Result<Value> {
     }))
 }
 
+/// `FFormatArgumentData::ArgumentName`: an FString from
+/// VER_UE4_K2NODE_VAR_REFERENCEGUIDS, an FText before it (UE reads the FText and
+/// keeps its display string).
+fn parse_format_argument_name(
+    r: &mut Reader,
+    ctx: &ParseCtx,
+    end: u64,
+    depth: usize,
+) -> Result<String> {
+    if ctx.file_version_ue4 >= ue4::VER_UE4_K2NODE_VAR_REFERENCEGUIDS {
+        return r.read_fstring_within(end, "FText argument name");
+    }
+    let text = parse_text(r, ctx, end, depth + 1)?;
+    Ok(text
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string())
+}
+
 /// FFormatArgumentData::operator<< — like FFormatArgumentValue but there is no
-/// UInt variant, and Int is i64 only from TextFormatArgumentData64bitSupport.
+/// UInt variant; the type byte exists from
+/// FEditorObjectVersion::TextFormatArgumentDataIsVariant (older data is always
+/// Text) and Int is i64 only from TextFormatArgumentData64bitSupport.
 fn parse_format_argument_data(
     r: &mut Reader,
     ctx: &ParseCtx,
     end: u64,
     depth: usize,
 ) -> Result<Value> {
-    let arg_type = r.read_u8_within(end, "FFormatArgumentData type")?;
+    let arg_type = if ctx.serialization.editor_version
+        >= FEditorObjectVersion::TextFormatArgumentDataIsVariant
+    {
+        r.read_u8_within(end, "FFormatArgumentData type")?
+    } else {
+        4
+    };
     Ok(match arg_type {
         0 => {
             if ctx.serialization.ue5_release_stream_version

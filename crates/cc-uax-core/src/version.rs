@@ -6,6 +6,15 @@ mod generated;
 
 pub use generated::*;
 
+/// Whether an `FFieldPath` carries its owner `UStruct` after the path names
+/// (`operator<<(FArchive&, FFieldPath&)`, FieldPath.cpp): either the FortniteMain
+/// or the Release stream reached `FFieldPathOwnerSerialization`. A missing version
+/// is `-1`, which selects the path-only layout.
+pub fn field_path_has_owner(fortnite_main_version: i32, release_object_version: i32) -> bool {
+    fortnite_main_version >= FFortniteMainBranchObjectVersion::FFieldPathOwnerSerialization
+        || release_object_version >= FReleaseObjectVersion::FFieldPathOwnerSerialization
+}
+
 /// Custom-version values that select native struct serialization layouts.
 ///
 /// Unreal returns `-1` when a package does not contain a requested custom
@@ -21,9 +30,17 @@ pub struct SerializationPolicy {
     pub property_bag_version: i32,
     pub ue5_release_stream_version: i32,
     pub editor_version: i32,
+    pub release_object_version: i32,
+    pub sequencer_version: i32,
     pub anim_phys_version: i32,
     pub core_object_version: i32,
     pub framework_object_version: i32,
+}
+
+impl SerializationPolicy {
+    pub fn field_path_has_owner(&self) -> bool {
+        field_path_has_owner(self.fortnite_main_version, self.release_object_version)
+    }
 }
 
 impl Default for SerializationPolicy {
@@ -37,6 +54,8 @@ impl Default for SerializationPolicy {
             property_bag_version: -1,
             ue5_release_stream_version: -1,
             editor_version: -1,
+            release_object_version: -1,
+            sequencer_version: -1,
             anim_phys_version: -1,
             core_object_version: -1,
             framework_object_version: -1,

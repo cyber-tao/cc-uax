@@ -134,6 +134,7 @@ pub(crate) struct ScriptStructContext<'a> {
     /// reflected fields as `FField`s (`ChildProperties`) through `SerializeProperties`.
     pub(crate) core_object_version: i32,
     pub(crate) release_object_version: i32,
+    pub(crate) fortnite_main_version: i32,
     pub(crate) file_version_ue5: i32,
     /// Which `EBlueprintTextLiteralType` numbering `EX_TextConst` uses.
     pub(crate) text_literals: bytecode::TextLiteralLayout,
@@ -163,6 +164,10 @@ impl<'a> ScriptStructContext<'a> {
             release_object_version: package
                 .summary
                 .custom_version(FReleaseObjectVersion::GUID)
+                .unwrap_or(-1),
+            fortnite_main_version: package
+                .summary
+                .custom_version(FFortniteMainBranchObjectVersion::GUID)
                 .unwrap_or(-1),
             file_version_ue5: package.summary.file_version_ue5,
         }
@@ -270,6 +275,7 @@ fn decode_bytecode(
         package: ctx.package,
         file_version_ue5: ctx.file_version_ue5,
         release_object_version: ctx.release_object_version,
+        fortnite_main_version: ctx.fortnite_main_version,
         text_literals: ctx.text_literals,
     };
     let (summary, failure) = reader.with_limit(script_end, |reader| {

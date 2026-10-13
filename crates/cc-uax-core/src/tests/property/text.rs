@@ -35,7 +35,7 @@ fn text_property_unknown_history_falls_back_to_hex() {
         pins: PinSerCtx::default(),
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
@@ -74,7 +74,7 @@ fn parse_text_property_value(value: &[u8]) -> crate::DecodedValue {
         pins: PinSerCtx::default(),
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
@@ -202,7 +202,7 @@ fn text_ordered_format_decodes() {
         pins: PinSerCtx::default(),
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
@@ -250,7 +250,7 @@ fn text_string_table_entry_decodes() {
         pins: PinSerCtx::default(),
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
@@ -309,7 +309,7 @@ fn text_base_history_reads_dev_notes_at_fortnite_main_260() {
     push_fstring(&mut v, "editor note");
     let serialization = crate::version::SerializationPolicy {
         fortnite_main_version: crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText,
-        ..Default::default()
+        ..modern_policy()
     };
     let (value, pos, ok) = parse_text_bytes(&v, serialization, false);
     assert!(ok);
@@ -326,7 +326,7 @@ fn text_base_history_skips_dev_notes_below_260_and_when_filtered() {
     let at_threshold_minus_one = crate::version::SerializationPolicy {
         fortnite_main_version: crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText
             - 1,
-        ..Default::default()
+        ..modern_policy()
     };
     let (value, pos, ok) = parse_text_bytes(&v, at_threshold_minus_one, false);
     assert!(ok);
@@ -336,14 +336,14 @@ fn text_base_history_skips_dev_notes_below_260_and_when_filtered() {
         "DevNotes must remain unconsumed below 260"
     );
 
-    let missing = crate::version::SerializationPolicy::default();
+    let missing = modern_policy();
     let (_, missing_pos, missing_ok) = parse_text_bytes(&v, missing, false);
     assert!(missing_ok);
     assert!(missing_pos < v.len() as u64);
 
     let at_260 = crate::version::SerializationPolicy {
         fortnite_main_version: crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText,
-        ..Default::default()
+        ..modern_policy()
     };
     let (_, filtered_pos, filtered_ok) = parse_text_bytes(&v, at_260, true);
     assert!(filtered_ok);
@@ -360,7 +360,7 @@ fn text_base_history_dev_notes_truncation_fails() {
     push_i32(&mut v, 8); // DevNotes length, but no payload
     let serialization = crate::version::SerializationPolicy {
         fortnite_main_version: crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText,
-        ..Default::default()
+        ..modern_policy()
     };
     let (_, _, ok) = parse_text_bytes(&v, serialization, false);
     assert!(!ok, "truncated DevNotes must fail rather than guess");
@@ -384,7 +384,7 @@ fn format_argument_data_int_width_follows_release_stream_12() {
     let below = crate::version::SerializationPolicy {
         ue5_release_stream_version:
             crate::version::FUE5ReleaseStreamObjectVersion::TextFormatArgumentData64bitSupport - 1,
-        ..Default::default()
+        ..modern_policy()
     };
     let (value, pos, ok) = parse_text_bytes(&i32_payload, below, true);
     assert!(ok);
@@ -392,7 +392,7 @@ fn format_argument_data_int_width_follows_release_stream_12() {
     assert_eq!(value["history"].as_str(), Some("ArgumentFormat"));
     assert_eq!(value["arguments"][0]["value"].as_i64(), Some(42));
 
-    let missing = crate::version::SerializationPolicy::default();
+    let missing = modern_policy();
     let (missing_value, missing_pos, missing_ok) = parse_text_bytes(&i32_payload, missing, true);
     assert!(missing_ok);
     assert_eq!(missing_pos, i32_payload.len() as u64);
@@ -402,7 +402,7 @@ fn format_argument_data_int_width_follows_release_stream_12() {
     let at = crate::version::SerializationPolicy {
         ue5_release_stream_version:
             crate::version::FUE5ReleaseStreamObjectVersion::TextFormatArgumentData64bitSupport,
-        ..Default::default()
+        ..modern_policy()
     };
     let (wide, wide_pos, wide_ok) = parse_text_bytes(&i64_payload, at, true);
     assert!(wide_ok);
@@ -419,7 +419,7 @@ fn format_argument_data_unknown_type_fails() {
     push_i32(&mut v, 1);
     push_fstring(&mut v, "X");
     v.push(1u8); // UInt is not valid on FFormatArgumentData
-    let (_, _, ok) = parse_text_bytes(&v, crate::version::SerializationPolicy::default(), true);
+    let (_, _, ok) = parse_text_bytes(&v, modern_policy(), true);
     assert!(!ok);
 }
 
@@ -434,8 +434,7 @@ fn format_argument_value_gender_stays_u64() {
     push_i32(&mut v, 1);
     v.push(5u8); // Gender
     push_u64(&mut v, 2);
-    let (value, pos, ok) =
-        parse_text_bytes(&v, crate::version::SerializationPolicy::default(), true);
+    let (value, pos, ok) = parse_text_bytes(&v, modern_policy(), true);
     assert!(ok);
     assert_eq!(pos, v.len() as u64);
     assert_eq!(value["arguments"][0].as_u64(), Some(2));

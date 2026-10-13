@@ -244,7 +244,7 @@ fn node_pin_array_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
 
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
 
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
 
@@ -356,7 +356,7 @@ fn node_pin_parse_failure_reports_diagnostic() {
         pins: PinSerCtx::default(),
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
@@ -449,12 +449,13 @@ fn edgraph_pin_type_map_container_decodes() {
             has_uobject_wrapper: true,
 
             has_single_precision_float: true,
+            ..PinSerCtx::default()
         },
 
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
 
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
 
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
 
@@ -527,7 +528,7 @@ fn legacy_property_terminator_locates_the_same_pin_stream_as_script_offset() {
         pins: pin_context,
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1009,
         nested_diagnostics: Default::default(),
@@ -538,7 +539,7 @@ fn legacy_property_terminator_locates_the_same_pin_stream_as_script_offset() {
         pins: pin_context,
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1010,
         nested_diagnostics: Default::default(),
@@ -600,7 +601,7 @@ fn locate_legacy_pin_start_after_bool_property_tags() {
             pins: PinSerCtx::default(),
             soft_object_paths: &[],
             soft_object_paths_unavailable: false,
-            serialization: crate::version::SerializationPolicy::default(),
+            serialization: modern_policy(),
             file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: fv,
             nested_diagnostics: Default::default(),
@@ -631,6 +632,7 @@ fn ue50_to_ue53_k2_nodes_decode_bool_tags_none_guid_and_pins() {
     for (fv, major, minor) in [(1004, 5, 0), (1008, 5, 1), (1009, 5, 3)] {
         let header = build_minimal_package_with_version(fv, major, minor);
         let mut package = Package::parse(&header).unwrap();
+        package.summary.custom_versions = modern_custom_versions();
         package.names = NameMap {
             names: vec![
                 "MyPin".into(),
@@ -747,7 +749,7 @@ fn pin_friendly_name_consumes_ftext_dev_notes() {
         serialization: crate::version::SerializationPolicy {
             fortnite_main_version:
                 crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText,
-            ..Default::default()
+            ..modern_policy()
         },
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1018,
@@ -782,7 +784,7 @@ fn legacy_pin_boundary_is_not_guessed_without_none_terminator() {
         pins: PinSerCtx::default(),
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1009,
         nested_diagnostics: Default::default(),
@@ -806,7 +808,7 @@ fn user_defined_pins_follow_framework_name_layout() {
         pins: PinSerCtx::default(),
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
-        serialization: crate::version::SerializationPolicy::default(),
+        serialization: modern_policy(),
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1017,
         nested_diagnostics: Default::default(),

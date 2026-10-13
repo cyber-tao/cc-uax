@@ -13,7 +13,7 @@ use crate::object::ObjectExport;
 use crate::package::Package;
 use crate::pin::{Pin, PinSerCtx, UserDefinedPin};
 use crate::property::{
-    BlockOwner, ContainerStructNames, ParseCtx, PropertyEntry, PropertyParseStatus,
+    BlockOwner, ContainerDeclarations, ParseCtx, PropertyEntry, PropertyParseStatus,
 };
 use crate::reader::{Guid, Reader};
 pub(crate) use crate::script::is_script_bytecode_class;
@@ -26,8 +26,9 @@ use crate::version::{
     FAnimPhysObjectVersion, FCoreObjectVersion, FEditorObjectVersion,
     FFortniteMainBranchObjectVersion, FFortniteReleaseBranchCustomObjectVersion,
     FFrameworkObjectVersion, FInstancedStructCustomVersion, FNiagaraCustomVersion,
-    FPropertyBagCustomVersion, FStateTreeInstanceStorageCustomVersion,
-    FUE5ReleaseStreamObjectVersion, SerializationPolicy, ue5,
+    FPropertyBagCustomVersion, FReleaseObjectVersion, FSequencerObjectVersion,
+    FStateTreeInstanceStorageCustomVersion, FUE5ReleaseStreamObjectVersion, SerializationPolicy,
+    ue5,
 };
 use std::collections::HashMap;
 
@@ -292,6 +293,14 @@ impl Package {
                     .summary
                     .custom_version(FEditorObjectVersion::GUID)
                     .unwrap_or(-1),
+                release_object_version: self
+                    .summary
+                    .custom_version(FReleaseObjectVersion::GUID)
+                    .unwrap_or(-1),
+                sequencer_version: self
+                    .summary
+                    .custom_version(FSequencerObjectVersion::GUID)
+                    .unwrap_or(-1),
                 anim_phys_version: self
                     .summary
                     .custom_version(FAnimPhysObjectVersion::GUID)
@@ -517,7 +526,7 @@ impl Package {
                         name: class_full,
                         reflected: reflected
                             .as_ref()
-                            .map(|handle| handle as &dyn ContainerStructNames),
+                            .map(|handle| handle as &dyn ContainerDeclarations),
                     },
                     options.properties || capture_adapter_properties,
                     diagnostics,

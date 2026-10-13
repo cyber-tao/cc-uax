@@ -78,7 +78,11 @@ pub(crate) fn parse_value(
                 .resolve_raw(r.read_raw_name_within(value_end, "delegate function")?);
             json!({ "object": (ctx.resolve_object)(object), "function": function })
         }
-        "MulticastInlineDelegateProperty" | "MulticastSparseDelegateProperty" => {
+        // UE4 up to 4.22 names the inline form MulticastDelegateProperty
+        // (TMulticastScriptDelegate: a TArray of FScriptDelegate).
+        "MulticastDelegateProperty"
+        | "MulticastInlineDelegateProperty"
+        | "MulticastSparseDelegateProperty" => {
             let count = r.read_i32_within(value_end, "delegate invocation count")?;
             let remaining = value_end.saturating_sub(r.pos());
             validate_count(count, remaining, 12, "delegate invocation")?;
@@ -92,11 +96,16 @@ pub(crate) fn parse_value(
             }
             Value::Array(arr)
         }
-        "SoftObjectProperty" | "SoftClassProperty" => parse_soft_object(r, ctx, value_end)?,
-        // FFieldPath::operator<< writes the FName path array then the owner
-        // UStruct. UE gates the owner on FFortniteMainBranchObjectVersion or
-        // FReleaseObjectVersion reaching FFieldPathOwnerSerialization; every
-        // in-scope UE5 package satisfies both, so it is always present here.
+        // AssetObjectProperty/AssetClassProperty are the UE4 up to 4.17 names of
+        // SoftObjectProperty/SoftClassProperty.
+        "SoftObjectProperty"
+        | "SoftClassProperty"
+        | "AssetObjectProperty"
+        | "AssetClassProperty" => parse_soft_object(r, ctx, value_end)?,
+        // FFieldPath::operator<< writes the FName path array, then the owner
+        // UStruct only once FFortniteMainBranchObjectVersion or
+        // FReleaseObjectVersion reached FFieldPathOwnerSerialization. A path of
+        // exactly one `None` is the empty path.
         "FieldPathProperty" => {
             let count = r.read_i32_within(value_end, "FieldPath length")?;
             let remaining = value_end.saturating_sub(r.pos());
@@ -108,8 +117,15 @@ pub(crate) fn parse_value(
                         .resolve_raw(r.read_raw_name_within(value_end, "FieldPath segment")?),
                 );
             }
-            let owner = r.read_i32_within(value_end, "FieldPath owner")?;
-            json!({ "path": path, "owner": (ctx.resolve_object)(owner) })
+            if path.len() == 1 && path[0] == "None" {
+                path.clear();
+            }
+            if ctx.serialization.field_path_has_owner() {
+                let owner = r.read_i32_within(value_end, "FieldPath owner")?;
+                json!({ "path": path, "owner": (ctx.resolve_object)(owner) })
+            } else {
+                json!({ "path": path })
+            }
         }
         "OptionalProperty" => {
             // FOptionalProperty::SerializeItem encodes presence via the binary
@@ -482,7 +498,10 @@ fn parse_struct(
     value_end: u64,
     scope: StructScope,
 ) -> Result<Value> {
-    if struct_name == "SoftObjectPath" || struct_name == "SoftClassPath" {
+    if matches!(
+        struct_name,
+        "SoftObjectPath" | "SoftClassPath" | "StringAssetReference" | "StringClassReference"
+    ) {
         return parse_soft_object(r, ctx, value_end);
     }
     // From PROPERTY_TAG_COMPLETE_TYPE_NAME the tag carries HasBinaryOrNativeSerialize.
@@ -610,19 +629,33 @@ pub(crate) fn parse_soft_object(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("soft object path index out of range: {index}"));
     }
-    read_soft_object_path(r, ctx.names, ctx.file_version_ue5, value_end)
+    read_soft_object_path(
+        r,
+        ctx.names,
+        ctx.file_version_ue4,
+        ctx.file_version_ue5,
+        value_end,
+    )
 }
 
-/// Decode an inline `FSoftObjectPath` (`SerializePathWithoutFixup`). Before
-/// `FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES` the path is a single FName holding
-/// the whole asset path; from that version on it is an `FTopLevelAssetPath`
-/// (package name, asset name) pair.
+/// Decode an inline `FSoftObjectPath` (`SerializePathWithoutFixup`). Below
+/// `VER_UE4_ADDED_SOFT_OBJECT_PATH` the path is a single FString that
+/// `FSoftObjectPath::SetPath` splits; below
+/// `FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES` it is a single FName holding the
+/// whole asset path plus an FString sub path; from that version on it is an
+/// `FTopLevelAssetPath` (package name, asset name) pair.
 pub(crate) fn read_soft_object_path(
     r: &mut Reader,
     names: &NameMap,
+    file_version_ue4: i32,
     file_version_ue5: i32,
     value_end: u64,
 ) -> Result<Value> {
+    if file_version_ue4 < ue4::VER_UE4_ADDED_SOFT_OBJECT_PATH {
+        let path = r.read_fstring_within(value_end, "soft object path string")?;
+        let (asset_path, sub_path) = split_soft_object_path_string(&path);
+        return Ok(soft_object_value(asset_path, sub_path));
+    }
     let asset_path = if file_version_ue5 >= ue5::FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES {
         let package_name =
             names.resolve_raw(r.read_raw_name_within(value_end, "soft object package name")?);
@@ -637,9 +670,48 @@ pub(crate) fn read_soft_object_path(
         names.resolve_raw(r.read_raw_name_within(value_end, "soft object path")?)
     };
     let sub_path = r.read_fstring_within(value_end, "soft object sub path")?;
+    Ok(soft_object_value(asset_path, sub_path))
+}
+
+fn soft_object_value(asset_path: String, sub_path: String) -> Value {
     if sub_path.is_empty() {
-        Ok(json!({ "asset_path": asset_path }))
+        json!({ "asset_path": asset_path })
     } else {
-        Ok(json!({ "asset_path": asset_path, "sub_path": sub_path }))
+        json!({ "asset_path": asset_path, "sub_path": sub_path })
     }
+}
+
+/// `FSoftObjectPath::SetPath(FStringView)`: an empty or `None` string is the empty
+/// path; an export-text wrapper `Class'..'` is trimmed
+/// (`FPackageName::ExportTextPathToObjectPath`); the path must start with `/`,
+/// must not end with or contain consecutive `.`/`:` delimiters, and splits at the
+/// first two delimiters into package name, asset name and sub path (with `:`
+/// normalised to `.`). Anything else is not a recognised path and becomes empty.
+fn split_soft_object_path_string(path: &str) -> (String, String) {
+    const EMPTY: (String, String) = (String::new(), String::new());
+    if path.is_empty() || path == "None" {
+        return EMPTY;
+    }
+    let object_path = match (path.find('\''), path.rfind('\'')) {
+        (Some(open), Some(close)) if close > open => &path[open + 1..close],
+        _ => path,
+    };
+    let is_delimiter = |c: char| c == '.' || c == ':';
+    let chars: Vec<char> = object_path.chars().collect();
+    if chars.first() != Some(&'/')
+        || chars.last().is_none_or(|&c| is_delimiter(c))
+        || chars
+            .windows(2)
+            .skip(1)
+            .any(|pair| is_delimiter(pair[0]) && is_delimiter(pair[1]))
+    {
+        return EMPTY;
+    }
+    let mut parts = object_path.splitn(3, is_delimiter);
+    let package = parts.next().unwrap_or_default();
+    let Some(asset) = parts.next() else {
+        return (package.to_string(), String::new());
+    };
+    let sub_path = parts.next().unwrap_or_default().replace(':', ".");
+    (format!("{package}.{asset}"), sub_path)
 }
