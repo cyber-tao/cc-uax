@@ -232,6 +232,49 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(len(merged.warnings), 1)
         self.assertIn("FX::Old", merged.warnings[0])
 
+    def test_rename_adds_declared_as_with_compressed_ranges(self):
+        releases = tuple((4, minor) for minor in range(6))
+        merged = g.merge_releases(
+            "FX",
+            [
+                enum(("Old", 0), ("LatestVersion", 0)),
+                enum(("Old", 0), ("LatestVersion", 0)),
+                enum(("Mid", 0), ("LatestVersion", 0)),
+                enum(("Old", 0), ("LatestVersion", 0)),
+                enum(("Old", 0), ("LatestVersion", 0)),
+                enum(("New", 0), ("LatestVersion", 0)),
+            ],
+            releases,
+            "LatestVersion",
+        )
+        self.assertEqual(
+            merged.declared_as, {"New": [("Old", "4.0–4.1, 4.3–4.4"), ("Mid", "4.2")]}
+        )
+        self.assertEqual(
+            g.declared_as_docs(merged, "New", "    "),
+            [
+                "    /// Declared as `Old` in 4.0–4.1, 4.3–4.4.",
+                "    /// Declared as `Mid` in 4.2.",
+            ],
+        )
+
+    def test_warning_names_the_newest_declaration_of_the_value(self):
+        merged = merge(
+            [
+                enum(("Lost", 3), ("Old", 7), ("Gone", 8), ("LatestVersion", 8)),
+                enum(("Lost", 3), ("Old", 7), ("Gone", 8), ("LatestVersion", 8)),
+                enum(("New", 7), ("Other", 8), ("LatestVersion", 8)),
+            ]
+        )
+        self.assertEqual(
+            merged.warnings,
+            [
+                "FX::Lost = 3 is not declared in the newest release (renamed or removed)",
+                "FX::Old = 7 is not declared in the newest release; 7 is New there",
+                "FX::Gone = 8 is not declared in the newest release; 8 is Other there",
+            ],
+        )
+
     def test_decreasing_latest_is_an_error(self):
         with self.assertRaisesRegex(g.ExtractError, "decreases from 3 in 5.0 to 2 in 5.1"):
             merge(
@@ -262,6 +305,52 @@ class MergeTests(unittest.TestCase):
             [enum(("A", 0), ("FooPlusOne", 1), ("BAR_PLUS_ONE", 1), ("LatestVersion", 0))] * 3
         )
         self.assertEqual(merged.constants, [("A", 0)])
+
+
+class FileVersionExtractionTests(unittest.TestCase):
+    config = g.Config(
+        releases=((4, 27), (5, 0)),
+        file_versions=(g.FileVersionEnum("ue5", "EV", "AUTOMATIC_VERSION"),),
+        custom_versions=(),
+        expr_token=g.DEFAULT_CONFIG.expr_token,
+        object_version_header="H/ObjectVersion.h",
+    )
+    with_enum = "enum class EV : uint32 { INITIAL_VERSION = 1000, AUTOMATIC_VERSION = 1000 };"
+
+    def tree(self, header, ref):
+        return FakeTree({"H/ObjectVersion.h": header}, ref)
+
+    def test_enum_missing_from_an_older_release_is_none(self):
+        trees = [
+            self.tree("enum class Other { A };", "origin/4.27"),
+            self.tree(self.with_enum, "origin/5.0"),
+        ]
+        extracted = [g.extract_file_version_enums(tree, self.config) for tree in trees]
+        self.assertIsNone(extracted[0]["ue5"])
+        merged = g.merge_releases(
+            "EV", [e["ue5"] for e in extracted], self.config.releases, "AUTOMATIC_VERSION"
+        )
+        self.assertEqual(merged.latest_by_release, [-1, 1000])
+        self.assertEqual(merged.constants, [("INITIAL_VERSION", 1000)])
+
+    def test_enum_missing_from_the_newest_release_is_an_error(self):
+        extracted = [
+            g.extract_file_version_enums(self.tree(self.with_enum, "origin/4.27"), self.config),
+            g.extract_file_version_enums(self.tree("enum class Other { A };", "origin/5.0"), self.config),
+        ]
+        with self.assertRaisesRegex(g.ExtractError, "not declared in the newest release 5.0"):
+            g.merge_releases(
+                "EV", [e["ue5"] for e in extracted], self.config.releases, "AUTOMATIC_VERSION"
+            )
+
+    def test_malformed_enum_still_raises(self):
+        tree = self.tree("enum class EV : uint32 { A = 1 << 2 };", "origin/4.27")
+        with self.assertRaisesRegex(g.ExtractError, "unsupported enumerator expression"):
+            g.extract_file_version_enums(tree, self.config)
+
+    def test_missing_header_still_raises(self):
+        with self.assertRaisesRegex(g.ExtractError, "not found"):
+            g.extract_file_version_enums(FakeTree({}, "origin/4.27"), self.config)
 
 
 class RenderTests(unittest.TestCase):

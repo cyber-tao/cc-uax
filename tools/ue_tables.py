@@ -5,13 +5,15 @@ Reads the UE git repository through `git show` / `git grep` against release refs
 only: it never checks out, fetches or writes anything in that repository. Every
 construct it cannot parse exactly is an error; it never guesses a value.
 
-Extracts, from origin/5.0 .. origin/5.8:
-  * EUnrealEngineObjectUE4Version and EUnrealEngineObjectUE5Version (ObjectVersion.h)
+Extracts, from origin/4.0 .. origin/5.8:
+  * EUnrealEngineObjectUE4Version and EUnrealEngineObjectUE5Version (ObjectVersion.h);
+    the UE5 enum does not exist before 5.0 and is -1 in `LATEST_BY_RELEASE` there
   * the tracked custom versions (enum values plus GUID)
   * EExprToken (Script.h)
 
 and writes crates/cc-uax-core/src/version/generated.rs and
-crates/cc-uax-core/src/script/expr_token.rs under their UE names.
+crates/cc-uax-core/src/script/expr_token.rs under their UE names. A constant whose
+value an older release named differently carries a `Declared as` doc comment.
 
     python tools/ue_tables.py --ue <UE_GIT_REPO>           # write
     python tools/ue_tables.py --ue <UE_GIT_REPO> --check   # drift check
@@ -77,8 +79,9 @@ class ExprTokenEnum:
 
 @dataclass(frozen=True)
 class Config:
-    # Adding a release widens what `ue5::AUTOMATIC_VERSION` and the custom
+    # Adding a NEWER release widens what `ue5::AUTOMATIC_VERSION` and the custom
     # versions' `LatestVersion` accept, so it must come with decoder verification.
+    # Older releases (the UE4 branches) add history and widen nothing.
     releases: Tuple[Release, ...]
     file_versions: Tuple[FileVersionEnum, ...]
     custom_versions: Tuple[str, ...]
@@ -88,7 +91,8 @@ class Config:
 
 
 DEFAULT_CONFIG = Config(
-    releases=tuple((5, minor) for minor in range(0, 9)),
+    releases=tuple((4, minor) for minor in range(0, 28))
+    + tuple((5, minor) for minor in range(0, 9)),
     file_versions=(
         FileVersionEnum("ue4", "EUnrealEngineObjectUE4Version", "VER_UE4_AUTOMATIC_VERSION"),
         FileVersionEnum("ue5", "EUnrealEngineObjectUE5Version", "AUTOMATIC_VERSION"),
@@ -114,6 +118,10 @@ DEFAULT_CONFIG = Config(
 
 class ExtractError(Exception):
     """A source construct the generator does not understand exactly."""
+
+
+class EnumNotFound(ExtractError):
+    """The named enum is not declared in the file."""
 
 
 # --------------------------------------------------------------------------
@@ -253,7 +261,7 @@ def find_enum(text: str, start: int, end: int, name: Optional[str]) -> Tuple[str
         if name is None or match.group(1) == name:
             open_index = match.end() - 1
             return match.group(1), open_index, matching_brace(text, open_index)
-    raise ExtractError("enum %s not found" % (name or "<first>"))
+    raise EnumNotFound("enum %s not found" % (name or "<first>"))
 
 
 # --------------------------------------------------------------------------
@@ -472,11 +480,14 @@ def extract_enum(tree, path: str, enum_name: str) -> ParsedEnum:
     return parse_enum_body(tree, path, text, open_index, close_index)
 
 
-def extract_file_version_enums(tree, config: Config) -> Dict[str, ParsedEnum]:
-    return {
-        spec.module: extract_enum(tree, config.object_version_header, spec.enum_name)
-        for spec in config.file_versions
-    }
+def extract_file_version_enums(tree, config: Config) -> Dict[str, Optional[ParsedEnum]]:
+    result: Dict[str, Optional[ParsedEnum]] = {}
+    for spec in config.file_versions:
+        try:
+            result[spec.module] = extract_enum(tree, config.object_version_header, spec.enum_name)
+        except EnumNotFound:
+            result[spec.module] = None
+    return result
 
 
 def alternation(names: Sequence[str]) -> str:
@@ -537,6 +548,7 @@ class MergedEnum:
     latest_by_release: List[int]
     latest_value: Optional[int]
     warnings: List[str]
+    declared_as: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)
 
 
 def is_sentinel(name: str) -> bool:
@@ -545,6 +557,21 @@ def is_sentinel(name: str) -> bool:
 
 def release_label(release: Release) -> str:
     return "%d.%d" % release
+
+
+def release_ranges(releases: Sequence[Release], indices: Sequence[int]) -> str:
+    groups: List[List[int]] = []
+    for index in sorted(indices):
+        if groups and groups[-1][-1] + 1 == index:
+            groups[-1].append(index)
+        else:
+            groups.append([index])
+    return ", ".join(
+        release_label(releases[group[0]])
+        if len(group) == 1
+        else "%s–%s" % (release_label(releases[group[0]]), release_label(releases[group[-1]]))
+        for group in groups
+    )
 
 
 def release_ref(release: Release, config: Config = DEFAULT_CONFIG) -> str:
@@ -569,6 +596,7 @@ def merge_releases(
             "%s is not declared in the newest release %s" % (label, release_label(releases[-1]))
         )
     known: Dict[str, int] = {}
+    declared_in: Dict[str, List[int]] = {}
     for index, parsed in enumerate(per_release):
         if parsed is None:
             continue
@@ -581,15 +609,32 @@ def merge_releases(
                     % (label, name, known[name], value, release_label(releases[index]))
                 )
             known[name] = value
+            declared_in.setdefault(name, []).append(index)
 
     newest_names = {name for name, _ in newest.entries}
-    warnings = [
-        "%s::%s = %d is not declared in the newest release (renamed or removed)"
-        % (label, name, value)
-        for name, value in known.items()
-        if name not in newest_names
-    ]
     constants = [(name, value) for name, value in newest.entries if not skipped(name)]
+    names_at: Dict[int, List[str]] = {}
+    for name, value in constants:
+        names_at.setdefault(value, []).append(name)
+    warnings = []
+    declared_as: Dict[str, List[Tuple[str, str]]] = {}
+    for name, value in known.items():
+        if name in newest_names:
+            continue
+        current = names_at.get(value, [])
+        if current:
+            warnings.append(
+                "%s::%s = %d is not declared in the newest release; %d is %s there"
+                % (label, name, value, value, ", ".join(current))
+            )
+        else:
+            warnings.append(
+                "%s::%s = %d is not declared in the newest release (renamed or removed)"
+                % (label, name, value)
+            )
+        span = release_ranges(releases, declared_in[name])
+        for current_name in current:
+            declared_as.setdefault(current_name, []).append((name, span))
     latest_by_release: List[int] = []
     latest_value: Optional[int] = None
     if latest_name is not None:
@@ -610,7 +655,7 @@ def merge_releases(
                     )
                 )
         latest_value = latest_by_release[-1]
-    return MergedEnum(constants, latest_by_release, latest_value, warnings)
+    return MergedEnum(constants, latest_by_release, latest_value, warnings, declared_as)
 
 
 # --------------------------------------------------------------------------
@@ -640,6 +685,13 @@ def generated_header(config: Config) -> List[str]:
     ]
 
 
+def declared_as_docs(merged: MergedEnum, name: str, indent: str) -> List[str]:
+    return [
+        "%s/// Declared as `%s` in %s." % (indent, old_name, span)
+        for old_name, span in merged.declared_as.get(name, [])
+    ]
+
+
 def emit_module(
     lines: List[str],
     module: str,
@@ -666,6 +718,7 @@ def emit_module(
         )
         lines.append("    pub const %s: i32 = %d;" % (latest_name, merged.latest_value))
     for name, value in merged.constants:
+        lines += declared_as_docs(merged, name, "    ")
         lines.append("    pub const %s: i32 = %d;" % (name, value))
     lines.append("}")
     lines.append("")
@@ -734,6 +787,7 @@ def render_expr_tokens(config: Config, merged: MergedEnum) -> str:
         "",
     ]
     for name, value in merged.constants:
+        lines += declared_as_docs(merged, name, "")
         lines.append("pub const %s: u8 = 0x%02X;" % (name, value))
     lines.append("")
     lines.append("pub const fn name(token: u8) -> Option<&'static str> {")
