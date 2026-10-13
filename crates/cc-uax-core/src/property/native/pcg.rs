@@ -133,7 +133,7 @@ fn parse_pcg_point_array_property(
 
 fn parse_pcg_point(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
     if ctx.serialization.fortnite_release_version
-        < crate::version::custom::PCG_POINT_STRUCTURED_SERIALIZER
+        < crate::version::FFortniteReleaseBranchCustomObjectVersion::PCGPointStructuredSerializer
     {
         // The structured serializer returns false before this custom version,
         // so UScriptStruct falls back to ordinary tagged-property serialization.

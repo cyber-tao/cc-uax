@@ -355,11 +355,13 @@ fn parse_array(
 }
 
 /// Whether `FArrayProperty::SerializeItem` wrote an inner `FPropertyTag` for this
-/// element type. From [`ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME`] on, the struct name
+/// element type. From [`ue4::VER_UE4_INNER_ARRAY_TAG_INFO`] on it writes a full inner
+/// tag into a struct array's payload (PropertyArray.cpp), until
+/// [`ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME`]: from then on the struct name
 /// lives in the container tag's type tree instead and no inner tag is written.
 fn inner_array_tag_is_serialized(ctx: &ParseCtx, inner: &TypeName) -> bool {
     ctx.file_version_ue5 < ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME
-        && ctx.file_version_ue4 >= ue4::INNER_ARRAY_TAG_INFO
+        && ctx.file_version_ue4 >= ue4::VER_UE4_INNER_ARRAY_TAG_INFO
         && inner.name == "StructProperty"
         && inner.params.is_empty()
 }

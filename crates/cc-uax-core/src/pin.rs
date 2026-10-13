@@ -5,7 +5,10 @@ use crate::property::{
 use crate::reader::{Guid, Reader};
 use crate::structured_value::{Value, json};
 use crate::summary::PackageFileSummary;
-use crate::version::custom;
+use crate::version::{
+    FFrameworkObjectVersion, FReleaseObjectVersion, FUE5MainStreamObjectVersion,
+    FUE5ReleaseStreamObjectVersion,
+};
 use anyhow::{Result, bail};
 
 const MAX_PIN_COUNT: i32 = 4096;
@@ -22,27 +25,33 @@ pub(crate) const PIN_DIRECTION_INPUT: u8 = 0;
 #[derive(Clone, Copy, Default)]
 pub struct PinSerCtx {
     pub filter_editor_only: bool,
+    /// From `FUE5MainStreamObjectVersion::EdGraphPinSourceIndex` on an
+    /// `FEdGraphPin` writes its `SourceIndex`.
     pub has_source_index: bool,
+    /// From `FReleaseObjectVersion::PinTypeIncludesUObjectWrapperFlag` on an
+    /// `FEdGraphPinType` carries its `bIsUObjectWrapper` flag.
     pub has_uobject_wrapper: bool,
+    /// From `FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision`
+    /// on float pin default values are single precision.
     pub has_single_precision_float: bool,
 }
 
 impl PinSerCtx {
     pub fn from_summary(s: &PackageFileSummary) -> Self {
         let main = s
-            .custom_version(custom::UE5_MAIN_STREAM_OBJECT_VERSION)
+            .custom_version(FUE5MainStreamObjectVersion::GUID)
             .unwrap_or(-1);
-        let release = s
-            .custom_version(custom::RELEASE_OBJECT_VERSION)
-            .unwrap_or(-1);
+        let release = s.custom_version(FReleaseObjectVersion::GUID).unwrap_or(-1);
         let ue5_release = s
-            .custom_version(custom::UE5_RELEASE_STREAM_OBJECT_VERSION)
+            .custom_version(FUE5ReleaseStreamObjectVersion::GUID)
             .unwrap_or(-1);
         PinSerCtx {
             filter_editor_only: s.filter_editor_only(),
-            has_source_index: main >= custom::EDGRAPH_PIN_SOURCE_INDEX,
-            has_uobject_wrapper: release >= custom::PIN_TYPE_INCLUDES_UOBJECT_WRAPPER_FLAG,
-            has_single_precision_float: ue5_release >= custom::SERIALIZE_FLOAT_PIN_SINGLE_PRECISION,
+            has_source_index: main >= FUE5MainStreamObjectVersion::EdGraphPinSourceIndex,
+            has_uobject_wrapper: release
+                >= FReleaseObjectVersion::PinTypeIncludesUObjectWrapperFlag,
+            has_single_precision_float: ue5_release
+                >= FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision,
         }
     }
 }
@@ -138,11 +147,13 @@ pub struct PinParse {
 }
 
 pub(crate) fn framework_pin_version(summary: &PackageFileSummary) -> Option<i32> {
-    summary.custom_version(custom::FRAMEWORK_OBJECT_VERSION)
+    summary.custom_version(FFrameworkObjectVersion::GUID)
 }
 
+/// A package claiming more than `FFrameworkObjectVersion::LatestVersion` uses a
+/// pin layout this parser has not verified.
 pub(crate) fn is_supported_framework_pin_version(version: i32) -> bool {
-    version <= custom::FRAMEWORK_LATEST
+    version <= FFrameworkObjectVersion::LatestVersion
 }
 
 /// Locate the UObject tail that follows a legacy tagged-property stream.
@@ -266,7 +277,9 @@ pub(crate) fn parse_user_defined_pins_report(
         }
         let mut pins = Vec::with_capacity(count as usize);
         for _ in 0..count {
-            let name = if framework_version >= custom::FRAMEWORK_PINS_STORE_FNAME {
+            // From `FFrameworkObjectVersion::PinsStoreFName` on, pin names serialize
+            // as FName rather than FString.
+            let name = if framework_version >= FFrameworkObjectVersion::PinsStoreFName {
                 ctx.names.resolve_raw(r.read_raw_name()?)
             } else {
                 r.read_fstring()?

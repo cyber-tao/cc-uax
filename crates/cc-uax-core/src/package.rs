@@ -333,7 +333,7 @@ pub(crate) fn parse_soft_package_references(
     file_version_ue4: i32,
 ) -> (Vec<String>, Option<String>) {
     let mut out = Vec::new();
-    let as_names = file_version_ue4 >= ue4::ADDED_SOFT_OBJECT_PATH;
+    let as_names = file_version_ue4 >= ue4::VER_UE4_ADDED_SOFT_OBJECT_PATH;
     match seek_to_table(
         r,
         "soft package reference table",
@@ -355,7 +355,9 @@ pub(crate) fn parse_soft_package_references(
             r.read_raw_name().map(|raw| names.resolve_raw(raw))
         } else {
             r.read_fstring().map(|path| {
-                if file_version_ue4 >= ue4::KEEP_ONLY_PACKAGE_NAMES_IN_STRING_ASSET_REFERENCES_MAP {
+                if file_version_ue4
+                    >= ue4::VER_UE4_KEEP_ONLY_PACKAGE_NAMES_IN_STRING_ASSET_REFERENCES_MAP
+                {
                     path
                 } else {
                     normalize_legacy_soft_reference(&path)

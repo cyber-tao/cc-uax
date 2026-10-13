@@ -19,7 +19,7 @@
 
 use crate::package::Package;
 use crate::reader::{RAW_NAME_BYTES, Reader};
-use crate::version::{custom, ue5};
+use crate::version::{FFortniteMainBranchObjectVersion, FReleaseObjectVersion, ue5};
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,7 +109,7 @@ impl TextLiteralLayout {
         fortnite_main_version: i32,
     ) -> Self {
         if (engine_major, engine_minor) >= (5, 8)
-            || fortnite_main_version >= custom::ADD_DEV_NOTES_TO_FTEXT
+            || fortnite_main_version >= FFortniteMainBranchObjectVersion::AddDevNotesToFText
         {
             Self::WithDevNotes
         } else {
@@ -155,7 +155,7 @@ impl BytecodeContext<'_> {
     }
 
     fn field_path_has_owner(&self) -> bool {
-        self.release_object_version >= custom::RELEASE_FIELD_PATH_OWNER_SERIALIZATION
+        self.release_object_version >= FReleaseObjectVersion::FFieldPathOwnerSerialization
     }
 }
 

@@ -33,7 +33,7 @@ fn excessive_array_count_falls_back_to_hex() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -79,7 +79,7 @@ fn property_value_fallback_reports_diagnostic_context() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -141,7 +141,7 @@ fn float_curve_parses_as_tagged_fallback() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -190,7 +190,7 @@ fn tagged_fallback_struct_parses_as_properties() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -235,7 +235,7 @@ fn vm_external_function_binding_info_parses_as_tagged_fallback() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -293,7 +293,7 @@ fn value_crossing_its_window_falls_back_through_the_read_limit() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -325,7 +325,7 @@ fn complete_name_ctx<'a>(names: &'a NameMap) -> ParseCtx<'a> {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     }

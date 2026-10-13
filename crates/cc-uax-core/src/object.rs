@@ -13,7 +13,7 @@ fn import_has_package_name(
     filter_editor_only: bool,
     engine_version: &EngineVersion,
 ) -> bool {
-    ue4v >= ue4::NON_OUTER_PACKAGE_IMPORT
+    ue4v >= ue4::VER_UE4_NON_OUTER_PACKAGE_IMPORT
         && (!filter_editor_only || (engine_version.major, engine_version.minor) >= (5, 8))
 }
 
@@ -131,7 +131,7 @@ impl ObjectExport {
         for _ in 0..count {
             let class_index = PackageIndex(r.read_i32()?);
             let super_index = PackageIndex(r.read_i32()?);
-            let template_index = if ue4v >= ue4::TEMPLATEINDEX_IN_COOKED_EXPORTS {
+            let template_index = if ue4v >= ue4::VER_UE4_TemplateIndex_IN_COOKED_EXPORTS {
                 PackageIndex(r.read_i32()?)
             } else {
                 PackageIndex(0)
@@ -139,7 +139,7 @@ impl ObjectExport {
             let outer_index = PackageIndex(r.read_i32()?);
             let object_name = r.read_raw_name()?;
             let object_flags = r.read_u32()?;
-            let (serial_size, serial_offset) = if ue4v >= ue4::SERIALSIZE_64BIT_EXPORTMAP {
+            let (serial_size, serial_offset) = if ue4v >= ue4::VER_UE4_64BIT_EXPORTMAP_SERIALSIZES {
                 (r.read_i64()?, r.read_i64()?)
             } else {
                 (r.read_i32()? as i64, r.read_i32()? as i64)
@@ -154,10 +154,10 @@ impl ObjectExport {
                 let _is_inherited_instance = r.read_bool32()?;
             }
             let _package_flags = r.read_u32()?;
-            if ue4v >= ue4::LOAD_FOR_EDITOR_GAME {
+            if ue4v >= ue4::VER_UE4_LOAD_FOR_EDITOR_GAME {
                 let _not_always_loaded_for_editor_game = r.read_bool32()?;
             }
-            let is_asset = if ue4v >= ue4::COOKED_ASSETS_IN_EDITOR_SUPPORT {
+            let is_asset = if ue4v >= ue4::VER_UE4_COOKED_ASSETS_IN_EDITOR_SUPPORT {
                 r.read_bool32()?
             } else {
                 false
@@ -165,7 +165,7 @@ impl ObjectExport {
             if ue5v >= ue5::OPTIONAL_RESOURCES {
                 let _generate_public_hash = r.read_bool32()?;
             }
-            if ue4v >= ue4::PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
+            if ue4v >= ue4::VER_UE4_PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
                 let _first_export_dependency = r.read_i32()?;
                 let _serialization_before_serialization_deps = r.read_i32()?;
                 let _create_before_serialization_deps = r.read_i32()?;
@@ -213,10 +213,10 @@ fn export_entry_min_bytes(ue4v: i32, ue5v: i32) -> u64 {
     // OuterIndex, ObjectName, ObjectFlags, the three bForced/bNotFor* bools, and
     // PackageFlags.
     let mut n = I32 * 3 + RAW_NAME_BYTES + I32 + I32 * 3 + I32;
-    if ue4v >= ue4::TEMPLATEINDEX_IN_COOKED_EXPORTS {
+    if ue4v >= ue4::VER_UE4_TemplateIndex_IN_COOKED_EXPORTS {
         n += 4;
     }
-    n += if ue4v >= ue4::SERIALSIZE_64BIT_EXPORTMAP {
+    n += if ue4v >= ue4::VER_UE4_64BIT_EXPORTMAP_SERIALSIZES {
         16
     } else {
         8
@@ -227,16 +227,16 @@ fn export_entry_min_bytes(ue4v: i32, ue5v: i32) -> u64 {
     if ue5v >= ue5::TRACK_OBJECT_EXPORT_IS_INHERITED {
         n += 4;
     }
-    if ue4v >= ue4::LOAD_FOR_EDITOR_GAME {
+    if ue4v >= ue4::VER_UE4_LOAD_FOR_EDITOR_GAME {
         n += 4;
     }
-    if ue4v >= ue4::COOKED_ASSETS_IN_EDITOR_SUPPORT {
+    if ue4v >= ue4::VER_UE4_COOKED_ASSETS_IN_EDITOR_SUPPORT {
         n += 4;
     }
     if ue5v >= ue5::OPTIONAL_RESOURCES {
         n += 4;
     }
-    if ue4v >= ue4::PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
+    if ue4v >= ue4::VER_UE4_PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
         n += 20;
     }
     if ue5v >= ue5::SCRIPT_SERIALIZATION_OFFSET {

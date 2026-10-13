@@ -19,21 +19,23 @@ fn pin_ser_ctx_flags_follow_custom_version_thresholds() {
     // streams. Exercise each at threshold-1 (off), threshold (on), and with the GUID
     // absent (-1, off) so the boundary is locked to the UE enum values.
     use crate::summary::CustomVersion;
-    use crate::version::custom;
+    use crate::version::{
+        FReleaseObjectVersion, FUE5MainStreamObjectVersion, FUE5ReleaseStreamObjectVersion,
+    };
 
     let ctx_for = |main: i32, release: i32, ue5_release: i32| {
         let mut package = Package::parse(&build_minimal_package()).unwrap();
         package.summary.custom_versions = vec![
             CustomVersion {
-                key: custom::UE5_MAIN_STREAM_OBJECT_VERSION,
+                key: FUE5MainStreamObjectVersion::GUID,
                 version: main,
             },
             CustomVersion {
-                key: custom::RELEASE_OBJECT_VERSION,
+                key: FReleaseObjectVersion::GUID,
                 version: release,
             },
             CustomVersion {
-                key: custom::UE5_RELEASE_STREAM_OBJECT_VERSION,
+                key: FUE5ReleaseStreamObjectVersion::GUID,
                 version: ue5_release,
             },
         ];
@@ -41,18 +43,18 @@ fn pin_ser_ctx_flags_follow_custom_version_thresholds() {
     };
 
     let below = ctx_for(
-        custom::EDGRAPH_PIN_SOURCE_INDEX - 1,
-        custom::PIN_TYPE_INCLUDES_UOBJECT_WRAPPER_FLAG - 1,
-        custom::SERIALIZE_FLOAT_PIN_SINGLE_PRECISION - 1,
+        FUE5MainStreamObjectVersion::EdGraphPinSourceIndex - 1,
+        FReleaseObjectVersion::PinTypeIncludesUObjectWrapperFlag - 1,
+        FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision - 1,
     );
     assert!(!below.has_source_index);
     assert!(!below.has_uobject_wrapper);
     assert!(!below.has_single_precision_float);
 
     let at = ctx_for(
-        custom::EDGRAPH_PIN_SOURCE_INDEX,
-        custom::PIN_TYPE_INCLUDES_UOBJECT_WRAPPER_FLAG,
-        custom::SERIALIZE_FLOAT_PIN_SINGLE_PRECISION,
+        FUE5MainStreamObjectVersion::EdGraphPinSourceIndex,
+        FReleaseObjectVersion::PinTypeIncludesUObjectWrapperFlag,
+        FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision,
     );
     assert!(at.has_source_index);
     assert!(at.has_uobject_wrapper);
@@ -244,7 +246,7 @@ fn node_pin_array_decodes() {
 
         serialization: crate::version::SerializationPolicy::default(),
 
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
 
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
@@ -355,7 +357,7 @@ fn node_pin_parse_failure_reports_diagnostic() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -454,7 +456,7 @@ fn edgraph_pin_type_map_container_decodes() {
 
         serialization: crate::version::SerializationPolicy::default(),
 
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
 
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
@@ -526,7 +528,7 @@ fn legacy_property_terminator_locates_the_same_pin_stream_as_script_offset() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1009,
         nested_diagnostics: Default::default(),
     };
@@ -537,7 +539,7 @@ fn legacy_property_terminator_locates_the_same_pin_stream_as_script_offset() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1010,
         nested_diagnostics: Default::default(),
     };
@@ -599,7 +601,7 @@ fn locate_legacy_pin_start_after_bool_property_tags() {
             soft_object_paths: &[],
             soft_object_paths_unavailable: false,
             serialization: crate::version::SerializationPolicy::default(),
-            file_version_ue4: crate::version::ue4::HIGHEST,
+            file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: fv,
             nested_diagnostics: Default::default(),
         };
@@ -743,10 +745,11 @@ fn pin_friendly_name_consumes_ftext_dev_notes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
-            fortnite_main_version: crate::version::custom::ADD_DEV_NOTES_TO_FTEXT,
+            fortnite_main_version:
+                crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1018,
         nested_diagnostics: Default::default(),
     };
@@ -780,7 +783,7 @@ fn legacy_pin_boundary_is_not_guessed_without_none_terminator() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1009,
         nested_diagnostics: Default::default(),
     };
@@ -804,7 +807,7 @@ fn user_defined_pins_follow_framework_name_layout() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1017,
         nested_diagnostics: Default::default(),
     };
@@ -877,7 +880,8 @@ fn editable_pin_descendants_include_bound_events_and_macro_nodes() {
 fn dynamic_cast_pure_state_tail_is_version_gated_and_bounded() {
     let names = NameMap { names: Vec::new() };
     let serialization = crate::version::SerializationPolicy {
-        fortnite_main_version: crate::version::custom::DYNAMIC_CAST_NODES_USE_PURE_STATE_ENUM,
+        fortnite_main_version:
+            crate::version::FFortniteMainBranchObjectVersion::DynamicCastNodesUsePureStateEnum,
         ..Default::default()
     };
     let context = ParseCtx {
@@ -887,7 +891,7 @@ fn dynamic_cast_pure_state_tail_is_version_gated_and_bounded() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization,
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::IMPORT_TYPE_HIERARCHIES,
         nested_diagnostics: Default::default(),
     };

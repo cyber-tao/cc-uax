@@ -52,9 +52,12 @@ pub(super) fn parse_niagara_struct(
     Ok(Some(v))
 }
 
+/// From `FNiagaraCustomVersion::VariablesUseTypeDefRegistry` on,
+/// `FNiagaraVariableBase` serializes its name plus a tagged-property
+/// `FNiagaraTypeDefinition`.
 fn niagara_modern(ctx: &ParseCtx) -> bool {
     ctx.serialization.niagara_version
-        >= crate::version::custom::NIAGARA_VARIABLES_USE_TYPE_DEF_REGISTRY
+        >= crate::version::FNiagaraCustomVersion::VariablesUseTypeDefRegistry
 }
 
 fn read_name(r: &mut Reader, names: &NameMap) -> Result<String> {
@@ -69,7 +72,7 @@ fn parse_niagara_gpu_param_info(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
     );
     o.insert("di_class_name".into(), json!(r.read_fstring()?));
     if ctx.serialization.niagara_version
-        >= crate::version::custom::NIAGARA_ADD_GENERATED_FUNCTIONS_TO_GPU_PARAM_INFO
+        >= crate::version::FNiagaraCustomVersion::AddGeneratedFunctionsToGPUParamInfo
     {
         o.insert(
             "generated_functions".into(),
@@ -108,7 +111,7 @@ fn parse_niagara_generated_function(
         parse_name_pair_array(r, ctx.names, value_end, "Niagara function specifier")?,
     );
     if ctx.serialization.niagara_version
-        >= crate::version::custom::NIAGARA_ADD_VARIADIC_PARAMETERS_TO_GPU_FUNCTION_INFO
+        >= crate::version::FNiagaraCustomVersion::AddVariadicParametersToGPUFunctionInfo
     {
         o.insert(
             "variadic_inputs".into(),
@@ -120,7 +123,7 @@ fn parse_niagara_generated_function(
         );
     }
     if ctx.serialization.niagara_version
-        >= crate::version::custom::NIAGARA_SERIALIZE_USAGE_BITMASK_TO_GPU_FUNCTION_INFO
+        >= crate::version::FNiagaraCustomVersion::SerializeUsageBitMaskToGPUFunctionInfo
     {
         o.insert("misc_usage_bitmask".into(), json!(r.read_u16()?));
     }

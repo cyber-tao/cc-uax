@@ -2,7 +2,7 @@ use super::ensure_tagged_payload_parsed;
 use crate::property::{ParseCtx, entries_to_values, parse_properties_report};
 use crate::reader::Reader;
 use crate::structured_value::{Value, json};
-use crate::version::custom;
+use crate::version::FEditorObjectVersion;
 use anyhow::{Result, bail};
 
 // Slate structs whose `Serialize` writes a native prefix before falling back to
@@ -30,7 +30,7 @@ pub(super) fn parse_slate_struct(
 /// (`FontFaceAsset` and, without one, filename, hinting and loading policy) is
 /// never written into an editor package and is not decoded.
 fn parse_font_data(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Option<Value>> {
-    if ctx.serialization.editor_version < custom::EDITOR_ADDED_FONT_FACE_ASSETS {
+    if ctx.serialization.editor_version < FEditorObjectVersion::AddedFontFaceAssets {
         return Ok(None);
     }
     if r.read_bool32_within(value_end, "FontData bIsCooked")? {

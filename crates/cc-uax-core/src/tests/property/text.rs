@@ -36,7 +36,7 @@ fn text_property_unknown_history_falls_back_to_hex() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -75,7 +75,7 @@ fn parse_text_property_value(value: &[u8]) -> crate::DecodedValue {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -203,7 +203,7 @@ fn text_ordered_format_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -251,7 +251,7 @@ fn text_string_table_entry_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -283,7 +283,7 @@ fn parse_text_bytes(
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization,
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -308,7 +308,7 @@ fn text_base_history_reads_dev_notes_at_fortnite_main_260() {
     push_base_ftext(&mut v, "Hello");
     push_fstring(&mut v, "editor note");
     let serialization = crate::version::SerializationPolicy {
-        fortnite_main_version: crate::version::custom::ADD_DEV_NOTES_TO_FTEXT,
+        fortnite_main_version: crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText,
         ..Default::default()
     };
     let (value, pos, ok) = parse_text_bytes(&v, serialization, false);
@@ -324,7 +324,8 @@ fn text_base_history_skips_dev_notes_below_260_and_when_filtered() {
     push_base_ftext(&mut v, "Hello");
     push_fstring(&mut v, "editor note");
     let at_threshold_minus_one = crate::version::SerializationPolicy {
-        fortnite_main_version: crate::version::custom::ADD_DEV_NOTES_TO_FTEXT - 1,
+        fortnite_main_version: crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText
+            - 1,
         ..Default::default()
     };
     let (value, pos, ok) = parse_text_bytes(&v, at_threshold_minus_one, false);
@@ -341,7 +342,7 @@ fn text_base_history_skips_dev_notes_below_260_and_when_filtered() {
     assert!(missing_pos < v.len() as u64);
 
     let at_260 = crate::version::SerializationPolicy {
-        fortnite_main_version: crate::version::custom::ADD_DEV_NOTES_TO_FTEXT,
+        fortnite_main_version: crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText,
         ..Default::default()
     };
     let (_, filtered_pos, filtered_ok) = parse_text_bytes(&v, at_260, true);
@@ -358,7 +359,7 @@ fn text_base_history_dev_notes_truncation_fails() {
     push_base_ftext(&mut v, "Hello");
     push_i32(&mut v, 8); // DevNotes length, but no payload
     let serialization = crate::version::SerializationPolicy {
-        fortnite_main_version: crate::version::custom::ADD_DEV_NOTES_TO_FTEXT,
+        fortnite_main_version: crate::version::FFortniteMainBranchObjectVersion::AddDevNotesToFText,
         ..Default::default()
     };
     let (_, _, ok) = parse_text_bytes(&v, serialization, false);
@@ -381,8 +382,8 @@ fn format_argument_data_int_width_follows_release_stream_12() {
 
     let i32_payload = make(&42i32.to_le_bytes());
     let below = crate::version::SerializationPolicy {
-        ue5_release_stream_version: crate::version::custom::TEXT_FORMAT_ARGUMENT_DATA_64BIT_SUPPORT
-            - 1,
+        ue5_release_stream_version:
+            crate::version::FUE5ReleaseStreamObjectVersion::TextFormatArgumentData64bitSupport - 1,
         ..Default::default()
     };
     let (value, pos, ok) = parse_text_bytes(&i32_payload, below, true);
@@ -399,7 +400,8 @@ fn format_argument_data_int_width_follows_release_stream_12() {
 
     let i64_payload = make(&42i64.to_le_bytes());
     let at = crate::version::SerializationPolicy {
-        ue5_release_stream_version: crate::version::custom::TEXT_FORMAT_ARGUMENT_DATA_64BIT_SUPPORT,
+        ue5_release_stream_version:
+            crate::version::FUE5ReleaseStreamObjectVersion::TextFormatArgumentData64bitSupport,
         ..Default::default()
     };
     let (wide, wide_pos, wide_ok) = parse_text_bytes(&i64_payload, at, true);

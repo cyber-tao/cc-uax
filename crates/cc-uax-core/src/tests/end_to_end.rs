@@ -65,7 +65,7 @@ fn versions_under_test() -> Vec<(i32, (u16, u16))> {
         ue5::IMPORT_TYPE_HIERARCHIES,
     ] {
         for version in [gate - 1, gate] {
-            if (ue5::INITIAL_VERSION..=ue5::HIGHEST).contains(&version) {
+            if (ue5::INITIAL_VERSION..=ue5::AUTOMATIC_VERSION).contains(&version) {
                 versions.push((version, (5, 6)));
             }
         }
@@ -176,7 +176,7 @@ fn push_name_property(data: &mut Vec<u8>, name: i32, type_name: i32, value: i32)
 /// adapter sees exactly what the decoder produces.
 #[test]
 fn a_state_tree_is_assembled_from_real_exports() {
-    let mut builder = PackageBuilder::new(ue5::HIGHEST, (5, 7));
+    let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 7));
     let tree_class = builder.script_class("/Script/StateTreeModule", "StateTree");
     let editor_data_class =
         builder.script_class("/Script/StateTreeEditorModule", "StateTreeEditorData");
@@ -273,7 +273,7 @@ fn a_state_tree_is_assembled_from_real_exports() {
 /// through the real table readers on both sides of `SCRIPT_SERIALIZATION_OFFSET`.
 #[test]
 fn class_decided_export_shapes_survive_the_real_parse_path() {
-    for fv in [ue5::SCRIPT_SERIALIZATION_OFFSET - 1, ue5::HIGHEST] {
+    for fv in [ue5::SCRIPT_SERIALIZATION_OFFSET - 1, ue5::AUTOMATIC_VERSION] {
         let mut builder = PackageBuilder::new(fv, (5, 7));
         let hierarchy = builder.script_class("/Script/ControlRig", "RigHierarchy");
         let link = builder.script_class("/Script/RigVMDeveloper", "RigVMLink");
@@ -372,12 +372,12 @@ fn legacy_map_package(class_first: bool, instance_uses_local_class: bool) -> Vec
     let mut builder = PackageBuilder::new(1009, (5, 3));
     builder.custom_versions = vec![
         (
-            crate::version::custom::CORE_OBJECT_VERSION,
-            crate::version::custom::CORE_FPROPERTIES,
+            crate::version::FCoreObjectVersion::GUID,
+            crate::version::FCoreObjectVersion::FProperties,
         ),
         (
-            crate::version::custom::FRAMEWORK_OBJECT_VERSION,
-            crate::version::custom::FRAMEWORK_REMOVE_UFIELD_NEXT,
+            crate::version::FFrameworkObjectVersion::GUID,
+            crate::version::FFrameworkObjectVersion::RemoveUField_Next,
         ),
     ];
     let generated_class = builder.script_class("/Script/Engine", "BlueprintGeneratedClass");

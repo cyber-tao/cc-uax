@@ -807,7 +807,10 @@ fn object_guid_is_read_after_the_property_block_in_both_window_shapes() {
     tail.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]); // subclass Serialize payload
 
     for (label, file_version_ue5) in [
-        ("declared property range", crate::version::ue5::HIGHEST),
+        (
+            "declared property range",
+            crate::version::ue5::AUTOMATIC_VERSION,
+        ),
         (
             "no declared property range",
             crate::version::ue5::SCRIPT_SERIALIZATION_OFFSET - 1,

@@ -32,7 +32,7 @@ fn parse_test_native_struct(
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization,
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -130,7 +130,7 @@ fn parse_native_struct_at(
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5,
         nested_diagnostics: Default::default(),
     };
@@ -278,8 +278,8 @@ fn utf8_and_ansi_string_properties_decode_and_reject_negative_lengths() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
-        file_version_ue5: crate::version::ue5::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
+        file_version_ue5: crate::version::ue5::AUTOMATIC_VERSION,
         nested_diagnostics: Default::default(),
     };
     for type_idx in [1, 3] {
@@ -336,7 +336,7 @@ fn native_struct_array_falls_back_to_hex() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -375,7 +375,7 @@ fn native_struct_box_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -416,7 +416,7 @@ fn native_vector_uses_f32_below_large_world_coordinates() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: fv,
         nested_diagnostics: Default::default(),
     };
@@ -457,7 +457,7 @@ fn native_vector_uses_f64_at_large_world_coordinates() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: fv,
         nested_diagnostics: Default::default(),
     };
@@ -494,7 +494,7 @@ fn native_struct_box2f_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -535,7 +535,7 @@ fn native_struct_gameplay_tag_container_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -573,7 +573,7 @@ fn native_struct_vector4f_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -610,7 +610,7 @@ fn native_struct_skeletal_mesh_sampling_lod_built_data_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -662,7 +662,7 @@ fn native_struct_niagara_variable_decodes() {
             niagara_version: 0,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -726,10 +726,10 @@ fn native_struct_niagara_gpu_param_info_decodes() {
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
             niagara_version:
-                crate::version::custom::NIAGARA_SERIALIZE_USAGE_BITMASK_TO_GPU_FUNCTION_INFO,
+                crate::version::FNiagaraCustomVersion::SerializeUsageBitMaskToGPUFunctionInfo,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -774,7 +774,7 @@ fn native_struct_spline_empty_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -805,7 +805,7 @@ fn native_struct_gameplay_effect_version_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -868,7 +868,7 @@ fn native_struct_rich_curve_key_array_keeps_stride() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -915,11 +915,11 @@ fn material_scalar_input_resolves_expression() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
-            core_object_version: crate::version::custom::CORE_MATERIAL_INPUT_NATIVE_SERIALIZE,
-            framework_object_version: crate::version::custom::FRAMEWORK_PINS_STORE_FNAME,
+            core_object_version: crate::version::FCoreObjectVersion::MaterialInputNativeSerialize,
+            framework_object_version: crate::version::FFrameworkObjectVersion::PinsStoreFName,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -966,11 +966,11 @@ fn material_color_input_uses_packed_color_before_linear_color_version() {
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
             fortnite_main_version: 76,
-            core_object_version: crate::version::custom::CORE_MATERIAL_INPUT_NATIVE_SERIALIZE,
-            framework_object_version: crate::version::custom::FRAMEWORK_PINS_STORE_FNAME,
+            core_object_version: crate::version::FCoreObjectVersion::MaterialInputNativeSerialize,
+            framework_object_version: crate::version::FFrameworkObjectVersion::PinsStoreFName,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1021,11 +1021,12 @@ fn material_color_input_uses_linear_color_at_or_past_version() {
             soft_object_paths_unavailable: false,
             serialization: crate::version::SerializationPolicy {
                 fortnite_main_version: version,
-                core_object_version: crate::version::custom::CORE_MATERIAL_INPUT_NATIVE_SERIALIZE,
-                framework_object_version: crate::version::custom::FRAMEWORK_PINS_STORE_FNAME,
+                core_object_version:
+                    crate::version::FCoreObjectVersion::MaterialInputNativeSerialize,
+                framework_object_version: crate::version::FFrameworkObjectVersion::PinsStoreFName,
                 ..Default::default()
             },
-            file_version_ue4: crate::version::ue4::HIGHEST,
+            file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             nested_diagnostics: Default::default(),
         };
@@ -1071,7 +1072,7 @@ fn native_struct_per_platform_float_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1115,7 +1116,7 @@ fn native_struct_per_platform_frame_rate_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1158,7 +1159,7 @@ fn native_struct_movie_scene_frame_range_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1222,7 +1223,7 @@ fn native_struct_movie_scene_float_channel_decodes() {
             fortnite_main_version: 53,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1297,7 +1298,7 @@ fn native_struct_movie_scene_float_channel_show_curve_version_gate() {
                 fortnite_main_version: version,
                 ..Default::default()
             },
-            file_version_ue4: crate::version::ue4::HIGHEST,
+            file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             nested_diagnostics: Default::default(),
         };
@@ -1353,10 +1354,11 @@ fn native_struct_instanced_struct_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
-            instanced_struct_version: crate::version::custom::INSTANCED_STRUCT_CUSTOM_VERSION_ADDED,
+            instanced_struct_version:
+                crate::version::FInstancedStructCustomVersion::CustomVersionAdded,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1417,10 +1419,10 @@ fn native_struct_instanced_property_bag_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
-            property_bag_version: crate::version::custom::PROPERTY_BAG_META_CLASS,
+            property_bag_version: crate::version::FPropertyBagCustomVersion::MetaClass,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1474,10 +1476,10 @@ fn native_struct_instanced_property_bag_bad_size_falls_back_to_opaque() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
-            property_bag_version: crate::version::custom::PROPERTY_BAG_META_CLASS,
+            property_bag_version: crate::version::FPropertyBagCustomVersion::MetaClass,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1521,10 +1523,10 @@ fn property_bag_value(version: i32) -> Vec<u8> {
     value.push(8); // ValueType
     value.push(0); // NumContainers = 0
     push_i32(&mut value, 0); // bHasMetaData = false
-    if version >= crate::version::custom::PROPERTY_BAG_PROPERTY_FLAGS {
+    if version >= crate::version::FPropertyBagCustomVersion::PropertyFlags {
         value.extend_from_slice(&4u64.to_le_bytes()); // PropertyFlags = CPF_Edit
     }
-    if version >= crate::version::custom::PROPERTY_BAG_KEY_TYPES {
+    if version >= crate::version::FPropertyBagCustomVersion::KeyTypes {
         value.push(3); // KeyType
         push_i32(&mut value, 0); // KeyTypeObject (null)
     }
@@ -1551,8 +1553,8 @@ fn native_struct_property_bag_ue58_desc_fields_decode() {
     // Versions 4 and 5 append PropertyFlags and a key type per desc; both must be
     // consumed so the trailing SerialSize and tagged data still align.
     for version in [
-        crate::version::custom::PROPERTY_BAG_PROPERTY_FLAGS,
-        crate::version::custom::PROPERTY_BAG_KEY_TYPES,
+        crate::version::FPropertyBagCustomVersion::PropertyFlags,
+        crate::version::FPropertyBagCustomVersion::KeyTypes,
     ] {
         let names = property_bag_names();
         let value = property_bag_value(version);
@@ -1567,7 +1569,7 @@ fn native_struct_property_bag_ue58_desc_fields_decode() {
                 property_bag_version: version,
                 ..Default::default()
             },
-            file_version_ue4: crate::version::ue4::HIGHEST,
+            file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             nested_diagnostics: Default::default(),
         };
@@ -1582,7 +1584,7 @@ fn native_struct_property_bag_ue58_desc_fields_decode() {
         );
         let descs = v["property_descs"].as_array().unwrap();
         assert_eq!(descs[0]["name"].as_str(), Some("Temperature"));
-        if version >= crate::version::custom::PROPERTY_BAG_KEY_TYPES {
+        if version >= crate::version::FPropertyBagCustomVersion::KeyTypes {
             assert!(
                 descs[0].get("key_type").is_some(),
                 "version {version} desc must carry the map key type"
@@ -1629,10 +1631,10 @@ fn native_struct_property_bag_v1_container_types_decode() {
             soft_object_paths: &[],
             soft_object_paths_unavailable: false,
             serialization: crate::version::SerializationPolicy {
-                property_bag_version: crate::version::custom::PROPERTY_BAG_CONTAINER_TYPES,
+                property_bag_version: crate::version::FPropertyBagCustomVersion::ContainerTypes,
                 ..Default::default()
             },
-            file_version_ue4: crate::version::ue4::HIGHEST,
+            file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             nested_diagnostics: Default::default(),
         };
@@ -1669,9 +1671,9 @@ fn native_struct_property_bag_future_version_falls_back_with_reason() {
     let names = property_bag_names();
     // Bytes use the highest known (v5) layout, but the archive advertises a newer
     // version: the decoder must not guess -- it stays opaque and explains why.
-    let value = property_bag_value(crate::version::custom::PROPERTY_BAG_KEY_TYPES);
+    let value = property_bag_value(crate::version::FPropertyBagCustomVersion::KeyTypes);
     let d = build_struct_property(2, 5, &value);
-    let future = crate::version::custom::PROPERTY_BAG_HIGHEST_KNOWN + 1;
+    let future = crate::version::FPropertyBagCustomVersion::LatestVersion + 1;
     let ctx = ParseCtx {
         names: &names,
         resolve_object: &|idx: i32| crate::structured_value::json!({ "index": idx }),
@@ -1682,7 +1684,7 @@ fn native_struct_property_bag_future_version_falls_back_with_reason() {
             property_bag_version: future,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1761,7 +1763,8 @@ fn native_struct_instanced_struct_truncation_falls_back() {
         3,
         &value,
         SerializationPolicy {
-            instanced_struct_version: crate::version::custom::INSTANCED_STRUCT_CUSTOM_VERSION_ADDED,
+            instanced_struct_version:
+                crate::version::FInstancedStructCustomVersion::CustomVersionAdded,
             ..Default::default()
         },
     );
@@ -1814,7 +1817,7 @@ fn native_struct_instanced_struct_container_decodes_items() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1862,10 +1865,10 @@ fn native_struct_state_tree_instance_data_decodes_storage() {
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
             state_tree_instance_storage_version:
-                crate::version::custom::STATE_TREE_INSTANCE_STORAGE_ADDED_CUSTOM_SERIALIZATION,
+                crate::version::FStateTreeInstanceStorageCustomVersion::AddedCustomSerialization,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1904,7 +1907,7 @@ fn native_struct_state_tree_threshold_minus_one_and_missing_version_use_legacy()
     push_raw_name(&mut legacy, 5);
 
     for state_tree_version in [
-        crate::version::custom::STATE_TREE_INSTANCE_STORAGE_ADDED_CUSTOM_SERIALIZATION - 1,
+        crate::version::FStateTreeInstanceStorageCustomVersion::AddedCustomSerialization - 1,
         -1,
     ] {
         let parsed = parse_test_native_struct(
@@ -1914,7 +1917,7 @@ fn native_struct_state_tree_threshold_minus_one_and_missing_version_use_legacy()
             &legacy,
             SerializationPolicy {
                 instanced_struct_version:
-                    crate::version::custom::INSTANCED_STRUCT_CUSTOM_VERSION_ADDED,
+                    crate::version::FInstancedStructCustomVersion::CustomVersionAdded,
                 state_tree_instance_storage_version: state_tree_version,
                 ..Default::default()
             },
@@ -1947,7 +1950,7 @@ fn native_struct_state_tree_truncation_falls_back() {
         &[0xAA, 0xBB, 0xCC, 0xDD],
         SerializationPolicy {
             state_tree_instance_storage_version:
-                crate::version::custom::STATE_TREE_INSTANCE_STORAGE_ADDED_CUSTOM_SERIALIZATION,
+                crate::version::FStateTreeInstanceStorageCustomVersion::AddedCustomSerialization,
             ..Default::default()
         },
     );
@@ -1989,7 +1992,7 @@ fn pcg_input_and_output_selectors_parse_as_tagged_properties() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2043,7 +2046,7 @@ fn native_struct_pcg_point_array_decodes_channels() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2132,10 +2135,10 @@ fn native_struct_pcg_point_decodes_structured_mask() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
-            fortnite_release_version: crate::version::custom::PCG_POINT_STRUCTURED_SERIALIZER,
+            fortnite_release_version: crate::version::FFortniteReleaseBranchCustomObjectVersion::PCGPointStructuredSerializer,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2178,7 +2181,7 @@ fn native_struct_pcg_point_threshold_minus_one_and_missing_version_use_legacy() 
     push_raw_name(&mut legacy, 5); // None
 
     for fortnite_release_version in [
-        crate::version::custom::PCG_POINT_STRUCTURED_SERIALIZER - 1,
+        crate::version::FFortniteReleaseBranchCustomObjectVersion::PCGPointStructuredSerializer - 1,
         -1,
     ] {
         let parsed = parse_test_native_struct(
@@ -2218,7 +2221,7 @@ fn native_struct_pcg_point_truncation_falls_back() {
         3,
         &value,
         SerializationPolicy {
-            fortnite_release_version: crate::version::custom::PCG_POINT_STRUCTURED_SERIALIZER,
+            fortnite_release_version: crate::version::FFortniteReleaseBranchCustomObjectVersion::PCGPointStructuredSerializer,
             ..Default::default()
         },
     );
@@ -2261,7 +2264,7 @@ fn niagara_variant_parses_as_tagged_properties() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2305,7 +2308,7 @@ fn state_tree_reference_parses_as_tagged_properties() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2362,7 +2365,7 @@ fn native_struct_edgraph_pin_type_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2431,7 +2434,7 @@ fn frame_rate_struct_parses_as_tagged_properties() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2481,7 +2484,7 @@ fn cloth_lod_data_common_decodes_transition_payloads() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2531,7 +2534,7 @@ fn groom_dataflow_settings_keeps_named_tail_payload() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2570,10 +2573,10 @@ fn instanced_property_bag_empty_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy {
-            property_bag_version: crate::version::custom::PROPERTY_BAG_CONTAINER_TYPES,
+            property_bag_version: crate::version::FPropertyBagCustomVersion::ContainerTypes,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2612,7 +2615,7 @@ fn cloth_tether_data_decodes_batches() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2665,7 +2668,7 @@ fn native_struct_animation_attribute_identifier_decodes_inline_path() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2711,7 +2714,7 @@ fn native_struct_animation_attribute_identifier_uses_soft_object_path_list() {
         soft_object_paths: &soft_paths,
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2767,7 +2770,7 @@ fn native_struct_anim_sync_marker_falls_back_to_tagged_properties() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2811,11 +2814,11 @@ fn native_struct_expression_input_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy {
-            core_object_version: crate::version::custom::CORE_MATERIAL_INPUT_NATIVE_SERIALIZE,
-            framework_object_version: crate::version::custom::FRAMEWORK_PINS_STORE_FNAME,
+            core_object_version: crate::version::FCoreObjectVersion::MaterialInputNativeSerialize,
+            framework_object_version: crate::version::FFrameworkObjectVersion::PinsStoreFName,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2880,7 +2883,7 @@ fn native_struct_box3f_and_matrix_aliases_decode() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2919,7 +2922,7 @@ fn native_struct_property_bag_v0_reads_inline_version_before_has_data() {
                 property_bag_version,
                 ..Default::default()
             },
-            file_version_ue4: crate::version::ue4::HIGHEST,
+            file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             nested_diagnostics: Default::default(),
         };
@@ -2952,10 +2955,10 @@ fn native_struct_rigvm_property_bag_alias_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy {
-            property_bag_version: crate::version::custom::PROPERTY_BAG_CONTAINER_TYPES,
+            property_bag_version: crate::version::FPropertyBagCustomVersion::ContainerTypes,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -2994,7 +2997,7 @@ fn a_struct_the_engine_does_not_define_is_not_decoded_natively() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -3035,10 +3038,10 @@ fn native_struct_niagara_data_channel_variable_alias_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy {
-            niagara_version: crate::version::custom::NIAGARA_VARIABLES_USE_TYPE_DEF_REGISTRY,
+            niagara_version: crate::version::FNiagaraCustomVersion::VariablesUseTypeDefRegistry,
             ..Default::default()
         },
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -3227,9 +3230,11 @@ fn raw_track_payload() -> Vec<u8> {
 fn raw_anim_sequence_track_reports_key_counts_and_consumes_its_window() {
     let parse = parse_anim_struct_value(
         "RawAnimSequenceTrack",
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
-        raw_track_policy(crate::version::custom::UE5_RELEASE_RAW_ANIM_SEQUENCE_TRACK_SERIALIZER),
+        raw_track_policy(
+            crate::version::FUE5ReleaseStreamObjectVersion::RawAnimSequenceTrackSerializer,
+        ),
         &[],
         &raw_track_payload(),
     );
@@ -3250,9 +3255,11 @@ fn raw_anim_sequence_track_without_scale_keys_before_nonuniform_scale() {
     push_bulk_array(&mut payload, 16, 1, 16);
     let parse = parse_anim_struct_value(
         "RawAnimSequenceTrack",
-        crate::version::ue4::ANIM_SUPPORT_NONUNIFORM_SCALE_ANIMATION - 1,
+        crate::version::ue4::VER_UE4_ANIM_SUPPORT_NONUNIFORM_SCALE_ANIMATION - 1,
         crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
-        raw_track_policy(crate::version::custom::UE5_RELEASE_RAW_ANIM_SEQUENCE_TRACK_SERIALIZER),
+        raw_track_policy(
+            crate::version::FUE5ReleaseStreamObjectVersion::RawAnimSequenceTrackSerializer,
+        ),
         &[],
         &payload,
     );
@@ -3273,12 +3280,12 @@ fn raw_anim_sequence_track_is_tagged_below_the_serializer_version() {
     push_i32(&mut block, 5);
     push_raw_name(&mut block, 3);
     for version in [
-        crate::version::custom::UE5_RELEASE_RAW_ANIM_SEQUENCE_TRACK_SERIALIZER - 1,
+        crate::version::FUE5ReleaseStreamObjectVersion::RawAnimSequenceTrackSerializer - 1,
         -1,
     ] {
         let parse = parse_anim_struct_value(
             "RawAnimSequenceTrack",
-            crate::version::ue4::HIGHEST,
+            crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             raw_track_policy(version),
             &[],
@@ -3295,7 +3302,7 @@ fn raw_anim_sequence_track_is_tagged_below_the_serializer_version() {
 
 #[test]
 fn raw_anim_sequence_track_rejects_a_wrong_element_size_and_truncation() {
-    let serializer = crate::version::custom::UE5_RELEASE_RAW_ANIM_SEQUENCE_TRACK_SERIALIZER;
+    let serializer = crate::version::FUE5ReleaseStreamObjectVersion::RawAnimSequenceTrackSerializer;
     let mut wrong_size = Vec::new();
     push_bulk_array(&mut wrong_size, 16, 1, 16); // PosKeys are 12-byte FVector3f
     let mut truncated = Vec::new();
@@ -3303,7 +3310,7 @@ fn raw_anim_sequence_track_rejects_a_wrong_element_size_and_truncation() {
     for payload in [wrong_size, truncated] {
         let parse = parse_anim_struct_value(
             "RawAnimSequenceTrack",
-            crate::version::ue4::HIGHEST,
+            crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             raw_track_policy(serializer),
             &[],
@@ -3332,9 +3339,9 @@ fn smart_name_payload(uid: Option<u16>, with_guid: bool) -> Vec<u8> {
 
 #[test]
 fn smart_name_uid_and_guid_follow_the_anim_phys_version() {
-    use crate::version::custom::{
-        ANIM_PHYS_REMOVE_UID_FROM_SMART_NAME_SERIALIZE as REMOVE_UID,
-        ANIM_PHYS_SMART_NAME_REFACTOR_FOR_DETERMINISTIC_COOKING as REFACTOR,
+    use crate::version::FAnimPhysObjectVersion::{
+        RemoveUIDFromSmartNameSerialize as REMOVE_UID,
+        SmartNameRefactorForDeterministicCooking as REFACTOR,
     };
     // (AnimPhys version, UID present, GUID present)
     let cases = [
@@ -3347,7 +3354,7 @@ fn smart_name_uid_and_guid_follow_the_anim_phys_version() {
     for (version, has_uid, has_guid) in cases {
         let parse = parse_anim_struct_value(
             "SmartName",
-            crate::version::ue4::HIGHEST,
+            crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             SerializationPolicy {
                 anim_phys_version: version,
@@ -3381,7 +3388,7 @@ fn smart_name_uid_and_guid_follow_the_anim_phys_version() {
 fn smart_name_truncated_before_its_guid_fails() {
     let parse = parse_anim_struct_value(
         "SmartName",
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         SerializationPolicy::default(),
         &[],
@@ -3405,7 +3412,7 @@ fn animation_attribute_identifier_reads_an_inline_soft_path() {
     push_i32(&mut payload, 0); // empty sub path
     let parse = parse_anim_struct_value(
         "AnimationAttributeIdentifier",
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::LARGE_WORLD_COORDINATES,
         SerializationPolicy::default(),
         &[],
@@ -3433,7 +3440,7 @@ fn animation_attribute_identifier_reads_a_soft_path_list_index() {
     })];
     let parse = parse_anim_struct_value(
         "AnimationAttributeIdentifier",
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::DATA_RESOURCES,
         SerializationPolicy::default(),
         &paths,
@@ -3478,7 +3485,7 @@ fn attribute_curve_payload() -> Vec<u8> {
 fn attribute_curve_reads_a_tagged_value_per_key() {
     let parse = parse_anim_struct_value(
         "AttributeCurve",
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         SerializationPolicy::default(),
         &[],
@@ -3519,7 +3526,7 @@ fn attribute_curve_with_a_null_path_has_keys_and_no_values() {
     push_i32(&mut payload, 0);
     let parse = parse_anim_struct_value(
         "AttributeCurve",
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         SerializationPolicy::default(),
         &[],
@@ -3539,7 +3546,7 @@ fn attribute_curve_with_a_truncated_second_value_fails() {
     payload.truncate(payload.len() - 6); // cut into the second block's value
     let parse = parse_anim_struct_value(
         "AttributeCurve",
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         SerializationPolicy::default(),
         &[],
@@ -3582,7 +3589,7 @@ fn a_legacy_attribute_curves_map_decodes_end_to_end() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: ue5,
         nested_diagnostics: Default::default(),
     };
@@ -3619,7 +3626,7 @@ fn parse_flagged_struct(
 ) -> PropertyParse {
     parse_anim_struct_value(
         struct_name,
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         serialization,
         &[],
@@ -3662,11 +3669,11 @@ fn material_override_nanite_reads_the_legacy_layout_below_version_11() {
     push_i32(&mut payload, 1); // bEnableOverride
     push_i32(&mut payload, -3); // OverrideMaterial
     let below =
-        crate::version::custom::FORTNITE_RELEASE_NANITE_MATERIAL_OVERRIDE_USES_EDITOR_ONLY - 1;
+        crate::version::FFortniteReleaseBranchCustomObjectVersion::NaniteMaterialOverrideUsesEditorOnly - 1;
     for version in [below, -1] {
         let parse = parse_anim_struct_value(
             "MaterialOverrideNanite",
-            crate::version::ue4::HIGHEST,
+            crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             crate::version::ue5::DATA_RESOURCES,
             nanite_policy(version),
             &[],
@@ -3690,7 +3697,7 @@ fn material_override_nanite_reads_the_legacy_layout_below_version_11() {
 
 #[test]
 fn material_override_nanite_reads_a_flag_and_a_tagged_block_from_version_11() {
-    let at = crate::version::custom::FORTNITE_RELEASE_NANITE_MATERIAL_OVERRIDE_USES_EDITOR_ONLY;
+    let at = crate::version::FFortniteReleaseBranchCustomObjectVersion::NaniteMaterialOverrideUsesEditorOnly;
 
     let mut editor = Vec::new();
     push_i32(&mut editor, 0); // bSerializeAsCookedData
@@ -3726,7 +3733,7 @@ fn font_data_is_tagged_below_added_font_face_assets() {
     let mut block = Vec::new();
     push_foo_block(&mut block, 5);
     for version in [
-        crate::version::custom::EDITOR_ADDED_FONT_FACE_ASSETS - 1,
+        crate::version::FEditorObjectVersion::AddedFontFaceAssets - 1,
         -1,
     ] {
         let parse = parse_flagged_struct("FontData", font_policy(version), &block);
@@ -3744,7 +3751,7 @@ fn font_data_is_tagged_below_added_font_face_assets() {
 
 #[test]
 fn font_data_reads_the_cooked_flag_then_a_tagged_block() {
-    let at = crate::version::custom::EDITOR_ADDED_FONT_FACE_ASSETS;
+    let at = crate::version::FEditorObjectVersion::AddedFontFaceAssets;
     let mut uncooked = Vec::new();
     push_i32(&mut uncooked, 0);
     push_foo_block(&mut uncooked, 5);
@@ -3850,7 +3857,7 @@ fn an_array_of_locator_fragments_decodes_every_fragment() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -3882,11 +3889,11 @@ fn material_inputs_are_tagged_below_core_material_input_native_serialize() {
     push_raw_name(&mut block, 3); // None
     let parse = parse_anim_struct_value(
         "ShadingModelMaterialInput",
-        crate::version::ue4::HIGHEST,
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         crate::version::ue5::DATA_RESOURCES,
         material_input_policy(
-            crate::version::custom::CORE_MATERIAL_INPUT_NATIVE_SERIALIZE - 1,
-            crate::version::custom::FRAMEWORK_PINS_STORE_FNAME,
+            crate::version::FCoreObjectVersion::MaterialInputNativeSerialize - 1,
+            crate::version::FFrameworkObjectVersion::PinsStoreFName,
         ),
         &[],
         &block,
@@ -3912,8 +3919,8 @@ fn material_input_name_is_an_fstring_below_pins_store_fname() {
         push_u32(&mut v, 9); // constant
         v
     };
-    let core = crate::version::custom::CORE_MATERIAL_INPUT_NATIVE_SERIALIZE;
-    let pins = crate::version::custom::FRAMEWORK_PINS_STORE_FNAME;
+    let core = crate::version::FCoreObjectVersion::MaterialInputNativeSerialize;
+    let pins = crate::version::FFrameworkObjectVersion::PinsStoreFName;
 
     let as_string = build(&|v| push_fstring(v, "R"));
     let parse = parse_flagged_struct(

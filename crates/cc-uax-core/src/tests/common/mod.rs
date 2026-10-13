@@ -337,8 +337,8 @@ impl PackageBuilder {
         }
         // Import table.
         let import_offset = d.len();
-        let has_package_name =
-            ue4v >= ue4::NON_OUTER_PACKAGE_IMPORT && (!filter_editor_only || self.engine >= (5, 8));
+        let has_package_name = ue4v >= ue4::VER_UE4_NON_OUTER_PACKAGE_IMPORT
+            && (!filter_editor_only || self.engine >= (5, 8));
         for import in &self.imports {
             push_raw_name(&mut d, import.class_package as i32);
             push_raw_name(&mut d, import.class_name as i32);

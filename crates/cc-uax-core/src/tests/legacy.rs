@@ -23,12 +23,12 @@ struct Ue4Package<'a> {
 fn ue4_package(spec: &Ue4Package) -> Vec<u8> {
     let ue4 = spec.file_version_ue4;
     let mut all_names: Vec<&str> = spec.names.to_vec();
-    let soft_as_names = ue4 >= crate::version::ue4::ADDED_SOFT_OBJECT_PATH;
+    let soft_as_names = ue4 >= crate::version::ue4::VER_UE4_ADDED_SOFT_OBJECT_PATH;
     let soft_name_base = all_names.len();
     if soft_as_names {
         all_names.extend_from_slice(spec.soft);
     }
-    let has_hashes = ue4 >= crate::version::ue4::NAME_HASHES_SERIALIZED;
+    let has_hashes = ue4 >= crate::version::ue4::VER_UE4_NAME_HASHES_SERIALIZED;
 
     let mut tables = Vec::new();
     let names_at = |header_len: usize, tables: &Vec<u8>| (header_len + tables.len()) as i32;
@@ -65,7 +65,7 @@ fn ue4_package(spec: &Ue4Package) -> Vec<u8> {
         push_u32(&mut d, spec.package_flags);
         push_i32(&mut d, all_names.len() as i32);
         push_i32(&mut d, name_offset);
-        if ue4 >= crate::version::ue4::SERIALIZE_TEXT_IN_PACKAGES {
+        if ue4 >= crate::version::ue4::VER_UE4_SERIALIZE_TEXT_IN_PACKAGES {
             push_i32(&mut d, 0);
             push_i32(&mut d, 0);
         }
@@ -74,17 +74,17 @@ fn ue4_package(spec: &Ue4Package) -> Vec<u8> {
         push_i32(&mut d, spec.imports.len() as i32);
         push_i32(&mut d, import_offset);
         push_i32(&mut d, 0); // depends_offset
-        if ue4 >= crate::version::ue4::ADD_STRING_ASSET_REFERENCES_MAP {
+        if ue4 >= crate::version::ue4::VER_UE4_ADD_STRING_ASSET_REFERENCES_MAP {
             push_i32(&mut d, spec.soft.len() as i32);
             push_i32(&mut d, soft_offset);
         }
-        if ue4 >= crate::version::ue4::ADDED_SEARCHABLE_NAMES {
+        if ue4 >= crate::version::ue4::VER_UE4_ADDED_SEARCHABLE_NAMES {
             push_i32(&mut d, 0);
         }
         push_i32(&mut d, 0); // thumbnail_table_offset
         push_guid(&mut d, 0, 0, 0, 0); // legacy guid
         push_i32(&mut d, 0); // generation_count
-        if ue4 >= crate::version::ue4::ENGINE_VERSION_OBJECT {
+        if ue4 >= crate::version::ue4::VER_UE4_ENGINE_VERSION_OBJECT {
             push_u16(&mut d, 4);
             push_u16(&mut d, 27);
             push_u16(&mut d, 0);
@@ -93,7 +93,7 @@ fn ue4_package(spec: &Ue4Package) -> Vec<u8> {
         } else {
             push_i32(&mut d, 0);
         }
-        if ue4 >= crate::version::ue4::PACKAGE_SUMMARY_HAS_COMPATIBLE_ENGINE_VERSION {
+        if ue4 >= crate::version::ue4::VER_UE4_PACKAGE_SUMMARY_HAS_COMPATIBLE_ENGINE_VERSION {
             push_u16(&mut d, 4);
             push_u16(&mut d, 27);
             push_u16(&mut d, 0);
@@ -109,13 +109,13 @@ fn ue4_package(spec: &Ue4Package) -> Vec<u8> {
         }
         push_i32(&mut d, 0); // asset_registry_data_offset
         push_i64(&mut d, 0); // bulk_data_start_offset
-        if ue4 >= crate::version::ue4::WORLD_LEVEL_INFO {
+        if ue4 >= crate::version::ue4::VER_UE4_WORLD_LEVEL_INFO {
             push_i32(&mut d, 0);
         }
-        if ue4 >= crate::version::ue4::CHANGED_CHUNKID_TO_BE_AN_ARRAY_OF_CHUNKIDS {
+        if ue4 >= crate::version::ue4::VER_UE4_CHANGED_CHUNKID_TO_BE_AN_ARRAY_OF_CHUNKIDS {
             push_i32(&mut d, 0); // chunk id count
         }
-        if ue4 >= crate::version::ue4::PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
+        if ue4 >= crate::version::ue4::VER_UE4_PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
             push_i32(&mut d, 0);
             push_i32(&mut d, 0);
         }

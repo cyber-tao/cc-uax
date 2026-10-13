@@ -8,7 +8,7 @@ use crate::property::{
 };
 use crate::reader::{RAW_NAME_BYTES, Reader};
 use crate::structured_value::{Map, Value, json};
-use crate::version::custom;
+use crate::version::FEditorObjectVersion;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn decode_properties_for_export(
@@ -170,7 +170,7 @@ fn parse_package_metadata_tail(
     // The root map exists only from FEditorObjectVersion::RootMetaDataSupport on;
     // a package without that custom version writes nothing here.
     let mut root_metadata = Map::new();
-    if ctx.serialization.editor_version >= custom::EDITOR_ROOT_META_DATA_SUPPORT {
+    if ctx.serialization.editor_version >= FEditorObjectVersion::RootMetaDataSupport {
         let root_count = reader.read_i32_within(end, "root metadata count")?;
         validate_metadata_count(root_count, reader, end, "root metadata")?;
         for _ in 0..root_count {
@@ -261,7 +261,7 @@ mod metadata_tests {
                 editor_version,
                 ..SerializationPolicy::default()
             },
-            file_version_ue4: ue4::HIGHEST,
+            file_version_ue4: ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             nested_diagnostics: Default::default(),
         }
@@ -291,7 +291,7 @@ mod metadata_tests {
         push_name(&mut data, 1); // FName "PackageLocalizationNamespace"
         push_fstring(&mut data, "NS");
 
-        let ctx = metadata_ctx(&names, custom::EDITOR_ROOT_META_DATA_SUPPORT);
+        let ctx = metadata_ctx(&names, FEditorObjectVersion::RootMetaDataSupport);
         let mut reader = Reader::new(&data);
         let value = parse_package_metadata_tail(&mut reader, &ctx, data.len() as u64).unwrap();
 
@@ -347,7 +347,7 @@ mod metadata_tests {
         let consumed = data.len() as u64;
         push_i32(&mut data, 0xDEAD); // belongs to a later serializer
 
-        let ctx = metadata_ctx(&names, custom::EDITOR_ROOT_META_DATA_SUPPORT - 1);
+        let ctx = metadata_ctx(&names, FEditorObjectVersion::RootMetaDataSupport - 1);
         let mut reader = Reader::new(&data);
         let value = parse_package_metadata_tail(&mut reader, &ctx, data.len() as u64).unwrap();
 

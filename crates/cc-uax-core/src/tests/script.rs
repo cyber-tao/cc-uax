@@ -6,7 +6,10 @@ use crate::reader::Reader;
 use crate::script::bytecode::{BytecodeContext, ScriptRefKind, TextLiteralLayout, disassemble};
 use crate::script::field::{FieldContext, decode_property_list};
 use crate::script::{ScriptStructContext, decode_script_struct};
-use crate::version::{custom, ue5};
+use crate::version::{
+    FCoreObjectVersion, FFortniteMainBranchObjectVersion, FFrameworkObjectVersion,
+    FReleaseObjectVersion, ue5,
+};
 
 // Opcodes exercised below, spelled out so a test reads like the stream it builds.
 const EX_LOCAL_VARIABLE: u8 = 0x00;
@@ -75,9 +78,9 @@ fn raw(index: i32) -> crate::reader::RawName {
 fn editor_struct_ctx(package: &Package) -> ScriptStructContext<'_> {
     ScriptStructContext {
         filter_editor_only: false,
-        framework_version: custom::FRAMEWORK_REMOVE_UFIELD_NEXT,
-        core_object_version: custom::CORE_FPROPERTIES,
-        release_object_version: custom::RELEASE_FIELD_PATH_OWNER_SERIALIZATION,
+        framework_version: FFrameworkObjectVersion::RemoveUField_Next,
+        core_object_version: FCoreObjectVersion::FProperties,
+        release_object_version: FReleaseObjectVersion::FFieldPathOwnerSerialization,
         ..ScriptStructContext::new(package)
     }
 }
@@ -86,7 +89,7 @@ fn bytecode_ctx<'a>(package: &'a Package, file_version_ue5: i32) -> BytecodeCont
     BytecodeContext {
         package,
         file_version_ue5,
-        release_object_version: custom::RELEASE_FIELD_PATH_OWNER_SERIALIZATION,
+        release_object_version: FReleaseObjectVersion::FFieldPathOwnerSerialization,
         text_literals: TextLiteralLayout::WithDevNotes,
     }
 }
@@ -136,7 +139,7 @@ fn consumes_every_expression_and_agrees_with_both_declared_sizes() {
     push_i32(&mut script, -1);
     script.push(EX_END_OF_SCRIPT);
 
-    let summary = run(&script, &package, ue5::HIGHEST);
+    let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
     assert_eq!(summary.expressions, 5);
     // Disk: 1+16 | 1+4 | 1+8 | 1+4 | 1  = 37 bytes, all consumed by the walk.
@@ -163,7 +166,7 @@ fn a_call_consumes_parameters_up_to_its_terminator() {
     script.push(EX_NOTHING);
     script.push(EX_END_FUNCTION_PARMS);
 
-    let summary = run(&script, &package, ue5::HIGHEST);
+    let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
     assert_eq!(summary.expressions, 4);
     assert_eq!(summary.opcodes.get("EX_FinalFunction"), Some(&1));
@@ -226,9 +229,9 @@ fn text_literal_kinds_follow_the_saving_engine_numbering() {
     };
     let before = BytecodeContext {
         text_literals: TextLiteralLayout::BeforeDevNotes,
-        ..bytecode_ctx(&package, ue5::HIGHEST)
+        ..bytecode_ctx(&package, ue5::AUTOMATIC_VERSION)
     };
-    let after = bytecode_ctx(&package, ue5::HIGHEST);
+    let after = bytecode_ctx(&package, ue5::AUTOMATIC_VERSION);
 
     // 5.0–5.7 numbering: InvariantText = 2, StringTableEntry = 4.
     assert_eq!(run_with(&invariant(2), &before).expressions, 2);
@@ -247,7 +250,7 @@ fn text_literal_kinds_follow_the_saving_engine_numbering() {
 #[test]
 fn text_literal_layout_is_selected_by_saving_engine_or_dev_notes_version() {
     use TextLiteralLayout::{BeforeDevNotes, WithDevNotes};
-    let dev_notes = custom::ADD_DEV_NOTES_TO_FTEXT;
+    let dev_notes = FFortniteMainBranchObjectVersion::AddDevNotesToFText;
     assert_eq!(TextLiteralLayout::for_package(5, 7, -1), BeforeDevNotes);
     assert_eq!(
         TextLiteralLayout::for_package(5, 7, dev_notes - 1),
@@ -275,7 +278,7 @@ fn a_failed_walk_keeps_the_expressions_decoded_before_it_stopped() {
     let (summary, failure) = disassemble(
         &mut reader,
         script.len() as u64,
-        &bytecode_ctx(&package, ue5::HIGHEST),
+        &bytecode_ctx(&package, ue5::AUTOMATIC_VERSION),
     );
     assert!(failure.is_some());
     assert_eq!(summary.expressions, 1);
@@ -292,7 +295,7 @@ fn a_soft_object_constant_yields_the_path_its_string_literal_holds() {
     let mut script = vec![EX_SOFT_OBJECT_CONST, EX_STRING_CONST];
     script.extend_from_slice(b"/Game/Runtime/Loaded.Loaded\0");
 
-    let summary = run(&script, &package, ue5::HIGHEST);
+    let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
     assert!(summary.references.contains(&(
         ScriptRefKind::SoftObject,
@@ -310,7 +313,7 @@ fn a_unicode_string_constant_ends_at_its_two_byte_terminator() {
     push_u16(&mut script, 0);
     script.push(EX_END_OF_SCRIPT);
 
-    let summary = run(&script, &package, ue5::HIGHEST);
+    let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
     assert_eq!(summary.expressions, 2);
     assert_eq!(summary.opcodes.get("EX_UnicodeStringConst"), Some(&1));
@@ -332,7 +335,7 @@ fn switch_value_reads_exactly_its_declared_case_count() {
     }
     script.push(EX_NOTHING); // default term
 
-    let summary = run(&script, &package, ue5::HIGHEST);
+    let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
 
     assert_eq!(summary.expressions, 1 + 1 + 4 + 1);
 }
@@ -342,7 +345,7 @@ fn an_unknown_opcode_stops_the_walk_instead_of_guessing_a_width() {
     let package = package();
     let script = [0xFEu8, 0x00, 0x00];
 
-    let error = fails_with(&script, &bytecode_ctx(&package, ue5::HIGHEST));
+    let error = fails_with(&script, &bytecode_ctx(&package, ue5::AUTOMATIC_VERSION));
 
     assert!(error.contains("unknown script opcode 0xFE"));
 }
@@ -353,7 +356,7 @@ fn a_truncated_expression_is_an_error_rather_than_a_short_read() {
     // EX_IntConst promises four bytes and only two are present.
     let script = [EX_INT_CONST, 0x01, 0x02];
 
-    fails_with(&script, &bytecode_ctx(&package, ue5::HIGHEST));
+    fails_with(&script, &bytecode_ctx(&package, ue5::AUTOMATIC_VERSION));
 }
 
 #[test]
@@ -363,7 +366,7 @@ fn a_call_missing_its_terminator_reports_the_missing_opcode() {
     push_i32(&mut script, 0);
     script.push(EX_NOTHING);
 
-    let error = fails_with(&script, &bytecode_ctx(&package, ue5::HIGHEST));
+    let error = fails_with(&script, &bytecode_ctx(&package, ue5::AUTOMATIC_VERSION));
 
     assert!(error.contains("EX_EndFunctionParms"));
 }
@@ -516,7 +519,7 @@ fn a_networked_function_reads_its_replication_offset() {
 fn a_package_without_the_fproperties_version_has_no_child_properties_block() {
     let package = package();
     let ctx = ScriptStructContext {
-        core_object_version: custom::CORE_FPROPERTIES - 1,
+        core_object_version: FCoreObjectVersion::FProperties - 1,
         ..editor_struct_ctx(&package)
     };
 

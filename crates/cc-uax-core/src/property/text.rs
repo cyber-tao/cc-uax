@@ -1,7 +1,7 @@
 use super::{PREVIEW_MAX, ParseCtx, to_hex, validate_count};
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
-use crate::version::custom;
+use crate::version::{FFortniteMainBranchObjectVersion, FUE5ReleaseStreamObjectVersion};
 use anyhow::{Result, bail};
 
 /// Decode an `FText`. Every read is bounded by `end`, the declared end of the
@@ -31,7 +31,8 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
             let source = r.read_fstring_within(end, "FText source")?;
             // UE5.8 editor Base history appends DevNotes when FortniteMain
             // >= AddDevNotesToFText and the archive is not FilterEditorOnly.
-            if ctx.serialization.fortnite_main_version >= custom::ADD_DEV_NOTES_TO_FTEXT
+            if ctx.serialization.fortnite_main_version
+                >= FFortniteMainBranchObjectVersion::AddDevNotesToFText
                 && !ctx.pins.filter_editor_only
             {
                 let _dev_notes = r.read_fstring_within(end, "FText dev notes")?;
@@ -284,7 +285,7 @@ fn parse_format_argument_data(
     Ok(match arg_type {
         0 => {
             if ctx.serialization.ue5_release_stream_version
-                >= custom::TEXT_FORMAT_ARGUMENT_DATA_64BIT_SUPPORT
+                >= FUE5ReleaseStreamObjectVersion::TextFormatArgumentData64bitSupport
             {
                 json!(r.read_i64_within(end, "FFormatArgumentData int64")?)
             } else {

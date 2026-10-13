@@ -37,7 +37,7 @@ pub(crate) fn is_asset_import_data_class(class_full: &str) -> bool {
 /// `VER_UE4_ASSET_IMPORT_DATA_AS_JSON`, and only when the archive is not
 /// `FilterEditorOnly` (the string is editor provenance).
 pub(crate) fn writes_import_data_prefix(file_version_ue4: i32, filter_editor_only: bool) -> bool {
-    file_version_ue4 >= ue4::ASSET_IMPORT_DATA_AS_JSON && !filter_editor_only
+    file_version_ue4 >= ue4::VER_UE4_ASSET_IMPORT_DATA_AS_JSON && !filter_editor_only
 }
 
 /// Reads the JSON prefix at the start of the export window and returns the

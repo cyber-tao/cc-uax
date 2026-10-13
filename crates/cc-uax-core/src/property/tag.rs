@@ -54,7 +54,7 @@ fn has_unnamed_inner_struct(ty: &TypeName) -> bool {
 ///
 /// UE writes this tag whenever the archive predates
 /// [`ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME`], is at least
-/// [`ue4::INNER_ARRAY_TAG_INFO`], and the inner property is a struct
+/// [`ue4::VER_UE4_INNER_ARRAY_TAG_INFO`], and the inner property is a struct
 /// (PropertyArray.cpp). It is written unconditionally, before the zero-element
 /// early-out, and it carries the struct name the container's own tag never
 /// records.
@@ -685,7 +685,7 @@ fn read_legacy_property_tag(
     // FPropertyTag stores HasPropertyGuid as uint8 (PropertyTag.h), not a
     // 4-byte FArchive::SerializeBool. Reading it as bool32 desyncs every
     // following tag on UE5.0–5.4 packages (FileVersionUE5 < 1012).
-    let guid = if ctx.file_version_ue4 >= ue4::PROPERTY_GUID_IN_PROPERTY_TAG {
+    let guid = if ctx.file_version_ue4 >= ue4::VER_UE4_PROPERTY_GUID_IN_PROPERTY_TAG {
         if r.read_u8_within(end_limit, "tag has property guid")? != 0 {
             Some(r.read_guid_within(end_limit, "tag property guid")?.to_hex())
         } else {
@@ -957,7 +957,7 @@ fn read_legacy_type_name(
     let ty = match property_type {
         "StructProperty" => {
             let struct_name = name(r, "tag struct name")?;
-            if ctx.file_version_ue4 >= ue4::STRUCT_GUID_IN_PROPERTY_TAG {
+            if ctx.file_version_ue4 >= ue4::VER_UE4_STRUCT_GUID_IN_PROPERTY_TAG {
                 let _struct_guid = r.read_guid_within(end_limit, "tag struct guid")?;
             }
             TypeName::with_params(property_type.to_string(), vec![TypeName::leaf(struct_name)])
@@ -987,9 +987,11 @@ fn read_legacy_type_name(
             )
         }
         "ArrayProperty" => {
-            // The *tag's* inner type name (PropertyTag.cpp) is gated separately
-            // from the inner tag written into the payload (PropertyArray.cpp).
-            let inner = if ctx.file_version_ue4 >= ue4::ARRAY_PROPERTY_INNER_TAGS {
+            // From `VAR_UE4_ARRAY_PROPERTY_INNER_TAGS` (sic) a legacy `ArrayProperty`
+            // tag records its element's property type (PropertyTag.cpp). That is
+            // gated separately from the inner tag written into the payload
+            // (PropertyArray.cpp).
+            let inner = if ctx.file_version_ue4 >= ue4::VAR_UE4_ARRAY_PROPERTY_INNER_TAGS {
                 name(r, "tag array inner type")?
             } else {
                 "None".to_string()
@@ -1000,11 +1002,11 @@ fn read_legacy_type_name(
             let inner = name(r, "tag optional inner type")?;
             TypeName::with_params(property_type.to_string(), vec![TypeName::leaf(inner)])
         }
-        "SetProperty" if ctx.file_version_ue4 >= ue4::PROPERTY_TAG_SET_MAP_SUPPORT => {
+        "SetProperty" if ctx.file_version_ue4 >= ue4::VER_UE4_PROPERTY_TAG_SET_MAP_SUPPORT => {
             let inner = name(r, "tag set element type")?;
             TypeName::with_params(property_type.to_string(), vec![TypeName::leaf(inner)])
         }
-        "MapProperty" if ctx.file_version_ue4 >= ue4::PROPERTY_TAG_SET_MAP_SUPPORT => {
+        "MapProperty" if ctx.file_version_ue4 >= ue4::VER_UE4_PROPERTY_TAG_SET_MAP_SUPPORT => {
             let key = name(r, "tag map key type")?;
             let value = name(r, "tag map value type")?;
             TypeName::with_params(

@@ -23,7 +23,7 @@ pub(super) fn parse_state_tree_struct(
 
 fn parse_state_tree_instance_data(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
     if ctx.serialization.state_tree_instance_storage_version
-        < crate::version::custom::STATE_TREE_INSTANCE_STORAGE_ADDED_CUSTOM_SERIALIZATION
+        < crate::version::FStateTreeInstanceStorageCustomVersion::AddedCustomSerialization
     {
         // Before AddedCustomSerialization, Serialize() delegates to the
         // tagged properties of FStateTreeInstanceData itself. In editor data

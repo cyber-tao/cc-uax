@@ -48,7 +48,7 @@ fn optional_property_decodes_set_and_unset() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -111,7 +111,7 @@ fn a_legacy_map_without_an_inner_struct_name_is_its_own_limitation() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         // Below PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION so the tag
         // carries neither the object control byte nor the extension flags, and
         // therefore below PROPERTY_TAG_COMPLETE_TYPE_NAME as well.
@@ -166,7 +166,7 @@ fn legacy_ctx<'a>(names: &'a NameMap) -> ParseCtx<'a> {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION
             - 1,
         nested_diagnostics: Default::default(),
@@ -575,7 +575,7 @@ fn legacy_struct_array_ctx(names: &NameMap, file_version_ue5: i32) -> ParseCtx<'
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5,
         nested_diagnostics: Default::default(),
     }
@@ -778,7 +778,7 @@ fn multicast_inline_delegate_decodes() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -824,7 +824,7 @@ fn soft_object_property_resolves_list_index() {
         soft_object_paths: &table,
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -867,7 +867,7 @@ fn unavailable_soft_object_path_table_does_not_fall_back_to_inline() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: true,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1006,7 +1006,7 @@ fn lazy_object_property_decodes_guid() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1059,7 +1059,7 @@ fn map_removed_keys_are_discarded() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };
@@ -1108,7 +1108,7 @@ fn set_removed_elements_are_discarded() {
         soft_object_paths: &[],
         soft_object_paths_unavailable: false,
         serialization: crate::version::SerializationPolicy::default(),
-        file_version_ue4: crate::version::ue4::HIGHEST,
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
     };

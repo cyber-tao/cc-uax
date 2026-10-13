@@ -157,10 +157,10 @@ impl PackageFileSummary {
                     "not a UE4-format package (LegacyFileVersion={legacy_file_version}, FileVersionUE5={file_version_ue5})"
                 )));
             }
-            if file_version_ue4 < ue4::OLDEST_LOADABLE_PACKAGE {
+            if file_version_ue4 < ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE {
                 return Err(out_of_scope(format!(
                     "FileVersionUE4={file_version_ue4} is older than the oldest loadable package version ({})",
-                    ue4::OLDEST_LOADABLE_PACKAGE
+                    ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE
                 )));
             }
         } else {
@@ -174,11 +174,12 @@ impl PackageFileSummary {
             // (PackageFileSummary.cpp bails right after FileVersionLicensee when
             // IsFileVersionTooNew), because every field after this point may have
             // changed. Assuming the 5.8 layout would parse the tables from the wrong
-            // offsets and still produce a report.
-            if file_version_ue5 > ue5::HIGHEST {
+            // offsets and still produce a report. `AUTOMATIC_VERSION` is shared by
+            // UE5.7 and UE5.8 (UE5.6 is 1017).
+            if file_version_ue5 > ue5::AUTOMATIC_VERSION {
                 return Err(out_of_scope(format!(
                     "package FileVersionUE5={file_version_ue5} is newer than this parser understands (highest known is {})",
-                    ue5::HIGHEST
+                    ue5::AUTOMATIC_VERSION
                 )));
             }
         }
@@ -259,11 +260,11 @@ impl PackageFileSummary {
             soft_object_paths_offset = r.read_i32()?;
         }
 
-        if !filter_editor_only && ue4v >= ue4::ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID {
+        if !filter_editor_only && ue4v >= ue4::VER_UE4_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID {
             let _localization_id = r.read_fstring()?;
         }
 
-        if ue4v >= ue4::SERIALIZE_TEXT_IN_PACKAGES {
+        if ue4v >= ue4::VER_UE4_SERIALIZE_TEXT_IN_PACKAGES {
             let _gatherable_text_data_count = r.read_i32()?;
             let _gatherable_text_data_offset = r.read_i32()?;
         }
@@ -288,12 +289,12 @@ impl PackageFileSummary {
         let _depends_offset = r.read_i32()?;
 
         let (mut soft_package_references_count, mut soft_package_references_offset) = (0, 0);
-        if ue4v >= ue4::ADD_STRING_ASSET_REFERENCES_MAP {
+        if ue4v >= ue4::VER_UE4_ADD_STRING_ASSET_REFERENCES_MAP {
             soft_package_references_count = r.read_i32()?;
             soft_package_references_offset = r.read_i32()?;
         }
 
-        if ue4v >= ue4::ADDED_SEARCHABLE_NAMES {
+        if ue4v >= ue4::VER_UE4_ADDED_SEARCHABLE_NAMES {
             let _searchable_names_offset = r.read_i32()?;
         }
 
@@ -308,11 +309,12 @@ impl PackageFileSummary {
             let _legacy_guid = r.read_guid()?;
         }
 
-        if !filter_editor_only && ue4v >= ue4::ADDED_PACKAGE_OWNER {
+        if !filter_editor_only && ue4v >= ue4::VER_UE4_ADDED_PACKAGE_OWNER {
             let _persistent_guid = r.read_guid()?;
         }
         if !filter_editor_only
-            && (ue4::ADDED_PACKAGE_OWNER..ue4::NON_OUTER_PACKAGE_IMPORT).contains(&ue4v)
+            && (ue4::VER_UE4_ADDED_PACKAGE_OWNER..ue4::VER_UE4_NON_OUTER_PACKAGE_IMPORT)
+                .contains(&ue4v)
         {
             let _owner_persistent_guid = r.read_guid()?;
         }
@@ -324,7 +326,7 @@ impl PackageFileSummary {
             let _gen_name_count = r.read_i32()?;
         }
 
-        let engine_version = if ue4v >= ue4::ENGINE_VERSION_OBJECT {
+        let engine_version = if ue4v >= ue4::VER_UE4_ENGINE_VERSION_OBJECT {
             EngineVersion::parse(r)?
         } else {
             let _changelist = r.read_i32()?;
@@ -332,7 +334,7 @@ impl PackageFileSummary {
         };
 
         let compatible_engine_version =
-            if ue4v >= ue4::PACKAGE_SUMMARY_HAS_COMPATIBLE_ENGINE_VERSION {
+            if ue4v >= ue4::VER_UE4_PACKAGE_SUMMARY_HAS_COMPATIBLE_ENGINE_VERSION {
                 EngineVersion::parse(r)?
             } else {
                 engine_version.clone()
@@ -370,21 +372,21 @@ impl PackageFileSummary {
         let _asset_registry_data_offset = r.read_i32()?;
         let bulk_data_start_offset = r.read_i64()?;
 
-        if ue4v >= ue4::WORLD_LEVEL_INFO {
+        if ue4v >= ue4::VER_UE4_WORLD_LEVEL_INFO {
             let _world_tile_info_data_offset = r.read_i32()?;
         }
 
-        if ue4v >= ue4::CHANGED_CHUNKID_TO_BE_AN_ARRAY_OF_CHUNKIDS {
+        if ue4v >= ue4::VER_UE4_CHANGED_CHUNKID_TO_BE_AN_ARRAY_OF_CHUNKIDS {
             let chunk_count = r.read_i32()?;
             ensure_count_fits(chunk_count, r.remaining(), 4, "ChunkIDs")?;
             for _ in 0..chunk_count {
                 let _ = r.read_i32()?;
             }
-        } else if ue4v >= ue4::ADDED_CHUNKID_TO_ASSETDATA_AND_UPACKAGE {
+        } else if ue4v >= ue4::VER_UE4_ADDED_CHUNKID_TO_ASSETDATA_AND_UPACKAGE {
             let _chunk_id = r.read_i32()?;
         }
 
-        if ue4v >= ue4::PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
+        if ue4v >= ue4::VER_UE4_PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
             let _preload_dependency_count = r.read_i32()?;
             let _preload_dependency_offset = r.read_i32()?;
         }

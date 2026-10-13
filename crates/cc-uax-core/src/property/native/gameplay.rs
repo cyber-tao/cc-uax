@@ -100,7 +100,7 @@ fn parse_locator_fragment(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Res
 fn parse_instanced_struct(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
     let mut o = Map::new();
     if ctx.serialization.instanced_struct_version
-        < crate::version::custom::INSTANCED_STRUCT_CUSTOM_VERSION_ADDED
+        < crate::version::FInstancedStructCustomVersion::CustomVersionAdded
     {
         // Before FInstancedStructCustomVersion, editor archives prefixed the
         // payload with 0xABABABAB while non-editor archives wrote only the

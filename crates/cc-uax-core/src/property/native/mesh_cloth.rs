@@ -6,7 +6,7 @@ use crate::property::{
 };
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
-use crate::version::custom;
+use crate::version::FPropertyBagCustomVersion;
 use anyhow::Result;
 
 // Mesh / cloth / property-bag structs (sampled or hex-tailed payloads).
@@ -183,7 +183,7 @@ fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
     // FInstancedPropertyBag::Serialize: custom version < ContainerTypes prefixes
     // an obsolete uint8 EVersion before bHasData. Missing GUID is -1, so it takes
     // that path. Structured desc decode starts at ContainerTypes (v1).
-    if version < custom::PROPERTY_BAG_CONTAINER_TYPES {
+    if version < FPropertyBagCustomVersion::ContainerTypes {
         let _inline_version = r.read_u8()?;
     }
     let has_data = r.read_bool32()?;
@@ -197,7 +197,9 @@ fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
     // left after SerialSize does not equal it, the parse drifted and we fall back
     // to the historical opaque preview instead of misreporting bytes.
     let body_start = r.pos();
-    if version <= custom::PROPERTY_BAG_HIGHEST_KNOWN
+    // `LatestVersion` is the highest layout verified against UE source (5.8); a
+    // higher version must fall back to opaque rather than guess the layout.
+    if version <= FPropertyBagCustomVersion::LatestVersion
         && let Some((descs, properties)) = decode_property_bag_body(r, ctx, value_end, version)
     {
         o.insert("property_descs".into(), descs);
@@ -205,10 +207,10 @@ fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
         return Ok(Value::Object(o));
     }
 
-    let message = if version > custom::PROPERTY_BAG_HIGHEST_KNOWN {
+    let message = if version > FPropertyBagCustomVersion::LatestVersion {
         format!(
             "property bag custom version {version} exceeds the highest verified layout {}",
-            custom::PROPERTY_BAG_HIGHEST_KNOWN
+            FPropertyBagCustomVersion::LatestVersion
         )
     } else {
         "property bag descriptors did not validate against the declared serial size".to_owned()
@@ -234,7 +236,7 @@ fn decode_property_bag_body(
     value_end: u64,
     version: i32,
 ) -> Option<(Value, Value)> {
-    if version < custom::PROPERTY_BAG_CONTAINER_TYPES {
+    if version < FPropertyBagCustomVersion::ContainerTypes {
         return None;
     }
     let descs = read_property_bag_descs(r, ctx, value_end, version).ok()?;
@@ -265,15 +267,15 @@ fn read_property_bag_descs(
     // plus one container-type byte from ContainerTypes on; UE5.8 adds PropertyFlags(8)
     // and KeyType(1) + KeyTypeObject(4).
     let min_desc_bytes: u64 =
-        33 + if version >= custom::PROPERTY_BAG_CONTAINER_TYPES {
+        33 + if version >= FPropertyBagCustomVersion::ContainerTypes {
             1
         } else {
             0
-        } + if version >= custom::PROPERTY_BAG_PROPERTY_FLAGS {
+        } + if version >= FPropertyBagCustomVersion::PropertyFlags {
             8
         } else {
             0
-        } + if version >= custom::PROPERTY_BAG_KEY_TYPES {
+        } + if version >= FPropertyBagCustomVersion::KeyTypes {
             5
         } else {
             0
@@ -292,13 +294,13 @@ fn read_property_bag_descs(
         let value_type = r.read_u8()?;
 
         let mut container_types = Vec::new();
-        if version >= custom::PROPERTY_BAG_NESTED_CONTAINER_TYPES {
+        if version >= FPropertyBagCustomVersion::NestedContainerTypes {
             // NestedContainerTypes stores a counted array of container-type bytes.
             let num_containers = r.read_u8()?;
             for _ in 0..num_containers {
                 container_types.push(json!(r.read_u8()?));
             }
-        } else if version >= custom::PROPERTY_BAG_CONTAINER_TYPES {
+        } else if version >= FPropertyBagCustomVersion::ContainerTypes {
             // ContainerTypes (v1) stores a single EPropertyBagContainerType byte; the UE
             // load path adds it to the set only when it is not None (0).
             let container_type = r.read_u8()?;
@@ -320,17 +322,19 @@ fn read_property_bag_descs(
                 let _key = r.read_raw_name()?;
                 let _value = r.read_fstring()?;
             }
-            if version >= custom::PROPERTY_BAG_META_CLASS {
+            // From `MetaClass` on, the per-desc metadata gains a trailing MetaClass
+            // object reference.
+            if version >= FPropertyBagCustomVersion::MetaClass {
                 let _meta_class = r.read_i32()?;
             }
         }
 
         // UE5.8 appends PropertyFlags, and for map properties the key type, after
         // the metadata block (FPropertyBagCustomVersion PropertyFlags/KeyTypes).
-        if version >= custom::PROPERTY_BAG_PROPERTY_FLAGS {
+        if version >= FPropertyBagCustomVersion::PropertyFlags {
             let _property_flags = r.read_u64()?;
         }
-        let key_type = if version >= custom::PROPERTY_BAG_KEY_TYPES {
+        let key_type = if version >= FPropertyBagCustomVersion::KeyTypes {
             let key_type = r.read_u8()?;
             let key_type_object = (ctx.resolve_object)(r.read_i32()?);
             Some((key_type, key_type_object))

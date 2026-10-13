@@ -9,7 +9,7 @@ use crate::pin::{
 use crate::property::ParseCtx;
 use crate::reader::Reader;
 use crate::structured_value::json;
-use crate::version::custom;
+use crate::version::FFortniteMainBranchObjectVersion;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn decode_pins_for_export(
@@ -298,7 +298,8 @@ pub(crate) fn consume_known_node_tail(
     // carries the byte too. Matching the base class alone left one trailing byte on
     // every class cast node.
     if matches!(simple, "K2Node_DynamicCast" | "K2Node_ClassDynamicCast")
-        && ctx.serialization.fortnite_main_version >= custom::DYNAMIC_CAST_NODES_USE_PURE_STATE_ENUM
+        && ctx.serialization.fortnite_main_version
+            >= FFortniteMainBranchObjectVersion::DynamicCastNodesUsePureStateEnum
     {
         let offset = reader.pos();
         if offset >= end || reader.read_u8().is_err() || reader.pos() > end {

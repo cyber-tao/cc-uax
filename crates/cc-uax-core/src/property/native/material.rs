@@ -2,7 +2,10 @@ use super::ensure_tagged_payload_parsed;
 use crate::property::{ParseCtx, entries_to_values, parse_properties_report, parse_soft_object};
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
-use crate::version::custom;
+use crate::version::{
+    FCoreObjectVersion, FFortniteMainBranchObjectVersion,
+    FFortniteReleaseBranchCustomObjectVersion, FFrameworkObjectVersion,
+};
 use anyhow::Result;
 
 /// The structs `SerializeExpressionInput` (MaterialShared.cpp) serialises: it returns
@@ -29,8 +32,11 @@ pub(super) fn parse_material_input_struct(
     name: &str,
     ctx: &ParseCtx,
 ) -> Result<Option<Value>> {
+    // From `FCoreObjectVersion::MaterialInputNativeSerialize` on these structs write
+    // their fields natively; before it their `Serialize` returns false and the
+    // payload is tagged.
     if is_material_input_struct(name)
-        && ctx.serialization.core_object_version < custom::CORE_MATERIAL_INPUT_NATIVE_SERIALIZE
+        && ctx.serialization.core_object_version < FCoreObjectVersion::MaterialInputNativeSerialize
     {
         return Ok(None);
     }
@@ -65,7 +71,11 @@ pub(super) fn parse_material_input_struct(
         "ColorMaterialInput" => {
             let mut o = parse_expression_input(r, ctx)?;
             o.insert("use_constant".into(), json!(r.read_bool32()?));
-            if ctx.serialization.fortnite_main_version < custom::MATERIAL_INPUT_USES_LINEAR_COLOR {
+            // From `FFortniteMainBranchObjectVersion::MaterialInputUsesLinearColor`
+            // on, `FColorMaterialInput` stores a linear color instead of packed BGRA.
+            if ctx.serialization.fortnite_main_version
+                < FFortniteMainBranchObjectVersion::MaterialInputUsesLinearColor
+            {
                 o.insert("constant".into(), json!({ "packed_bgra": r.read_u32()? }));
             } else {
                 o.insert(
@@ -96,7 +106,7 @@ fn parse_expression_input(r: &mut Reader, ctx: &ParseCtx) -> Result<Map> {
     // `InputName` is an FName from `FFrameworkObjectVersion::PinsStoreFName`, an
     // FString before it (`SerializeExpressionInput`).
     let input_name =
-        if ctx.serialization.framework_object_version >= custom::FRAMEWORK_PINS_STORE_FNAME {
+        if ctx.serialization.framework_object_version >= FFrameworkObjectVersion::PinsStoreFName {
             ctx.names.resolve_raw(r.read_raw_name()?)
         } else {
             r.read_fstring()?
@@ -132,7 +142,7 @@ pub(super) fn parse_material_override_struct(
         return Ok(None);
     }
     if ctx.serialization.fortnite_release_version
-        < custom::FORTNITE_RELEASE_NANITE_MATERIAL_OVERRIDE_USES_EDITOR_ONLY
+        < FFortniteReleaseBranchCustomObjectVersion::NaniteMaterialOverrideUsesEditorOnly
     {
         let override_material_ref = parse_soft_object(r, ctx, value_end)?;
         let enable_override = r.read_bool32_within(value_end, "MaterialOverrideNanite enable")?;

@@ -65,7 +65,7 @@ fn out_of_scope_packages_are_classified_apart_from_malformed_ones() {
         // version is too new, because every later field may have changed.
         (
             "above ceiling",
-            version_only_header(-8, 522, crate::version::ue5::HIGHEST + 1, 0),
+            version_only_header(-8, 522, crate::version::ue5::AUTOMATIC_VERSION + 1, 0),
         ),
     ];
     for (label, data) in out_of_scope {
@@ -199,7 +199,7 @@ fn package_accepts_ue50_file_versions() {
 fn every_supported_file_version_parses() {
     use crate::version::{SUPPORTED_FILE_VERSION_FLOOR, ue5};
 
-    for fv in SUPPORTED_FILE_VERSION_FLOOR..=ue5::HIGHEST {
+    for fv in SUPPORTED_FILE_VERSION_FLOOR..=ue5::AUTOMATIC_VERSION {
         // Engine version only has to be plausible; the summary layout is gated on
         // FileVersionUE5 except for the import PackageName field, covered elsewhere.
         let filtered = build_minimal_package_with_version(fv, 5, 8);
@@ -342,7 +342,7 @@ fn minimal_package_parses_across_supported_ue5_versions() {
 fn export_map_script_offsets_appear_exactly_at_their_version_gate() {
     use crate::object::ObjectExport;
 
-    let ue4 = crate::version::ue4::HIGHEST;
+    let ue4 = crate::version::ue4::VER_UE4_AUTOMATIC_VERSION;
     let gate = crate::version::ue5::SCRIPT_SERIALIZATION_OFFSET;
 
     let entry = |ue5v: i32, script: Option<(i64, i64)>| {
@@ -450,7 +450,7 @@ fn property_tag_layout_switches_exactly_at_its_version_gate() {
             soft_object_paths: &[],
             soft_object_paths_unavailable: false,
             serialization: crate::version::SerializationPolicy::default(),
-            file_version_ue4: crate::version::ue4::HIGHEST,
+            file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5,
             nested_diagnostics: Default::default(),
         };
@@ -503,7 +503,7 @@ fn import_package_name_gate_follows_engine_version_for_filtered_packages() {
     use crate::object::ObjectImport;
     use crate::summary::EngineVersion;
 
-    let ue4 = crate::version::ue4::HIGHEST;
+    let ue4 = crate::version::ue4::VER_UE4_AUTOMATIC_VERSION;
     let ue5 = crate::version::ue5::IMPORT_TYPE_HIERARCHIES; // 1018
 
     let entry = |with_package_name: bool| {
@@ -967,8 +967,8 @@ fn metadata_export_maps_are_read_past_the_declared_property_range() {
         .summary
         .custom_versions
         .push(crate::summary::CustomVersion {
-            key: crate::version::custom::EDITOR_OBJECT_VERSION,
-            version: crate::version::custom::EDITOR_ROOT_META_DATA_SUPPORT,
+            key: crate::version::FEditorObjectVersion::GUID,
+            version: crate::version::FEditorObjectVersion::RootMetaDataSupport,
         });
 
     let analysis = analyze_package(&package, &data, AssetView::Full);

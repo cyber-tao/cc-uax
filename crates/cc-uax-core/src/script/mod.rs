@@ -17,7 +17,10 @@ pub(crate) mod field;
 
 use crate::package::Package;
 use crate::reader::Reader;
-use crate::version::custom;
+use crate::version::{
+    FCoreObjectVersion, FFortniteMainBranchObjectVersion, FFrameworkObjectVersion,
+    FReleaseObjectVersion,
+};
 use anyhow::{Result, bail};
 use bytecode::{BytecodeContext, BytecodeSummary};
 use field::{DecodedField, FieldContext, decode_property_list};
@@ -123,9 +126,11 @@ pub(crate) struct ScriptStructContext<'a> {
     pub(crate) package: &'a Package,
     pub(crate) filter_editor_only: bool,
     /// `FFrameworkObjectVersion`; below `RemoveUField_Next` both `UField::Next`
-    /// and a single-pointer `Children` are still written.
+    /// and a single-pointer `Children` list head are still written; from it on,
+    /// `Children` is a counted array and `Next` is gone.
     pub(crate) framework_version: i32,
-    /// `FCoreObjectVersion`; `ChildProperties` exists from `FProperties` on.
+    /// `FCoreObjectVersion`; from `FProperties` on `UStruct::Serialize` writes its
+    /// reflected fields as `FField`s (`ChildProperties`) through `SerializeProperties`.
     pub(crate) core_object_version: i32,
     pub(crate) release_object_version: i32,
     pub(crate) file_version_ue5: i32,
@@ -142,32 +147,32 @@ impl<'a> ScriptStructContext<'a> {
                 package.summary.engine_version.minor,
                 package
                     .summary
-                    .custom_version(custom::FORTNITE_MAIN_OBJECT_VERSION)
+                    .custom_version(FFortniteMainBranchObjectVersion::GUID)
                     .unwrap_or(-1),
             ),
             filter_editor_only: package.summary.filter_editor_only(),
             framework_version: package
                 .summary
-                .custom_version(custom::FRAMEWORK_OBJECT_VERSION)
+                .custom_version(FFrameworkObjectVersion::GUID)
                 .unwrap_or(-1),
             core_object_version: package
                 .summary
-                .custom_version(custom::CORE_OBJECT_VERSION)
+                .custom_version(FCoreObjectVersion::GUID)
                 .unwrap_or(-1),
             release_object_version: package
                 .summary
-                .custom_version(custom::RELEASE_OBJECT_VERSION)
+                .custom_version(FReleaseObjectVersion::GUID)
                 .unwrap_or(-1),
             file_version_ue5: package.summary.file_version_ue5,
         }
     }
 
     fn keeps_ufield_next(&self) -> bool {
-        self.framework_version < custom::FRAMEWORK_REMOVE_UFIELD_NEXT
+        self.framework_version < FFrameworkObjectVersion::RemoveUField_Next
     }
 
     fn has_child_properties(&self) -> bool {
-        self.core_object_version >= custom::CORE_FPROPERTIES
+        self.core_object_version >= FCoreObjectVersion::FProperties
     }
 }
 

@@ -10,3 +10,4 @@ mod property;
 mod reader;
 mod references;
 mod script;
+mod version;

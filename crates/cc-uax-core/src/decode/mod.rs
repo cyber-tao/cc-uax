@@ -22,7 +22,13 @@ use crate::script::{
     DecodedScriptStruct, ScriptStructContext, decode_script_struct, is_reflected_class,
 };
 use crate::structured_value::{Value, json};
-use crate::version::{SerializationPolicy, custom, ue5};
+use crate::version::{
+    FAnimPhysObjectVersion, FCoreObjectVersion, FEditorObjectVersion,
+    FFortniteMainBranchObjectVersion, FFortniteReleaseBranchCustomObjectVersion,
+    FFrameworkObjectVersion, FInstancedStructCustomVersion, FNiagaraCustomVersion,
+    FPropertyBagCustomVersion, FStateTreeInstanceStorageCustomVersion,
+    FUE5ReleaseStreamObjectVersion, SerializationPolicy, ue5,
+};
 use std::collections::HashMap;
 
 use import_data::{
@@ -256,47 +262,47 @@ impl Package {
             serialization: SerializationPolicy {
                 niagara_version: self
                     .summary
-                    .custom_version(custom::NIAGARA_OBJECT_VERSION)
+                    .custom_version(FNiagaraCustomVersion::GUID)
                     .unwrap_or(-1),
                 fortnite_main_version: self
                     .summary
-                    .custom_version(custom::FORTNITE_MAIN_OBJECT_VERSION)
+                    .custom_version(FFortniteMainBranchObjectVersion::GUID)
                     .unwrap_or(-1),
                 instanced_struct_version: self
                     .summary
-                    .custom_version(custom::INSTANCED_STRUCT_VERSION)
+                    .custom_version(FInstancedStructCustomVersion::GUID)
                     .unwrap_or(-1),
                 state_tree_instance_storage_version: self
                     .summary
-                    .custom_version(custom::STATE_TREE_INSTANCE_STORAGE_VERSION)
+                    .custom_version(FStateTreeInstanceStorageCustomVersion::GUID)
                     .unwrap_or(-1),
                 fortnite_release_version: self
                     .summary
-                    .custom_version(custom::FORTNITE_RELEASE_BRANCH_OBJECT_VERSION)
+                    .custom_version(FFortniteReleaseBranchCustomObjectVersion::GUID)
                     .unwrap_or(-1),
                 property_bag_version: self
                     .summary
-                    .custom_version(custom::PROPERTY_BAG_VERSION)
+                    .custom_version(FPropertyBagCustomVersion::GUID)
                     .unwrap_or(-1),
                 ue5_release_stream_version: self
                     .summary
-                    .custom_version(custom::UE5_RELEASE_STREAM_OBJECT_VERSION)
+                    .custom_version(FUE5ReleaseStreamObjectVersion::GUID)
                     .unwrap_or(-1),
                 editor_version: self
                     .summary
-                    .custom_version(custom::EDITOR_OBJECT_VERSION)
+                    .custom_version(FEditorObjectVersion::GUID)
                     .unwrap_or(-1),
                 anim_phys_version: self
                     .summary
-                    .custom_version(custom::ANIM_PHYS_OBJECT_VERSION)
+                    .custom_version(FAnimPhysObjectVersion::GUID)
                     .unwrap_or(-1),
                 core_object_version: self
                     .summary
-                    .custom_version(custom::CORE_OBJECT_VERSION)
+                    .custom_version(FCoreObjectVersion::GUID)
                     .unwrap_or(-1),
                 framework_object_version: self
                     .summary
-                    .custom_version(custom::FRAMEWORK_OBJECT_VERSION)
+                    .custom_version(FFrameworkObjectVersion::GUID)
                     .unwrap_or(-1),
             },
             file_version_ue4: self.summary.file_version_ue4,

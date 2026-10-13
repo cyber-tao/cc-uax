@@ -12,7 +12,7 @@ pub struct NameMap {
 
 impl NameMap {
     pub fn parse(reader: &mut Reader, offset: i32, count: i32, ue4_version: i32) -> Result<Self> {
-        let has_hashes = ue4_version >= ue4::NAME_HASHES_SERIALIZED;
+        let has_hashes = ue4_version >= ue4::VER_UE4_NAME_HASHES_SERIALIZED;
         let min_entry_bytes = FSTRING_LENGTH_BYTES + if has_hashes { NAME_HASH_BYTES } else { 0 };
         if !seek_to_table(reader, "name table", offset, count, min_entry_bytes)? {
             return Ok(NameMap { names: Vec::new() });

@@ -4,7 +4,7 @@ use crate::property::{
 };
 use crate::reader::Reader;
 use crate::structured_value::{Value, json};
-use crate::version::{custom, ue4};
+use crate::version::{FAnimPhysObjectVersion, FUE5ReleaseStreamObjectVersion, ue4};
 use anyhow::{Result, bail};
 
 /// One `FVector3f` position or scale key.
@@ -67,7 +67,7 @@ fn parse_raw_anim_sequence_track(
     value_end: u64,
 ) -> Result<Option<Value>> {
     if ctx.serialization.ue5_release_stream_version
-        < custom::UE5_RELEASE_RAW_ANIM_SEQUENCE_TRACK_SERIALIZER
+        < FUE5ReleaseStreamObjectVersion::RawAnimSequenceTrackSerializer
     {
         return Ok(None);
     }
@@ -83,7 +83,8 @@ fn parse_raw_anim_sequence_track(
         QUAT4F_KEY_BYTES,
         "RawAnimSequenceTrack RotKeys",
     )?;
-    let scale_keys = if ctx.file_version_ue4 >= ue4::ANIM_SUPPORT_NONUNIFORM_SCALE_ANIMATION {
+    let scale_keys = if ctx.file_version_ue4 >= ue4::VER_UE4_ANIM_SUPPORT_NONUNIFORM_SCALE_ANIMATION
+    {
         skip_bulk_array(
             r,
             value_end,
@@ -136,7 +137,7 @@ fn parse_smart_name(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Va
     let mut out = crate::structured_value::Map::new();
     out.insert("@struct".into(), json!("SmartName"));
     out.insert("display_name".into(), json!(display_name));
-    if ctx.serialization.anim_phys_version < custom::ANIM_PHYS_REMOVE_UID_FROM_SMART_NAME_SERIALIZE
+    if ctx.serialization.anim_phys_version < FAnimPhysObjectVersion::RemoveUIDFromSmartNameSerialize
     {
         out.insert(
             "uid".into(),
@@ -144,7 +145,7 @@ fn parse_smart_name(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Va
         );
     }
     if ctx.serialization.anim_phys_version
-        < custom::ANIM_PHYS_SMART_NAME_REFACTOR_FOR_DETERMINISTIC_COOKING
+        < FAnimPhysObjectVersion::SmartNameRefactorForDeterministicCooking
     {
         r.read_guid_within(value_end, "SmartName GUID")?;
     }
