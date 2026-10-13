@@ -173,3 +173,54 @@ fn the_field_chain_lists_the_uproperty_exports_in_order_and_feeds_reflection() {
         analysis.diagnostics
     );
 }
+
+#[test]
+fn the_logic_view_lists_the_uproperty_exports_of_a_class() {
+    let bytes = package_bytes();
+    let analysis = PackageView::parse(&bytes)
+        .unwrap()
+        .analyze(AssetView::Logic);
+    let class = analysis.exports[0].script.as_ref().expect("class block");
+    let names: Vec<_> = class.properties.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["ColorMap", "Count"], "{:#?}", analysis.diagnostics);
+}
+
+#[test]
+fn a_function_below_the_script_offset_decodes_the_same_bytecode_in_logic_and_full() {
+    use crate::version::{FCoreObjectVersion, FFrameworkObjectVersion};
+    let mut builder = PackageBuilder::new(1004, (5, 0));
+    builder.custom_versions = vec![
+        (FCoreObjectVersion::GUID, FCoreObjectVersion::FProperties),
+        (
+            FFrameworkObjectVersion::GUID,
+            FFrameworkObjectVersion::RemoveUField_Next,
+        ),
+    ];
+    let function = builder.script_class("/Script/CoreUObject", "Function");
+    let mut payload = Vec::new();
+    push_object_block(&mut builder, &mut payload);
+    push_i32(&mut payload, 0); // SuperStruct
+    push_i32(&mut payload, 0); // Children count
+    push_i32(&mut payload, 0); // ChildProperties count
+    push_i32(&mut payload, 1); // BytecodeBufferSize
+    push_i32(&mut payload, 1); // SerializedScriptSize
+    payload.push(crate::script::expr_token::EX_EndOfScript);
+    push_u32(&mut payload, 0); // FunctionFlags
+    push_i32(&mut payload, 0);
+    push_i32(&mut payload, 0);
+    let name = builder.name("MyFunc");
+    push_export(&mut builder, function, 0, name, payload);
+    let bytes = builder.build();
+
+    let expressions = |view| {
+        let analysis = PackageView::parse(&bytes).unwrap().analyze(view);
+        analysis.exports[0]
+            .script
+            .as_ref()
+            .and_then(|script| script.bytecode.as_ref())
+            .unwrap_or_else(|| panic!("{view:?}: {:#?}", analysis.diagnostics))
+            .expressions
+    };
+    assert_eq!(expressions(AssetView::Logic), 1);
+    assert_eq!(expressions(AssetView::Full), 1);
+}

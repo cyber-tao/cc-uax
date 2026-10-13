@@ -430,6 +430,10 @@ impl Package {
                 || is_pcg_model_object_class(class_full)
                 || is_state_tree_model_object_class(class_full))
             || deprecated_pin_object;
+        // `account_export_tail` finds the `UStruct`/`UProperty` block where the tagged
+        // block ends, so a view that captures no properties still has to walk it.
+        let walks_block_for_tail = is_script_bytecode_class(class_full)
+            || (!script_ctx.has_child_properties() && is_uproperty_class(class_full));
         let mut export = DecodedExport {
             identity: DecodedExportIdentity {
                 index: pkg_index,
@@ -543,7 +547,7 @@ impl Package {
 
         // URigVMLink has no tagged block either; its two FStrings were read above.
         if !is_rigvm_link
-            && (options.properties || is_node || capture_adapter_properties)
+            && (options.properties || is_node || capture_adapter_properties || walks_block_for_tail)
             && let Some(window) = serial_window
         {
             reader.with_limit(window.serial_end, |reader| {
