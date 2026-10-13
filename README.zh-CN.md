@@ -2,11 +2,11 @@
 
 # cc-uax
 
-**面向 Claude Code、Codex 等工程 Agent 的 Unreal Engine 5 编辑器资产结构化分析工具。**
+**面向 Claude Code、Codex 等工程 Agent 的 Unreal Engine 4 和 5 编辑器资产结构化分析工具。**
 
 [![Rust](https://img.shields.io/badge/Rust-2024%20edition-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/cyber-tao/cc-uax/ci.yml?branch=master&label=CI)](https://github.com/cyber-tao/cc-uax/actions/workflows/ci.yml)
-[![UE5](https://img.shields.io/badge/UE5-5.0–5.8-0E1128?logo=unrealengine&logoColor=white)](https://www.unrealengine.com/)
+[![UE](https://img.shields.io/badge/UE-4.0–5.8-0E1128?logo=unrealengine&logoColor=white)](https://www.unrealengine.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
 [网站](https://cyber-tao.github.io/cc-uax/zh/) · [English](README.md) · **简体中文**
@@ -15,7 +15,7 @@
 
 ---
 
-`cc-uax` 将受支持的 UE5 编辑器包（`.uasset` 和 `.umap`）转换为带类型和证据的报告。它既能分析单个资产，也能在不启动 Unreal Editor 的情况下建立项目级索引。
+`cc-uax` 将受支持的 UE4 和 UE5 编辑器包（`.uasset` 和 `.umap`）转换为带类型和证据的报告。它既能分析单个资产，也能在不启动 Unreal Editor 的情况下建立项目级索引。
 
 ## 为什么需要 cc-uax？
 
@@ -62,9 +62,9 @@ cc-uax project D:/Games/MyGame --output project-report.json
 
 ## 支持范围
 
-`cc-uax` 面向有版本信息、未 Cook 的 UE5.0–5.8 编辑器包：`FileVersionUE5` 1000–1018，对照 UE5.0–5.8 源码核对。真实项目已经覆盖过 1002–1004、1006–1009 和 1012–1018；1000、1001、1005、1010 和 1011 尚未在真实资产中见到。证据完整时包可以为 `status=complete`。
+`cc-uax` 面向有版本信息、未 Cook 的 UE4.0–5.8 编辑器包，对照 UE4.0–5.8 源码核对：UE4 格式的包（`FileVersionUE5` = 0）的 `FileVersionUE4` 为 214–522，UE5 格式的包的 `FileVersionUE5` 为 1000–1018。真实项目已经覆盖过 `FileVersionUE4` 397、451、482、490、504、514、517、518、521 和 522，以及 `FileVersionUE5` 1002–1004、1006–1009 和 1012–1018；其余版本按对照源码核对过的版本门控解码，但还没有真实资产加以确认。证据完整时包可以为 `status=complete`。
 
-范围之外的包会被直接拒绝而不是猜着解析：UE4 及更早、高于 1018、cooked 包（包括带 `PKG_Cooked` 和 `PKG_UnversionedProperties` 标志的包）、无版本包、大端包以及压缩包。`cc-uax asset` 对它们以退出码 `1` 结束；`cc-uax project` 把它们记为 `unsupported` 证据，进程仍以 `0` 退出。对 UE4 格式的包（`FileVersionUE5` = 0），项目扫描还会读取它的 linker 引用表，因此它提供引用边和可达性。详见[范围与限制](website/docs/zh/guide/limits.md)。
+范围之外的包会被直接拒绝而不是猜着解析：UE3 及更早、低于 214 的 `FileVersionUE4`、高于 `FileVersionUE4` 522 或 `FileVersionUE5` 1018、cooked 包（包括带 `PKG_Cooked` 和 `PKG_UnversionedProperties` 标志的包）、无版本包、大端包以及压缩包。`cc-uax asset` 对它们以退出码 `1` 结束；`cc-uax project` 把它们记为 `unsupported` 证据，进程仍以 `0` 退出。详见[范围与限制](website/docs/zh/guide/limits.md)。
 
 ## 文档
 

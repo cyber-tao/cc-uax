@@ -77,7 +77,7 @@ forward["/Game/Blueprints/BP_Player"] →  packages it references
 
 `reachability.isolated_project_assets` and `reachability.unreachable_project_assets` are graph facts under the scanned mounts, not proof that deletion is safe. Soft loads, primary asset rules, localization, and runtime-generated names sit outside that graph.
 
-A UE4-format package that was never resaved in UE5 (`FileVersionUE5` = 0) stays `unsupported`, but its linker reference tables are read: it contributes `forward` and `reverse` edges like any other package, so what it references is reachable through it and is not reported as unreachable merely because only a UE4-format package points to it.
+A UE4-format package that was never resaved in UE5 (`FileVersionUE5` = 0) is analysed like any other: its properties, graphs and linker reference tables all contribute, so what it references is reachable through it and is not reported as unreachable merely because only a UE4-format package points to it.
 
 ## 5. Trace gameplay from the startup map
 
@@ -133,7 +133,7 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --max-output-bytes
 | `status=complete`, exit `0` | Requested evidence decoded | Use the graphs / references as-is |
 | `status=partial`, exit `0` | Usable report with a named gap (`known_opaque`, a failed region, …) | Keep the gap; do not invent the missing path |
 | `status=unsupported`, exit `0` (`project`) | Every scanned package is out of scope | Treat as a limitation, not a crash |
-| exit `1` (`asset`) on a cooked / UE4 / out-of-range package | No report: the parser does not target it | Scan the project instead: the same package is indexed as `unsupported` evidence |
+| exit `1` (`asset`) on a cooked / UE3 / out-of-range package | No report: the parser does not target it | Scan the project instead: the same package is indexed as `unsupported` evidence |
 | exit `2` (`project`) | Hard scan failure: unreadable mapped asset, in-scan mount/cache error, or `--focus` miss | Read `failures`; optionally rerun with `--allow-partial` |
 | exit `1` | No report at all | Fix the path, `--mount` syntax, or output location |
 

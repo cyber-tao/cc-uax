@@ -81,7 +81,7 @@ Configured roots come from `GameMapsSettings` and from the `ProjectPackagingSett
 
 ### Strict mode and cache
 
-Project analysis is **strict by default**. A mapped asset that cannot be read, indexed, or parsed produces a structured failure and exit code `2`. A package this tool deliberately does not target — UE4, cooked, unversioned, UE3, big-endian, or package-compressed — is indexed as `unsupported` evidence and the run still exits `0`. A UE4-format package (`FileVersionUE5` = 0) is still `unsupported`, but its linker reference tables are read, so it contributes reference edges and carries `file_version_ue4`.
+Project analysis is **strict by default**. A mapped asset that cannot be read, indexed, or parsed produces a structured failure and exit code `2`. A package this tool deliberately does not target — UE3, cooked, unversioned, a `FileVersionUE4` below 214, big-endian, or package-compressed — is indexed as `unsupported` evidence and the run still exits `0`. A UE4-format package (`FileVersionUE5` = 0) is analysed like any other and carries `file_version_ue4`.
 
 `--allow-partial` downgrades a hard scan failure to a zero exit. It does not rewrite `status`, `failures`, or coverage. Exit `1` means no report could be produced at all (unreadable asset, undiscoverable project, malformed `--mount`, failed write).
 

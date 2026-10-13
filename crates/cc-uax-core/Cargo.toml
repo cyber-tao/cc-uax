@@ -3,7 +3,7 @@ name = "cc-uax-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Core parser library for Unreal Engine 5 .uasset/.umap packages."
+description = "Core parser library for Unreal Engine 4 and 5 .uasset/.umap packages."
 license.workspace = true
 
 [lib]

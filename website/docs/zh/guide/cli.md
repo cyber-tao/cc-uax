@@ -81,7 +81,7 @@ Configured root 同时来自 `GameMapsSettings` 和 `ProjectPackagingSettings` �
 
 ### Strict 模式与缓存
 
-项目分析默认采用 **strict** 模式。任何已映射资产读取、索引或解析失败都会生成结构化 failure 并以退出码 `2` 结束。本工具按设计不处理的包——UE4、cooked、unversioned、UE3、大端或包级压缩——会作为 `unsupported` 证据进入 inventory，进程仍以 `0` 退出。UE4 格式的包（`FileVersionUE5` = 0）同样是 `unsupported`，但会读取它的 linker 引用表，因此它提供引用边并带有 `file_version_ue4`。
+项目分析默认采用 **strict** 模式。任何已映射资产读取、索引或解析失败都会生成结构化 failure 并以退出码 `2` 结束。本工具按设计不处理的包——UE3、cooked、unversioned、`FileVersionUE4` 低于 214、大端或包级压缩——会作为 `unsupported` 证据进入 inventory，进程仍以 `0` 退出。UE4 格式的包（`FileVersionUE5` = 0）与其他包一样被分析，并带有 `file_version_ue4`。
 
 `--allow-partial` 只是把 hard scan failure 降级为零退出，不会改写 `status`、`failures` 或 coverage。退出码 `1` 表示根本没能产出报告（资产不可读、项目无法发现、`--mount` 语法错误、写出失败）。
 

@@ -51,7 +51,7 @@ Sparse output: empty or default fields (`null`, `[]`, `false`, `""`, `"None"`, `
   "entry_points": {},
   "reachability": { /* configured roots, reachable packages, closure members, gaps */ },
   "stats": { /* every filesystem/index/cache counter, including zeros */ },
-  "analysis": { /* aggregate status, asset counts, summed coverage, capability histogram, FileVersionUE5 distribution */ },
+  "analysis": { /* aggregate status, asset counts, summed coverage, capability histogram, FileVersionUE5 and FileVersionUE4 distributions */ },
   "inventory": [ /* one compact per-asset analysis summary per package */ ],
   "focused": { /* full AssetAnalysis for packages matching --focus */ }
 }

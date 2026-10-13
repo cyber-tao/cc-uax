@@ -77,7 +77,7 @@ forward["/Game/Blueprints/BP_Player"] →  它引用的包
 
 `reachability.isolated_project_assets` 和 `reachability.unreachable_project_assets` 只是已扫描 mount 下的图事实，不能当成可以安全删除的证明。软加载、Primary Asset 规则、本地化和运行时拼出来的名字都不在这张图里。
 
-从未在 UE5 中重新保存的 UE4 格式包（`FileVersionUE5` = 0）仍是 `unsupported`，但它的 linker 引用表会被读取：它像其他包一样提供 `forward` 和 `reverse` 边，所以它引用的内容可以通过它到达，不会仅仅因为只有 UE4 格式的包指向它就被报告为不可达。
+从未在 UE5 中重新保存的 UE4 格式包（`FileVersionUE5` = 0）与其他包一样被分析：它的属性、图和 linker 引用表都会提供证据，所以它引用的内容可以通过它到达，不会仅仅因为只有 UE4 格式的包指向它就被报告为不可达。
 
 ## 5. 从启动地图追踪玩法
 
@@ -133,7 +133,7 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --max-output-bytes
 | `status=complete`，退出码 `0` | 请求的证据已解码 | 直接使用图 / 引用 |
 | `status=partial`，退出码 `0` | 报告可用，但有具名缺口（`known_opaque`、某区域失败等） | 结论里保留缺口，不要补造缺失路径 |
 | `status=unsupported`，退出码 `0`（`project`） | 扫描到的每个包都超出支持范围 | 当作限制，不是崩溃 |
-| 对 cooked / UE4 / 超范围包执行 `asset` 时退出码 `1` | 没有报告：本工具按设计不处理它 | 改扫整个项目：同一个包会作为 `unsupported` 证据进入 inventory |
+| 对 cooked / UE3 / 超范围包执行 `asset` 时退出码 `1` | 没有报告：本工具按设计不处理它 | 改扫整个项目：同一个包会作为 `unsupported` 证据进入 inventory |
 | 退出码 `2`（`project`） | Hard scan failure：已映射资产不可读、扫描中的 mount/cache 错误，或 `--focus` 未命中 | 读 `failures`；必要时加 `--allow-partial` 重跑 |
 | 退出码 `1` | 根本没有报告 | 检查路径、`--mount` 语法或输出位置 |
 

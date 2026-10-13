@@ -1,17 +1,17 @@
 ---
 name: cc-uax
-description: Analyze versioned, uncooked Unreal Engine 5 editor assets and projects from .uasset/.umap binaries. Use for Blueprint gameplay logic, asset properties, forward/reverse references, Control Rig, StateTree, PCG, World Partition closure, project inventory, or evidence-backed UE project audits with cc-uax.
+description: Analyze versioned, uncooked Unreal Engine 4 and 5 editor assets and projects from .uasset/.umap binaries. Use for Blueprint gameplay logic, asset properties, forward/reverse references, Control Rig, StateTree, PCG, World Partition closure, project inventory, or evidence-backed UE project audits with cc-uax.
 ---
 
-# Analyze UE5 projects with cc-uax
+# Analyze UE4 and UE5 projects with cc-uax
 
 Use `cc-uax` as the binary-evidence source. Treat its structured graph, reference, diagnostic, and coverage fields as evidence; never infer connectivity from rendered text or node names alone.
 
 When analyzing a cc-uax checkout that is under active development, run the checkout binary with `cargo run -p cc-uax-cli -- ...` or an explicit `target/release/cc-uax` path so results do not come from an older installed binary on `PATH`.
 
-Scope the result to versioned, uncooked UE4.0–5.8 editor packages: UE4-format packages (`FileVersionUE5` = 0) with `FileVersionUE4` 214–522 and UE5-format packages with `FileVersionUE5` 1000–1018. The UE5 window is checked against UE5.0–5.8 source; real projects have exercised 1002–1004, 1006–1009 and 1012–1018, while 1000, 1001, 1005, 1010 and 1011 have not been seen in a real asset yet. A package may be `status=complete` when its evidence is complete. Anything outside it — cooked, unversioned, UE3, a `FileVersionUE4` below 214, or a file version newer than the parser knows — is rejected rather than guessed at: `cc-uax asset` exits `1` with an error document, while `cc-uax project` records it in `inventory` as `unsupported`. A UE4-format package is accepted and analysed by the same decoders; it carries `file_version_ue4` instead of `file_version_ue5`. Report missing or corrupt inputs as limitations instead of guessing.
+Scope the result to versioned, uncooked UE4.0–5.8 editor packages: UE4-format packages (`FileVersionUE5` = 0) with `FileVersionUE4` 214–522 and UE5-format packages with `FileVersionUE5` 1000–1018. Both windows are checked against UE4.0–5.8 source; real projects have exercised `FileVersionUE4` 397, 451, 482, 490, 504, 514, 517, 518, 521 and 522, and `FileVersionUE5` 1002–1004, 1006–1009 and 1012–1018, while the other versions have not been seen in a real asset yet. A package may be `status=complete` when its evidence is complete. Anything outside it — cooked, unversioned, UE3, a `FileVersionUE4` below 214, or a file version newer than the parser knows — is rejected rather than guessed at: `cc-uax asset` exits `1` with an error document, while `cc-uax project` records it in `inventory` as `unsupported`. A UE4-format package is accepted and analysed by the same decoders; it carries `file_version_ue4` instead of `file_version_ue5`. Report missing or corrupt inputs as limitations instead of guessing.
 
-A project report also carries the `FileVersionUE5` of each package and an aggregate `analysis.file_versions` histogram. Cite it: one project routinely spans several versions, and a conclusion drawn from a scan that only exercised one version says nothing about the others.
+A project report also carries the `FileVersionUE5` of each UE5-format package (`file_version_ue5`) or the `FileVersionUE4` of each UE4-format one (`file_version_ue4`), and the aggregate histograms `analysis.file_versions` (UE5-format packages) and `analysis.ue4_file_versions` (UE4-format packages). Cite them: one project routinely spans several versions, and a conclusion drawn from a scan that only exercised one version says nothing about the others.
 
 ## Establish the project report
 

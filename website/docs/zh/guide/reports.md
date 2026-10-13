@@ -51,7 +51,7 @@ description: 如何阅读 cc-uax 的资产报告和项目报告，不要把缺�
   "entry_points": {},
   "reachability": { /* 配置根、可达包、closure 成员和缺口 */ },
   "stats": { /* 全部文件系统/索引/缓存计数，含零值 */ },
-  "analysis": { /* 聚合 status、资产计数、汇总 coverage、capability 直方图与 FileVersionUE5 分布 */ },
+  "analysis": { /* 聚合 status、资产计数、汇总 coverage、capability 直方图与 FileVersionUE5 与 FileVersionUE4 分布 */ },
   "inventory": [ /* 每个包一条紧凑的逐资产分析摘要 */ ],
   "focused": { /* 匹配 --focus 的完整 AssetAnalysis */ }
 }

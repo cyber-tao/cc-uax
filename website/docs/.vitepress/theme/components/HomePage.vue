@@ -15,9 +15,9 @@ function href(path: string) {
 const t = computed(() =>
   zh.value
     ? {
-        eyebrow: 'UE5.0–5.8 · Rust 2024 · MIT',
+        eyebrow: 'UE4.0–5.8 · Rust 2024 · MIT',
         title: '不启动编辑器，读懂 Unreal 资产',
-        lede: 'cc-uax 把有版本、未 Cook 的 UE5 编辑器包变成带类型和证据的报告。给 Claude Code、Codex 和其他工程 Agent 蓝图执行流、序列化属性、引用邻接和项目级索引——而不是猜测。',
+        lede: 'cc-uax 把有版本、未 Cook 的 UE4 / UE5 编辑器包变成带类型和证据的报告。给 Claude Code、Codex 和其他工程 Agent 蓝图执行流、序列化属性、引用邻接和项目级索引——而不是猜测。',
         install: '安装',
         docs: '阅读指南',
         github: 'GitHub',
@@ -25,7 +25,7 @@ const t = computed(() =>
         whyBody:
           'Unreal 项目的大量逻辑在二进制 .uasset / .umap 里。源码导向的 Agent 能读 C++ 和配置，却看不到蓝图、PCG、StateTree 或 World Partition 外部包。cc-uax 在不加载 Unreal Editor 的情况下补上这一层证据。',
         scope:
-          '范围：有版本信息、未 Cook 的 UE5.0–5.8 编辑器包（FileVersionUE5 1000–1018）。范围之外的包会被拒绝而不是猜着解析。',
+          '范围：有版本信息、未 Cook 的 UE4.0–5.8 编辑器包（FileVersionUE4 214–522，FileVersionUE5 1000–1018）。范围之外的包会被拒绝而不是猜着解析。',
         featuresTitle: '它提供什么',
         features: [
           {
@@ -75,9 +75,9 @@ const t = computed(() =>
         visualHint: '证据完整时可以为 complete；缺口必须具名。',
       }
     : {
-        eyebrow: 'UE5.0–5.8 · Rust 2024 · MIT',
+        eyebrow: 'UE4.0–5.8 · Rust 2024 · MIT',
         title: 'Read Unreal assets without the Editor',
-        lede: 'cc-uax turns versioned, uncooked UE5 editor packages into typed, evidence-bearing reports. Blueprint flow, serialized properties, reference adjacency, and a project index — for Claude Code, Codex, and other engineering agents.',
+        lede: 'cc-uax turns versioned, uncooked UE4 and UE5 editor packages into typed, evidence-bearing reports. Blueprint flow, serialized properties, reference adjacency, and a project index — for Claude Code, Codex, and other engineering agents.',
         install: 'Install',
         docs: 'Read the guide',
         github: 'GitHub',
@@ -85,7 +85,7 @@ const t = computed(() =>
         whyBody:
           'Most of an Unreal project lives in binary .uasset and .umap packages. Source-oriented agents can read C++ and config, but not Blueprint execution, PCG graphs, StateTrees, or World Partition packages. cc-uax supplies that evidence without loading Unreal Editor.',
         scope:
-          'Scope: versioned, uncooked UE5.0–5.8 editor packages (FileVersionUE5 1000–1018). Anything outside that range is rejected rather than guessed at.',
+          'Scope: versioned, uncooked UE4.0–5.8 editor packages (FileVersionUE4 214–522, FileVersionUE5 1000–1018). Anything outside that range is rejected rather than guessed at.',
         featuresTitle: 'What it provides',
         features: [
           {

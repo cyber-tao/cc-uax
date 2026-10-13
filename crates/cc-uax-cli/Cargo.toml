@@ -3,7 +3,7 @@ name = "cc-uax-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Command-line asset and project analysis for versioned, uncooked UE5 packages."
+description = "Command-line asset and project analysis for versioned, uncooked UE4 and UE5 packages."
 license.workspace = true
 
 [[bin]]

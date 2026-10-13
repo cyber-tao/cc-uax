@@ -28,7 +28,7 @@ export default defineConfig({
   title: 'cc-uax',
   titleTemplate: ':title | cc-uax',
   description:
-    'Structured analysis of Unreal Engine 5 editor assets for Claude Code, Codex, and other engineering agents.',
+    'Structured analysis of Unreal Engine 4 and 5 editor assets for Claude Code, Codex, and other engineering agents.',
   lastUpdated: true,
   cleanUrls: false,
   ignoreDeadLinks: [/^https?:\/\/localhost/],
@@ -46,7 +46,7 @@ export default defineConfig({
       {
         property: 'og:description',
         content:
-          'Structured analysis of versioned UE5.0–5.8 editor packages — without loading Unreal Editor.',
+          'Structured analysis of versioned UE4.0–5.8 editor packages — without loading Unreal Editor.',
       },
     ],
     ['meta', { property: 'og:url', content: site }],
@@ -88,7 +88,7 @@ export default defineConfig({
       label: 'English',
       lang: 'en-US',
       description:
-        'Structured analysis of Unreal Engine 5 editor assets for Claude Code, Codex, and other engineering agents.',
+        'Structured analysis of Unreal Engine 4 and 5 editor assets for Claude Code, Codex, and other engineering agents.',
       themeConfig: {
         siteTitle: 'cc-uax',
         nav: [
@@ -107,7 +107,7 @@ export default defineConfig({
         docFooter: { prev: 'Previous', next: 'Next' },
         footer: {
           message: 'Released under the MIT License.',
-          copyright: 'UE5.0–5.8 editor packages · evidence, not guesses',
+          copyright: 'UE4.0–5.8 editor packages · evidence, not guesses',
         },
       },
     },
@@ -115,7 +115,7 @@ export default defineConfig({
       label: '简体中文',
       lang: 'zh-CN',
       description:
-        '面向 Claude Code、Codex 等工程 Agent 的 Unreal Engine 5 编辑器资产结构化分析工具。',
+        '面向 Claude Code、Codex 等工程 Agent 的 Unreal Engine 4 和 5 编辑器资产结构化分析工具。',
       themeConfig: {
         siteTitle: 'cc-uax',
         nav: [
@@ -140,7 +140,7 @@ export default defineConfig({
         langMenuLabel: '切换语言',
         footer: {
           message: '以 MIT 许可证发布。',
-          copyright: 'UE5.0–5.8 编辑器包 · 证据，而不是猜测',
+          copyright: 'UE4.0–5.8 编辑器包 · 证据，而不是猜测',
         },
       },
       markdown: {
