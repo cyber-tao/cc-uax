@@ -25,6 +25,10 @@ cargo run -p cc-uax-cli -- asset <file.uasset> --view logic
 cargo run -p cc-uax-cli -- project <project-or-content-dir>
 
 python -m unittest discover -s tools   # tests for the tools/ scripts
+
+# UE-derived tables: needs a UE git clone with the origin/5.x release branches (--ue or CC_UAX_UE_SOURCE)
+python tools/ue_tables.py --ue <UE_GIT_REPO>           # regenerate version/generated.rs and script/expr_token.rs
+python tools/ue_tables.py --ue <UE_GIT_REPO> --check   # fail if they drifted from UE source
 ```
 
 Real-corpus acceptance is separate from ordinary workspace tests.
