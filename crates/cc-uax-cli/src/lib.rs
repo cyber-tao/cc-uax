@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use cc_uax_core::{AnalysisStatus, AssetAnalysis, AssetView, PackageView};
 use cc_uax_project::{
     AssetKind, AssetOwnership, CachePathPolicy, MountTable, ProjectIndex, ProjectLayout,
-    ProjectScanner, ReadScope, ScanDiagnosticSeverity, ScanFailureStage, ScanMode, ScanOptions,
+    ProjectScanner, ScanDiagnosticSeverity, ScanFailureStage, ScanMode, ScanOptions,
     read_package_file, strip_asset_extension,
 };
 use serde::Serialize;
@@ -16,6 +16,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Bumped to 12: UE4-format packages are analysed, so `file_version_ue4` and
+/// `analysis.ue4_file_versions` describe analysed packages, which are no longer
+/// counted as unsupported.
+///
 /// Bumped to 11 alongside asset schema 10: the per-asset `known_opaque` summary
 /// splits `bytes` (export-level regions) from the new `value_bytes` (value-level
 /// regions), the project summary gained `grouped_opaque_value_bytes`, and value
@@ -29,7 +33,7 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 11;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 12;
 
 pub fn run(cli: Cli) -> ExitCode {
     match execute(&cli) {
@@ -92,7 +96,7 @@ fn execute(cli: &Cli) -> Result<ExitCode> {
 }
 
 fn analyze_asset(args: &AssetArgs) -> Result<AssetAnalysis> {
-    let read = read_package_file(&args.file, ReadScope::Analysis)
+    let read = read_package_file(&args.file)
         .with_context(|| format!("failed to read {}", args.file.display()))?;
     let package = PackageView::parse_prefix(&read.bytes, read.file_len)
         .with_context(|| format!("failed to parse {}", args.file.display()))?;
@@ -176,7 +180,7 @@ fn analyze_focused_assets(
     }
     for package in selected {
         let record = &index.assets[&package];
-        match read_package_file(&record.file_path, ReadScope::Analysis) {
+        match read_package_file(&record.file_path) {
             Ok(read) => match PackageView::parse_prefix(&read.bytes, read.file_len) {
                 Ok(view) => {
                     analyses.insert(package, view.analyze(AssetView::Full));

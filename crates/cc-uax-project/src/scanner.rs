@@ -1,6 +1,6 @@
 use crate::cache::{CacheEntry, CachedParse, ProjectCache};
 use crate::entry_points::load_project_entry_points;
-use crate::package_file::{PackageBytes, ReadScope, extend_package_bytes, read_package_file};
+use crate::package_file::{PackageBytes, read_package_file};
 use crate::{
     Adjacency, AssetAnalysisSummary, AssetKind, AssetOwnership, AssetRecord, CachePathPolicy,
     ExternalPackageKind, MountTable, ProjectAnalysisSummary, ProjectEntryPoints, ProjectIndex,
@@ -171,8 +171,7 @@ impl ProjectScanner {
                     }
                     CachedParse::Unsupported => {
                         // A row that carries its summary replays exactly what the
-                        // cold scan recorded, including the references of a
-                        // UE4-format package; one without falls back to the reason.
+                        // cold scan recorded; one without falls back to the reason.
                         let analysis = entry.analysis.clone().unwrap_or_else(|| {
                             AssetAnalysisSummary::unsupported(
                                 entry
@@ -305,20 +304,8 @@ impl ProjectScanner {
                 // A package the parser deliberately does not target is truthful
                 // `unsupported` evidence about a real asset, not a scan failure,
                 // so it is indexed instead of aborting a strict scan.
-                Err(ParseFileError::Unsupported { reason, legacy }) => {
-                    let (references, analysis) = match legacy {
-                        Some(tables) => (
-                            tables.references,
-                            AssetAnalysisSummary::unsupported_with_reference_tables(
-                                reason.clone(),
-                                tables.file_version_ue4,
-                            ),
-                        ),
-                        None => (
-                            Vec::new(),
-                            AssetAnalysisSummary::unsupported(reason.clone()),
-                        ),
-                    };
+                Err(ParseFileError::Unsupported { reason }) => {
+                    let analysis = AssetAnalysisSummary::unsupported(reason.clone());
                     if caching {
                         current_cache.insert(
                             cache_key.clone(),
@@ -326,7 +313,7 @@ impl ProjectScanner {
                                 mtime,
                                 size,
                                 parse: CachedParse::Unsupported,
-                                references: references.clone(),
+                                references: Vec::new(),
                                 owned_sublevels: Vec::new(),
                                 analysis: Some(analysis.clone()),
                                 reason: Some(reason),
@@ -340,7 +327,7 @@ impl ProjectScanner {
                         relative_path: file.relative_path.clone(),
                         asset_kind,
                         ownership: classify_ownership(&file.relative_path),
-                        forward_references: references.into_iter().collect(),
+                        forward_references: BTreeSet::new(),
                         value_references: BTreeSet::new(),
                         owned_sublevels: BTreeSet::new(),
                         analysis,
@@ -1177,16 +1164,7 @@ enum ParseFileError {
     /// the asset is indexed as `unsupported` evidence.
     Unsupported {
         reason: String,
-        /// The linker reference tables, when the package is UE4-format and they
-        /// could be read.
-        legacy: Option<LegacyTables>,
     },
-}
-
-/// Reference tables read from an unsupported UE4-format package.
-struct LegacyTables {
-    references: Vec<String>,
-    file_version_ue4: i32,
 }
 
 struct ParsedAsset {
@@ -1198,7 +1176,7 @@ struct ParsedAsset {
 /// Used only when a cache row records an unsupported package without its
 /// original explanation, which a hand-edited or truncated database could produce.
 fn unsupported_package_fallback_reason() -> String {
-    "package is outside the supported UE5 editor package range".to_string()
+    "package is outside the supported UE4.0–5.8 editor package range".to_string()
 }
 
 /// What reading one package cost and produced.
@@ -1211,7 +1189,7 @@ struct ReadOutcome {
 fn read_asset(path: &Path) -> ReadOutcome {
     // Only the header tables and the export data are read: what follows the last
     // export is most of a large file and nothing here parses it.
-    let mut package = match read_package_file(path, ReadScope::Analysis) {
+    let package = match read_package_file(path) {
         Ok(package) => package,
         Err(error) => {
             return ReadOutcome {
@@ -1220,17 +1198,14 @@ fn read_asset(path: &Path) -> ReadOutcome {
             };
         }
     };
-    let result = analyze_package_bytes(path, &mut package);
+    let result = analyze_package_bytes(&package);
     ReadOutcome {
         bytes_read: package.bytes.len() as u64,
         result,
     }
 }
 
-fn analyze_package_bytes(
-    path: &Path,
-    package: &mut PackageBytes,
-) -> Result<ParsedAsset, ParseFileError> {
+fn analyze_package_bytes(package: &PackageBytes) -> Result<ParsedAsset, ParseFileError> {
     let view = match PackageView::parse_prefix(&package.bytes, package.file_len) {
         Ok(view) => view,
         Err(error) => {
@@ -1238,17 +1213,7 @@ fn analyze_package_bytes(
             if !error.is_out_of_scope() {
                 return Err(ParseFileError::Parse(reason));
             }
-            // Its properties stay out of scope, but a UE4-format package still has
-            // linker tables, and without their edges everything only it references
-            // looks unreachable. The header is all those tables need.
-            let legacy = extend_package_bytes(path, package, ReadScope::LegacyReferences)
-                .ok()
-                .and_then(|()| cc_uax_core::read_legacy_package_references(&package.bytes).ok())
-                .map(|legacy| LegacyTables {
-                    references: flatten_references(legacy.references),
-                    file_version_ue4: legacy.file_version_ue4,
-                });
-            return Err(ParseFileError::Unsupported { reason, legacy });
+            return Err(ParseFileError::Unsupported { reason });
         }
     };
     let references = flatten_references(view.references());

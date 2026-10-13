@@ -107,7 +107,7 @@ class MeasureReportTests(unittest.TestCase):
         result = measure()
         self.assertEqual(result["file_version_ue5"], {"1018": 4, "1004": 2})
         self.assertEqual(result["file_version_ue4"], {"522": 1})
-        self.assertEqual(result["ue4_reference_packages"], 1)
+        self.assertEqual(result["ue4_packages"], 1)
 
     def test_reachability_elided_and_overlap(self):
         report = sparse_report()
@@ -270,15 +270,15 @@ class BaselineTests(unittest.TestCase):
         )
 
     def test_baseline_without_optional_keys_is_accepted(self):
-        for key in ("ue4_reference_packages", "capabilities", "file_version_ue5"):
+        for key in ("ue4_packages", "capabilities", "file_version_ue5"):
             del self.baseline[key]
         self.assertEqual(self.compare(), [])
 
-    def test_ue4_reference_packages_fall(self):
-        self.result["ue4_reference_packages"] = 0
+    def test_ue4_packages_fall(self):
+        self.result["ue4_packages"] = 0
         self.assertEqual(
             self.compare(),
-            ["UE4-format packages with reference tables fell: 1 -> 0"],
+            ["UE4-format packages analysed fell: 1 -> 0"],
         )
 
     def test_missing_required_baseline_key_raises(self):

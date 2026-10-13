@@ -180,7 +180,8 @@ pub struct KnownOpaqueGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetAnalysisSummary {
     pub status: AnalysisStatus,
-    /// `FileVersionUE5` of the package, or `None` when it was never parsed.
+    /// `FileVersionUE5` of an analysed UE5-format package, or `None` when the
+    /// package was never parsed or is UE4-format.
     ///
     /// Without this the project report said nothing about which UE versions a
     /// scan actually covered, even though the version gates are what the decoders
@@ -188,9 +189,8 @@ pub struct AssetAnalysisSummary {
     /// acceptance signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_version_ue5: Option<i32>,
-    /// `FileVersionUE4` of a UE4-format package (`FileVersionUE5` = 0) whose linker
-    /// reference tables were read although its properties are out of scope. Absent
-    /// for every other package.
+    /// `FileVersionUE4` of an analysed UE4-format package. Absent for every other
+    /// package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_version_ue4: Option<i32>,
     /// Why this mapped package carries no decoded evidence at all: it is a real
@@ -243,27 +243,6 @@ impl AssetAnalysisSummary {
         }
     }
 
-    /// Summary for a UE4-format package (`FileVersionUE5` = 0) the analysis does not
-    /// target but whose linker reference tables were read. It stays `unsupported`,
-    /// and says what evidence it does carry.
-    pub(crate) fn unsupported_with_reference_tables(
-        reason: impl Into<String>,
-        file_version_ue4: i32,
-    ) -> Self {
-        Self {
-            file_version_ue4: Some(file_version_ue4),
-            capabilities: vec![CapabilitySummary {
-                kind: CapabilityKind::ReferenceTables,
-                status: AnalysisStatus::Complete,
-                detail: Some(
-                    "UE4-format package: linker reference tables were read; properties and graphs are not analysed"
-                        .to_string(),
-                ),
-            }],
-            ..Self::unsupported(reason)
-        }
-    }
-
     /// Whether this asset says what it is missing, through either a diagnostic
     /// code or a capability detail. A `partial` status that answers `false` here
     /// is a defect: the report names a gap it does not describe.
@@ -310,10 +289,12 @@ impl AssetAnalysisSummary {
     }
 
     pub(crate) fn from_analysis(analysis: &AssetAnalysis) -> Self {
+        let file_version_ue5 = analysis.summary.file_version_ue5;
+        let is_ue5_format = file_version_ue5 > 0;
         Self {
             status: analysis.status,
-            file_version_ue5: Some(analysis.summary.file_version_ue5),
-            file_version_ue4: None,
+            file_version_ue5: is_ue5_format.then_some(file_version_ue5),
+            file_version_ue4: (!is_ue5_format).then_some(analysis.summary.file_version_ue4),
             unsupported_reason: None,
             coverage: analysis.coverage.clone(),
             capabilities: analysis
@@ -604,17 +585,17 @@ pub struct ProjectAnalysisSummary {
     pub grouped_opaque_regions: usize,
     pub grouped_opaque_bytes: u64,
     pub grouped_opaque_value_bytes: u64,
-    /// How many parsed packages carried each `FileVersionUE5`, keyed by version.
+    /// How many analysed UE5-format packages carried each `FileVersionUE5`, keyed
+    /// by version.
     ///
     /// This is the only statement of which version gates a scan actually
     /// exercised; a report covering one version says nothing about the others,
     /// however complete it looks.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub file_versions: BTreeMap<i32, usize>,
-    /// How many unsupported UE4-format packages (`FileVersionUE5` = 0) whose
-    /// reference tables were read carried each `FileVersionUE4`, keyed by version.
-    /// `file_versions` counts only parsed UE5 packages, so this is the version
-    /// spread of the packages that contribute reference edges but nothing else.
+    /// How many analysed UE4-format packages (`FileVersionUE5` = 0) carried each
+    /// `FileVersionUE4`, keyed by version. `file_versions` counts only UE5-format
+    /// packages, so together they are the version spread of everything analysed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ue4_file_versions: BTreeMap<i32, usize>,
     pub coverage: ParseCoverage,

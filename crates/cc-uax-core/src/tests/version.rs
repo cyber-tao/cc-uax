@@ -1,4 +1,4 @@
-use crate::version::{RELEASES, SUPPORTED_FILE_VERSION_FLOOR, ue4, ue5};
+use crate::version::{RELEASES, ue4, ue5};
 
 #[test]
 fn generated_release_table_matches_the_documented_file_versions() {
@@ -103,7 +103,6 @@ fn generated_release_table_matches_the_documented_ue4_file_versions() {
 
 #[test]
 fn accepted_window_runs_from_the_first_ue5_version_to_the_newest_release() {
-    assert_eq!(SUPPORTED_FILE_VERSION_FLOOR, ue5::INITIAL_VERSION);
     assert_eq!(ue5::INITIAL_VERSION, 1000);
     assert_eq!(
         ue5::AUTOMATIC_VERSION,

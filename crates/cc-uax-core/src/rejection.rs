@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// Why a byte buffer cannot be analyzed as a versioned UE5 editor package.
+/// Why a byte buffer cannot be analyzed as a versioned UE4 or UE5 editor package.
 ///
 /// The distinction is load-bearing for callers that scan many files: an
 /// out-of-scope package is truthful `unsupported` evidence about a real asset,
@@ -8,10 +8,10 @@ use std::fmt;
 /// package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageRejection {
-    /// A readable package that this tool deliberately does not target: UE4
-    /// packages (`FileVersionUE5` = 0), unversioned or cooked packages,
-    /// big-endian console packages, UE3 packages, package-level compression, and
-    /// any `FileVersionUE5` below the supported floor.
+    /// A readable package that this tool deliberately does not target:
+    /// unversioned or cooked packages, big-endian console packages, UE3
+    /// packages, package-level compression, a `FileVersionUE4` below the oldest
+    /// loadable version, and any file version above the newest known.
     OutOfScope,
     /// The bytes do not form a package this tool can read: wrong package magic,
     /// or a declared table count that does not fit the remaining file.

@@ -60,22 +60,21 @@ pub fn minimal_package() -> Vec<u8> {
     data
 }
 
-/// A real UE4 package header (`FileVersionUE5` = 0). UE5 projects routinely still
-/// contain assets that were never resaved by UE5, and the scan must treat them as
-/// `unsupported` evidence rather than as a read failure.
-pub fn ue4_package() -> Vec<u8> {
+/// The header start of a UE4-format package older than the oldest loadable
+/// `FileVersionUE4` (213). Projects can contain such assets, and the scan must
+/// treat them as `unsupported` evidence rather than as a read failure.
+pub fn too_old_ue4_package() -> Vec<u8> {
     let mut data = Vec::new();
     push_u32(&mut data, 0x9E2A_83C1);
     push_i32(&mut data, -7); // legacy_file_version: no FileVersionUE5 field
     push_i32(&mut data, 0); // legacy ue3
-    push_i32(&mut data, 522); // file_version_ue4
+    push_i32(&mut data, 213); // file_version_ue4
     push_i32(&mut data, 0); // licensee
     data
 }
 
 /// A complete UE4-format package (`LegacyFileVersion` -7, `FileVersionUE4` 522,
-/// `FileVersionUE5` 0) whose soft package reference table names each of
-/// `targets`. Its properties are out of scope, but its linker tables are readable.
+/// `FileVersionUE5` 0) whose soft package reference table names each of `targets`.
 pub fn ue4_package_with_soft_refs(targets: &[&str]) -> Vec<u8> {
     let mut d = Vec::new();
     push_u32(&mut d, 0x9E2A_83C1); // tag

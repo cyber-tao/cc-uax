@@ -1,5 +1,5 @@
 use super::common::{package_with_soft_refs, temp_project};
-use crate::{ReadScope, read_package_file};
+use crate::read_package_file;
 
 // A header larger than the first read is fetched in a second, and the bulk tail
 // after it is never touched.
@@ -20,7 +20,7 @@ fn a_header_larger_than_the_first_read_is_read_in_full_and_the_tail_is_not() {
     let path = root.join("Content/Big.uasset");
     std::fs::write(&path, &data).unwrap();
 
-    let read = read_package_file(&path, ReadScope::Analysis).unwrap();
+    let read = read_package_file(&path).unwrap();
 
     assert_eq!(read.file_len, data.len() as u64);
     assert_eq!(read.bytes.len(), header_len);
@@ -38,7 +38,7 @@ fn a_file_the_extent_cannot_describe_is_read_whole() {
     let path = root.join("Content/NotAPackage.uasset");
     std::fs::write(&path, &data).unwrap();
 
-    let read = read_package_file(&path, ReadScope::Analysis).unwrap();
+    let read = read_package_file(&path).unwrap();
 
     assert_eq!(read.bytes.len(), data.len());
 

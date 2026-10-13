@@ -13,6 +13,10 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 15: UE4-format packages are analysed instead of indexed as unsupported with
+/// their reference tables, so cached statuses, capabilities and summaries for
+/// them differ.
+///
 /// 14: legacy set/map element structs are named from the declaring type (the
 /// package's own generated classes and an owner-scoped engine table), so cached
 /// property values, statuses and opaque regions for 5.0-5.3 packages differ.
@@ -47,7 +51,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 14;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 15;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,
@@ -65,7 +69,7 @@ pub use model::{
 pub use mount::{
     MountSpec, MountTable, MountTableError, package_path_from_relative, strip_asset_extension,
 };
-pub use package_file::{PackageBytes, ReadScope, extend_package_bytes, read_package_file};
+pub use package_file::{PackageBytes, read_package_file};
 pub use scanner::{ProjectScanError, ProjectScanner, ScanMode, ScanOptions};
 
 #[cfg(test)]

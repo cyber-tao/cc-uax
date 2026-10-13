@@ -92,7 +92,7 @@ fn exit_codes_separate_run_failure_from_evidence_gaps() {
     assert_eq!(code(&["project", &project, "--no-cache"]), 0);
 
     // 0: an out-of-scope package is unsupported evidence, not a failure.
-    std::fs::write(content.join("Legacy.uasset"), ue4_package()).unwrap();
+    std::fs::write(content.join("Legacy.uasset"), too_old_ue4_package()).unwrap();
     let output = bin()
         .args(["project", &project, "--no-cache"])
         .output()
@@ -714,14 +714,15 @@ fn build_minimal_package(soft_object_path_count: i32) -> Vec<u8> {
     bytes
 }
 
-/// A real UE4 package header (`FileVersionUE5` = 0). Readable, deliberately out of
-/// scope, and therefore `unsupported` evidence rather than a scan failure.
-fn ue4_package() -> Vec<u8> {
+/// The header start of a UE4-format package older than the oldest loadable
+/// `FileVersionUE4`. Readable, deliberately out of scope, and therefore
+/// `unsupported` evidence rather than a scan failure.
+fn too_old_ue4_package() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, 0x9E2A_83C1);
     push_i32(&mut bytes, -7); // legacy_file_version: no FileVersionUE5 field follows
     push_i32(&mut bytes, 0); // legacy ue3
-    push_i32(&mut bytes, 522); // file_version_ue4
+    push_i32(&mut bytes, 213); // file_version_ue4
     push_i32(&mut bytes, 0); // licensee
     bytes
 }

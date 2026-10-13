@@ -17,7 +17,7 @@ use crate::model::{
     AnalysisCapability, AnalysisStatus, CapabilityKind, KnownOpaque, KnownOpaqueKind,
 };
 use crate::package::Package;
-use crate::version::ue5;
+use crate::version::{ue4, ue5};
 
 /// Grouped coverage/adapter inputs for capability aggregation, so the single
 /// call site does not need a long positional argument list.
@@ -354,10 +354,12 @@ pub(super) fn determine_analysis_status(
     capabilities: &[AnalysisCapability],
 ) -> AnalysisStatus {
     // `PackageFileSummary::parse` already rejects a file version above
-    // `ue5::AUTOMATIC_VERSION` as out of scope, matching UE's own refusal to read a package
-    // whose version it does not know. This backstop only fires for a `Package`
-    // assembled in-crate without going through that parse.
-    let unsupported_version = package.summary.file_version_ue5 > ue5::AUTOMATIC_VERSION;
+    // `ue5::AUTOMATIC_VERSION` or `ue4::VER_UE4_AUTOMATIC_VERSION` as out of
+    // scope, matching UE's own refusal to read a package whose version it does
+    // not know. This backstop only fires for a `Package` assembled in-crate
+    // without going through that parse.
+    let unsupported_version = package.summary.file_version_ue5 > ue5::AUTOMATIC_VERSION
+        || package.summary.file_version_ue4 > ue4::VER_UE4_AUTOMATIC_VERSION;
     // A classified opaque region is honest evidence, not a defect, so it only
     // downgrades status through the capability it blocks (already surfaced as a
     // non-complete capability). Unclassified bytes are always a defect.

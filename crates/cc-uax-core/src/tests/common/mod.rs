@@ -35,6 +35,236 @@ pub fn push_fstring(v: &mut Vec<u8>, s: &str) {
     v.push(0);
 }
 
+const PKG_FILTER_EDITOR_ONLY: u32 = 0x8000_0000;
+
+/// Everything the package summary records that a test varies. The same writer
+/// serves UE4-format packages (`file_version_ue5` = 0, `legacy_file_version`
+/// -1..=-7) and UE5-format ones (-8/-9), writing each field under exactly the
+/// gates `PackageFileSummary::parse` reads it under.
+#[derive(Clone)]
+pub struct SummarySpec {
+    pub legacy_file_version: i32,
+    pub file_version_ue4: i32,
+    pub file_version_ue5: i32,
+    pub package_flags: u32,
+    pub engine: (u16, u16),
+    pub package_name: String,
+    /// Custom versions in the entry layout `legacy_file_version` selects: -2
+    /// writes `key.0[3]` as the enum tag, -3..=-5 add a friendly name, -6 and
+    /// below write the optimized GUID + version entry. None are written for -1.
+    pub custom_versions: Vec<(crate::reader::Guid, i32)>,
+    pub compressed_chunks: i32,
+}
+
+impl SummarySpec {
+    pub fn ue5(file_version_ue5: i32, engine: (u16, u16), legacy_file_version: i32) -> Self {
+        Self {
+            legacy_file_version,
+            file_version_ue4: 522,
+            file_version_ue5,
+            package_flags: PKG_FILTER_EDITOR_ONLY,
+            engine,
+            package_name: "TestPkg".to_string(),
+            custom_versions: Vec::new(),
+            compressed_chunks: 0,
+        }
+    }
+
+    pub fn ue4(legacy_file_version: i32, file_version_ue4: i32, engine: (u16, u16)) -> Self {
+        Self {
+            legacy_file_version,
+            file_version_ue4,
+            file_version_ue5: 0,
+            package_flags: PKG_FILTER_EDITOR_ONLY,
+            engine,
+            package_name: "TestPkg".to_string(),
+            custom_versions: Vec::new(),
+            compressed_chunks: 0,
+        }
+    }
+
+    fn filter_editor_only(&self) -> bool {
+        self.package_flags & PKG_FILTER_EDITOR_ONLY != 0
+    }
+}
+
+/// Byte positions of the `int32` fields a table writer patches after the fact.
+/// `soft_*` stay zero when the version does not serialize the soft package
+/// reference table.
+#[derive(Default, Clone, Copy)]
+pub struct SummaryOffsets {
+    pub total_header_size: usize,
+    pub name_count: usize,
+    pub name_offset: usize,
+    pub export_count: usize,
+    pub export_offset: usize,
+    pub import_count: usize,
+    pub import_offset: usize,
+    pub soft_count: usize,
+    pub soft_offset: usize,
+}
+
+pub fn write_summary(spec: &SummarySpec) -> (Vec<u8>, SummaryOffsets) {
+    use crate::version::{ue4, ue5};
+    let legacy = spec.legacy_file_version;
+    let ue4v = spec.file_version_ue4;
+    let ue5v = spec.file_version_ue5;
+    let filter_editor_only = spec.filter_editor_only();
+    let (major, minor) = spec.engine;
+    let mut at = SummaryOffsets::default();
+    let mut d = Vec::new();
+    push_u32(&mut d, 0x9E2A_83C1); // PACKAGE_FILE_TAG
+    push_i32(&mut d, legacy);
+    if legacy != -4 {
+        push_i32(&mut d, 0); // legacy ue3 version
+    }
+    push_i32(&mut d, ue4v);
+    if legacy <= -8 {
+        push_i32(&mut d, ue5v);
+    }
+    push_i32(&mut d, 0); // file_version_licensee
+    if ue5v >= ue5::PACKAGE_SAVED_HASH {
+        d.extend_from_slice(&[0u8; 20]); // saved_hash
+        at.total_header_size = d.len();
+        push_i32(&mut d, 0);
+    }
+    if legacy <= -2 {
+        push_i32(&mut d, spec.custom_versions.len() as i32);
+        for (key, version) in &spec.custom_versions {
+            match legacy {
+                -2 => {
+                    push_u32(&mut d, key.0[3]);
+                    push_i32(&mut d, *version);
+                }
+                -5..=-3 => {
+                    for word in key.0 {
+                        push_u32(&mut d, word);
+                    }
+                    push_i32(&mut d, *version);
+                    push_fstring(&mut d, "Dev-Version");
+                }
+                _ => {
+                    for word in key.0 {
+                        push_u32(&mut d, word);
+                    }
+                    push_i32(&mut d, *version);
+                }
+            }
+        }
+    }
+    if ue5v < ue5::PACKAGE_SAVED_HASH {
+        at.total_header_size = d.len();
+        push_i32(&mut d, 0);
+    }
+    push_fstring(&mut d, &spec.package_name);
+    push_u32(&mut d, spec.package_flags);
+    at.name_count = d.len();
+    push_i32(&mut d, 0);
+    at.name_offset = d.len();
+    push_i32(&mut d, 0);
+    if ue5v >= ue5::ADD_SOFTOBJECTPATH_LIST {
+        push_i32(&mut d, 0); // soft_object_paths_count
+        push_i32(&mut d, 0); // soft_object_paths_offset
+    }
+    if !filter_editor_only && ue4v >= ue4::VER_UE4_ADDED_PACKAGE_SUMMARY_LOCALIZATION_ID {
+        push_fstring(&mut d, ""); // localization_id
+    }
+    if ue4v >= ue4::VER_UE4_SERIALIZE_TEXT_IN_PACKAGES {
+        push_i32(&mut d, 0); // gatherable_text_data_count
+        push_i32(&mut d, 0); // gatherable_text_data_offset
+    }
+    at.export_count = d.len();
+    push_i32(&mut d, 0);
+    at.export_offset = d.len();
+    push_i32(&mut d, 0);
+    at.import_count = d.len();
+    push_i32(&mut d, 0);
+    at.import_offset = d.len();
+    push_i32(&mut d, 0);
+    if ue5v >= ue5::VERSE_CELLS {
+        for _ in 0..4 {
+            push_i32(&mut d, 0); // cell export/import count and offset
+        }
+    }
+    if ue5v >= ue5::METADATA_SERIALIZATION_OFFSET {
+        push_i32(&mut d, 0); // metadata_offset
+    }
+    push_i32(&mut d, 0); // depends_offset
+    if ue4v >= ue4::VER_UE4_ADD_STRING_ASSET_REFERENCES_MAP {
+        at.soft_count = d.len();
+        push_i32(&mut d, 0);
+        at.soft_offset = d.len();
+        push_i32(&mut d, 0);
+    }
+    if ue4v >= ue4::VER_UE4_ADDED_SEARCHABLE_NAMES {
+        push_i32(&mut d, 0); // searchable_names_offset
+    }
+    push_i32(&mut d, 0); // thumbnail_table_offset
+    if ue5v >= ue5::IMPORT_TYPE_HIERARCHIES {
+        push_i32(&mut d, 0); // import_type_hierarchies_count
+        push_i32(&mut d, 0); // import_type_hierarchies_offset
+    }
+    if ue5v < ue5::PACKAGE_SAVED_HASH {
+        push_guid(&mut d, 0, 0, 0, 0); // legacy_guid
+    }
+    if !filter_editor_only && ue4v >= ue4::VER_UE4_ADDED_PACKAGE_OWNER {
+        push_guid(&mut d, 0, 0, 0, 0); // PersistentGuid
+    }
+    if !filter_editor_only
+        && (ue4::VER_UE4_ADDED_PACKAGE_OWNER..ue4::VER_UE4_NON_OUTER_PACKAGE_IMPORT).contains(&ue4v)
+    {
+        push_guid(&mut d, 0, 0, 0, 0); // OwnerPersistentGuid
+    }
+    push_i32(&mut d, 0); // generation_count
+    if ue4v >= ue4::VER_UE4_ENGINE_VERSION_OBJECT {
+        push_engine_version(&mut d, major, minor);
+    } else {
+        push_i32(&mut d, 0); // engine changelist
+    }
+    if ue4v >= ue4::VER_UE4_PACKAGE_SUMMARY_HAS_COMPATIBLE_ENGINE_VERSION {
+        push_engine_version(&mut d, major, minor);
+    }
+    push_u32(&mut d, 0); // compression_flags
+    push_i32(&mut d, spec.compressed_chunks);
+    push_u32(&mut d, 0); // package_source
+    push_i32(&mut d, 0); // additional_packages_to_cook count
+    if legacy > -7 {
+        push_i32(&mut d, 0); // num_texture_allocations
+    }
+    push_i32(&mut d, 0); // asset_registry_data_offset
+    push_i64(&mut d, 0); // bulk_data_start_offset
+    if ue4v >= ue4::VER_UE4_WORLD_LEVEL_INFO {
+        push_i32(&mut d, 0); // world_tile_info_data_offset
+    }
+    if ue4v >= ue4::VER_UE4_CHANGED_CHUNKID_TO_BE_AN_ARRAY_OF_CHUNKIDS {
+        push_i32(&mut d, 0); // chunk id count
+    } else if ue4v >= ue4::VER_UE4_ADDED_CHUNKID_TO_ASSETDATA_AND_UPACKAGE {
+        push_i32(&mut d, 0); // chunk id
+    }
+    if ue4v >= ue4::VER_UE4_PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
+        push_i32(&mut d, 0); // preload_dependency_count
+        push_i32(&mut d, 0); // preload_dependency_offset
+    }
+    if ue5v >= ue5::NAMES_REFERENCED_FROM_EXPORT_DATA {
+        push_i32(&mut d, 0); // names_referenced_from_export_data_count
+    }
+    if ue5v >= ue5::PAYLOAD_TOC {
+        push_i64(&mut d, 0); // payload_toc_offset
+    }
+    if ue5v >= ue5::DATA_RESOURCES {
+        push_i32(&mut d, 0); // data_resource_offset
+    }
+    (d, at)
+}
+
+fn push_engine_version(d: &mut Vec<u8>, major: u16, minor: u16) {
+    push_u16(d, major);
+    push_u16(d, minor);
+    push_u16(d, 0); // patch
+    push_u32(d, 0); // changelist
+    push_fstring(d, ""); // branch
+}
+
 // Minimal versioned UE5 package header (legacy=-8, ue4=522,
 // FilterEditorOnly set to skip editor-only fields, all tables empty).
 pub fn build_minimal_package() -> Vec<u8> {
@@ -75,7 +305,9 @@ pub fn build_minimal_editor_package_with_version(
 /// Minimal package whose `CompressedChunks` count is `chunk_count`, so callers can
 /// exercise the sign classification without hunting for the field's offset.
 pub fn build_minimal_package_with_compressed_chunks(chunk_count: i32) -> Vec<u8> {
-    build_minimal_package_header_with_chunks(1018, 5, 7, -8, true, chunk_count)
+    let mut spec = SummarySpec::ue5(1018, (5, 7), -8);
+    spec.compressed_chunks = chunk_count;
+    write_summary(&spec).0
 }
 
 fn build_minimal_package_header(
@@ -85,114 +317,11 @@ fn build_minimal_package_header(
     legacy_file_version: i32,
     filter_editor_only: bool,
 ) -> Vec<u8> {
-    build_minimal_package_header_with_chunks(
-        file_version_ue5,
-        major,
-        minor,
-        legacy_file_version,
-        filter_editor_only,
-        0,
-    )
-}
-
-fn build_minimal_package_header_with_chunks(
-    file_version_ue5: i32,
-    major: u16,
-    minor: u16,
-    legacy_file_version: i32,
-    filter_editor_only: bool,
-    compressed_chunks_count: i32,
-) -> Vec<u8> {
-    use crate::version::ue5;
-    let fv = file_version_ue5;
-    let mut d = Vec::new();
-    push_u32(&mut d, 0x9E2A_83C1); // PACKAGE_FILE_TAG
-    push_i32(&mut d, legacy_file_version);
-    push_i32(&mut d, 0); // legacy ue3 version (legacy != -4)
-    push_i32(&mut d, 522); // file_version_ue4
-    push_i32(&mut d, fv); // file_version_ue5 (legacy <= -8)
-    push_i32(&mut d, 0); // file_version_licensee
-    if fv >= ue5::PACKAGE_SAVED_HASH {
-        d.extend_from_slice(&[0u8; 20]); // saved_hash
-        push_i32(&mut d, 0); // total_header_size (hash position)
-    }
-    push_i32(&mut d, 0); // custom version count
-    if fv < ue5::PACKAGE_SAVED_HASH {
-        push_i32(&mut d, 0); // total_header_size (legacy position)
-    }
-    push_fstring(&mut d, "TestPkg"); // package_name
-    push_u32(&mut d, if filter_editor_only { 0x8000_0000 } else { 0 });
-    push_i32(&mut d, 0); // name_count
-    push_i32(&mut d, 0); // name_offset
-    if fv >= ue5::ADD_SOFTOBJECTPATH_LIST {
-        push_i32(&mut d, 0); // soft_object_paths_count
-        push_i32(&mut d, 0); // soft_object_paths_offset
-    }
+    let mut spec = SummarySpec::ue5(file_version_ue5, (major, minor), legacy_file_version);
     if !filter_editor_only {
-        push_fstring(&mut d, ""); // localization_id
+        spec.package_flags = 0;
     }
-    push_i32(&mut d, 0); // gatherable_text_data_count (ue4 >= 459)
-    push_i32(&mut d, 0); // gatherable_text_data_offset
-    push_i32(&mut d, 0); // export_count
-    push_i32(&mut d, 0); // export_offset
-    push_i32(&mut d, 0); // import_count
-    push_i32(&mut d, 0); // import_offset
-    if fv >= ue5::VERSE_CELLS {
-        push_i32(&mut d, 0); // cell_export_count
-        push_i32(&mut d, 0); // cell_export_offset
-        push_i32(&mut d, 0); // cell_import_count
-        push_i32(&mut d, 0); // cell_import_offset
-    }
-    if fv >= ue5::METADATA_SERIALIZATION_OFFSET {
-        push_i32(&mut d, 0); // metadata_offset
-    }
-    push_i32(&mut d, 0); // depends_offset
-    push_i32(&mut d, 0); // soft_package_references_count (ue4 >= 384)
-    push_i32(&mut d, 0); // soft_package_references_offset
-    push_i32(&mut d, 0); // searchable_names_offset (ue4 >= 510)
-    push_i32(&mut d, 0); // thumbnail_table_offset
-    if fv >= ue5::IMPORT_TYPE_HIERARCHIES {
-        push_i32(&mut d, 0); // import_type_hierarchies_count
-        push_i32(&mut d, 0); // import_type_hierarchies_offset
-    }
-    if fv < ue5::PACKAGE_SAVED_HASH {
-        push_guid(&mut d, 0, 0, 0, 0); // legacy_guid
-    }
-    if !filter_editor_only {
-        push_guid(&mut d, 0, 0, 0, 0); // PersistentGuid
-    }
-    push_i32(&mut d, 0); // generation_count
-    push_u16(&mut d, major); // engine_version.major (ue4 >= 336)
-    push_u16(&mut d, minor); // .minor
-    push_u16(&mut d, 0); // .patch
-    push_u32(&mut d, 0); // .changelist
-    push_fstring(&mut d, ""); // .branch
-    push_u16(&mut d, major); // compatible_engine_version (ue4 >= 444)
-    push_u16(&mut d, minor);
-    push_u16(&mut d, 0);
-    push_u32(&mut d, 0);
-    push_fstring(&mut d, "");
-    push_u32(&mut d, 0); // compression_flags
-    push_i32(&mut d, compressed_chunks_count);
-    push_u32(&mut d, 0); // package_source
-    push_i32(&mut d, 0); // additional_packages_to_cook count
-    // num_texture_allocations skipped: legacy (-8) is not > -7.
-    push_i32(&mut d, 0); // asset_registry_data_offset
-    push_i64(&mut d, 0); // bulk_data_start_offset
-    push_i32(&mut d, 0); // world_tile_info_data_offset (ue4 >= 224)
-    push_i32(&mut d, 0); // chunk ids count (ue4 >= 392)
-    push_i32(&mut d, 0); // preload_dependency_count (ue4 >= 507)
-    push_i32(&mut d, 0); // preload_dependency_offset
-    if fv >= ue5::NAMES_REFERENCED_FROM_EXPORT_DATA {
-        push_i32(&mut d, 0); // names_referenced_from_export_data_count
-    }
-    if fv >= ue5::PAYLOAD_TOC {
-        push_i64(&mut d, 0); // payload_toc_offset
-    }
-    if fv >= ue5::DATA_RESOURCES {
-        push_i32(&mut d, 0); // data_resource_offset
-    }
-    d
+    write_summary(&spec).0
 }
 
 /// One import row for [`PackageBuilder`], by name-table index.
@@ -217,34 +346,67 @@ pub struct ExportSpec {
     pub script_range: Option<(u64, u64)>,
 }
 
-/// Builds a complete package — summary, name table, import table, export table
-/// and export payloads — for any supported `FileVersionUE5`, so a test can go
-/// through `PackageView::parse` and exercise the header offsets, table readers
-/// and export windows together instead of hand-assembling a `Package`.
+/// Builds a complete package — summary, name table, import table, soft package
+/// references, export table and export payloads — for a UE5-format or a
+/// UE4-format package, so a test can go through `PackageView::parse` and
+/// exercise the header offsets, table readers and export windows together
+/// instead of hand-assembling a `Package`.
 ///
-/// The header fields are written zeroed by the summary builder and patched here,
-/// so the summary layout lives in exactly one place. `FilterEditorOnly` is set,
-/// the engine version is `major.minor`, and there are no custom versions.
+/// The summary comes from [`write_summary`] and the table rows are written under
+/// the same gates `NameMap::parse`, `ObjectImport::parse_table` and
+/// `ObjectExport::parse_table` read them under. `FilterEditorOnly` is set by
+/// default and the engine version is `major.minor`. `TotalHeaderSize` stays zero
+/// unless [`PackageBuilder::build_declaring_header_size`] is used.
 pub struct PackageBuilder {
+    pub legacy_file_version: i32,
+    pub file_version_ue4: i32,
     pub file_version_ue5: i32,
+    pub package_flags: u32,
+    pub package_name: String,
     pub engine: (u16, u16),
     pub names: Vec<String>,
     pub imports: Vec<ImportSpec>,
     pub exports: Vec<ExportSpec>,
-    /// Custom versions the summary records, in the optimized 20-byte entry form
-    /// the builder's `LegacyFileVersion` selects.
+    /// Custom versions the summary records, in the entry layout
+    /// `legacy_file_version` selects.
     pub custom_versions: Vec<(crate::reader::Guid, i32)>,
+    /// Package names the soft package reference table lists: FNames appended to
+    /// the name table from `VER_UE4_ADDED_SOFT_OBJECT_PATH`, FStrings before it.
+    pub soft_package_references: Vec<String>,
 }
 
 impl PackageBuilder {
     pub fn new(file_version_ue5: i32, engine: (u16, u16)) -> Self {
         Self {
+            legacy_file_version: -8,
+            file_version_ue4: 522,
             file_version_ue5,
+            ..Self::empty(engine)
+        }
+    }
+
+    pub fn new_ue4(legacy_file_version: i32, file_version_ue4: i32, engine: (u16, u16)) -> Self {
+        Self {
+            legacy_file_version,
+            file_version_ue4,
+            file_version_ue5: 0,
+            ..Self::empty(engine)
+        }
+    }
+
+    fn empty(engine: (u16, u16)) -> Self {
+        Self {
+            legacy_file_version: 0,
+            file_version_ue4: 0,
+            file_version_ue5: 0,
+            package_flags: PKG_FILTER_EDITOR_ONLY,
+            package_name: "TestPkg".to_string(),
             engine,
             names: Vec::new(),
             imports: Vec::new(),
             exports: Vec::new(),
             custom_versions: Vec::new(),
+            soft_package_references: Vec::new(),
         }
     }
 
@@ -281,61 +443,43 @@ impl PackageBuilder {
     }
 
     pub fn build(&self) -> Vec<u8> {
+        self.assemble(false)
+    }
+
+    /// Like [`PackageBuilder::build`], with `TotalHeaderSize` set to where the
+    /// export data starts, as UE writes it.
+    pub fn build_declaring_header_size(&self) -> Vec<u8> {
+        self.assemble(true)
+    }
+
+    fn assemble(&self, declare_header_size: bool) -> Vec<u8> {
         use crate::version::{ue4, ue5};
-        let fv = self.file_version_ue5;
-        let ue4v = 522;
-        let filter_editor_only = true;
-        let mut d = build_minimal_package_with_version(fv, self.engine.0, self.engine.1);
-        // The summary builder wrote a zero custom version count; record the real
-        // entries right after it and account for their width in the walk below.
-        let custom_count_pos = 4 * 6 + if fv >= ue5::PACKAGE_SAVED_HASH { 24 } else { 0 };
-        let custom_bytes = self.custom_versions.len() * 20;
-        if !self.custom_versions.is_empty() {
-            let mut entries = Vec::new();
-            for (guid, version) in &self.custom_versions {
-                for word in guid.0 {
-                    push_u32(&mut entries, word);
-                }
-                push_i32(&mut entries, *version);
-            }
-            d[custom_count_pos..custom_count_pos + 4]
-                .copy_from_slice(&(self.custom_versions.len() as i32).to_le_bytes());
-            d.splice(custom_count_pos + 4..custom_count_pos + 4, entries);
-        }
-        let header_len = d.len();
+        let ue4v = self.file_version_ue4;
+        let ue5v = self.file_version_ue5;
+        let filter_editor_only = self.package_flags & PKG_FILTER_EDITOR_ONLY != 0;
+        let mut spec = SummarySpec::ue4(self.legacy_file_version, ue4v, self.engine);
+        spec.file_version_ue5 = ue5v;
+        spec.package_flags = self.package_flags;
+        spec.package_name = self.package_name.clone();
+        spec.custom_versions = self.custom_versions.clone();
+        let (mut d, at) = write_summary(&spec);
 
-        // The header builder writes fixed-width zeros for every count/offset; find
-        // each field by re-walking the prefix it wrote, which is the same walk the
-        // parser does. `TestPkg` is the only variable-width field before them.
-        let mut cursor = 4 + 4 + 4 + 4 + 4 + 4; // tag, legacy, ue3, ue4, ue5, licensee
-        if fv >= ue5::PACKAGE_SAVED_HASH {
-            cursor += 20 + 4; // saved hash, total header size
+        let soft_as_names = ue4v >= ue4::VER_UE4_ADDED_SOFT_OBJECT_PATH;
+        let mut all_names = self.names.clone();
+        let soft_name_base = all_names.len();
+        if soft_as_names {
+            all_names.extend(self.soft_package_references.iter().cloned());
         }
-        cursor += 4 + custom_bytes; // custom version count and entries
-        if fv < ue5::PACKAGE_SAVED_HASH {
-            cursor += 4; // total header size
-        }
-        cursor += 4 + "TestPkg".len() + 1; // package name FString
-        cursor += 4; // package flags
-        let name_count_pos = cursor;
-        let name_offset_pos = cursor + 4;
-        cursor += 8;
-        if fv >= ue5::ADD_SOFTOBJECTPATH_LIST {
-            cursor += 8;
-        }
-        cursor += 8; // gatherable text data
-        let export_count_pos = cursor;
-        let export_offset_pos = cursor + 4;
-        let import_count_pos = cursor + 8;
-        let import_offset_pos = cursor + 12;
 
-        // Name table: FString plus the two 16-bit hashes NAME_HASHES_SERIALIZED adds.
+        let has_hashes = ue4v >= ue4::VER_UE4_NAME_HASHES_SERIALIZED;
         let name_offset = d.len();
-        for name in &self.names {
+        for name in &all_names {
             push_fstring(&mut d, name);
-            push_u32(&mut d, 0);
+            if has_hashes {
+                push_u32(&mut d, 0);
+            }
         }
-        // Import table.
+
         let import_offset = d.len();
         let has_package_name = ue4v >= ue4::VER_UE4_NON_OUTER_PACKAGE_IMPORT
             && (!filter_editor_only || self.engine >= (5, 8));
@@ -347,13 +491,22 @@ impl PackageBuilder {
             if has_package_name {
                 push_raw_name(&mut d, 0);
             }
-            if fv >= ue5::OPTIONAL_RESOURCES {
+            if ue5v >= ue5::OPTIONAL_RESOURCES {
                 push_i32(&mut d, 0); // bImportOptional
             }
         }
-        // Export table, with payloads laid out right after it.
+
+        let soft_offset = d.len();
+        for (index, reference) in self.soft_package_references.iter().enumerate() {
+            if soft_as_names {
+                push_raw_name(&mut d, (soft_name_base + index) as i32);
+            } else {
+                push_fstring(&mut d, reference);
+            }
+        }
+
         let export_offset = d.len();
-        let row_len = crate::object::ObjectExport::entry_bytes(ue4v, fv);
+        let row_len = crate::object::ObjectExport::entry_bytes(ue4v, ue5v);
         let payload_base = export_offset + self.exports.len() * row_len as usize;
         let mut payload_cursor = payload_base as u64;
         for export in &self.exports {
@@ -361,31 +514,44 @@ impl PackageBuilder {
             payload_cursor += export.payload.len() as u64;
             push_i32(&mut d, export.class_index);
             push_i32(&mut d, 0); // super
-            push_i32(&mut d, 0); // template
+            if ue4v >= ue4::VER_UE4_TemplateIndex_IN_COOKED_EXPORTS {
+                push_i32(&mut d, 0); // template
+            }
             push_i32(&mut d, export.outer_index);
             push_raw_name(&mut d, export.object_name as i32);
             push_u32(&mut d, 0); // object flags
-            push_i64(&mut d, export.payload.len() as i64);
-            push_i64(&mut d, serial_offset as i64);
+            if ue4v >= ue4::VER_UE4_64BIT_EXPORTMAP_SERIALSIZES {
+                push_i64(&mut d, export.payload.len() as i64);
+                push_i64(&mut d, serial_offset as i64);
+            } else {
+                push_i32(&mut d, export.payload.len() as i32);
+                push_i32(&mut d, serial_offset as i32);
+            }
             push_i32(&mut d, 0); // forced export
             push_i32(&mut d, 0); // not for client
             push_i32(&mut d, 0); // not for server
-            if fv < ue5::REMOVE_OBJECT_EXPORT_PACKAGE_GUID {
+            if ue5v < ue5::REMOVE_OBJECT_EXPORT_PACKAGE_GUID {
                 push_guid(&mut d, 0, 0, 0, 0);
             }
-            if fv >= ue5::TRACK_OBJECT_EXPORT_IS_INHERITED {
+            if ue5v >= ue5::TRACK_OBJECT_EXPORT_IS_INHERITED {
                 push_i32(&mut d, 0);
             }
             push_u32(&mut d, 0); // package flags
-            push_i32(&mut d, 0); // not always loaded for editor game
-            push_i32(&mut d, 0); // is asset
-            if fv >= ue5::OPTIONAL_RESOURCES {
+            if ue4v >= ue4::VER_UE4_LOAD_FOR_EDITOR_GAME {
+                push_i32(&mut d, 0); // not always loaded for editor game
+            }
+            if ue4v >= ue4::VER_UE4_COOKED_ASSETS_IN_EDITOR_SUPPORT {
+                push_i32(&mut d, 0); // is asset
+            }
+            if ue5v >= ue5::OPTIONAL_RESOURCES {
                 push_i32(&mut d, 0); // generate public hash
             }
-            for _ in 0..5 {
-                push_i32(&mut d, 0); // preload dependency fields
+            if ue4v >= ue4::VER_UE4_PRELOAD_DEPENDENCIES_IN_COOKED_EXPORTS {
+                for _ in 0..5 {
+                    push_i32(&mut d, 0); // preload dependency fields
+                }
             }
-            if fv >= ue5::SCRIPT_SERIALIZATION_OFFSET {
+            if ue5v >= ue5::SCRIPT_SERIALIZATION_OFFSET {
                 let (start, end) = export.script_range.unwrap_or((0, 0));
                 push_i64(&mut d, start as i64);
                 push_i64(&mut d, end as i64);
@@ -400,16 +566,28 @@ impl PackageBuilder {
             d.extend_from_slice(&export.payload);
         }
 
-        let put = |d: &mut Vec<u8>, pos: usize, value: i32| {
-            d[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
-        };
-        put(&mut d, name_count_pos, self.names.len() as i32);
-        put(&mut d, name_offset_pos, name_offset as i32);
-        put(&mut d, export_count_pos, self.exports.len() as i32);
-        put(&mut d, export_offset_pos, export_offset as i32);
-        put(&mut d, import_count_pos, self.imports.len() as i32);
-        put(&mut d, import_offset_pos, import_offset as i32);
-        let _ = header_len;
+        put_i32(&mut d, at.name_count, all_names.len() as i32);
+        put_i32(&mut d, at.name_offset, name_offset as i32);
+        put_i32(&mut d, at.export_count, self.exports.len() as i32);
+        put_i32(&mut d, at.export_offset, export_offset as i32);
+        put_i32(&mut d, at.import_count, self.imports.len() as i32);
+        put_i32(&mut d, at.import_offset, import_offset as i32);
+        if at.soft_count != 0 {
+            put_i32(
+                &mut d,
+                at.soft_count,
+                self.soft_package_references.len() as i32,
+            );
+            put_i32(&mut d, at.soft_offset, soft_offset as i32);
+        } else {
+            assert!(
+                self.soft_package_references.is_empty(),
+                "this version serializes no soft package reference table"
+            );
+        }
+        if declare_header_size {
+            put_i32(&mut d, at.total_header_size, payload_base as i32);
+        }
         d
     }
 }

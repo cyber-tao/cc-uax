@@ -98,13 +98,14 @@ fn an_extent_that_cannot_be_trusted_is_an_error_so_the_caller_reads_everything()
     assert!(error.is_out_of_scope());
 }
 
-/// The first bytes of a UE4 package: enough for the summary to reject it.
+/// The first bytes of a UE4 package below the oldest loadable version: enough for
+/// the summary to reject it.
 fn build_ue4_stub() -> Vec<u8> {
     let mut d = Vec::new();
     push_u32(&mut d, 0x9E2A_83C1);
     push_i32(&mut d, -7);
     push_i32(&mut d, 0);
-    push_i32(&mut d, 522);
+    push_i32(&mut d, 213);
     push_i32(&mut d, 0);
     d
 }

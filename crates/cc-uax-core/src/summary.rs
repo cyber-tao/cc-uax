@@ -17,16 +17,6 @@ const ENUM_CUSTOM_VERSION_ENTRY_BYTES: u64 = 8;
 /// of an empty friendly-name `FString`.
 const GUID_CUSTOM_VERSION_MIN_ENTRY_BYTES: u64 = 16 + 4 + FSTRING_LENGTH_BYTES;
 
-/// How much of a package the caller wants to read.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SummaryScope {
-    /// The versioned UE5 editor package the analysis pipeline targets.
-    Analysis,
-    /// A UE4-format package (`FileVersionUE5` = 0) whose linker reference tables
-    /// alone are read.
-    LegacyReferences,
-}
-
 #[derive(Debug, Clone)]
 pub struct CustomVersion {
     pub key: Guid,
@@ -104,10 +94,6 @@ impl PackageFileSummary {
     }
 
     pub fn parse(r: &mut Reader) -> Result<Self> {
-        Self::parse_scoped(r, SummaryScope::Analysis)
-    }
-
-    pub(crate) fn parse_scoped(r: &mut Reader, scope: SummaryScope) -> Result<Self> {
         let tag = r.read_u32()?;
         if tag == PACKAGE_FILE_TAG_SWAPPED {
             return Err(out_of_scope(
@@ -151,35 +137,44 @@ impl PackageFileSummary {
                 "package is unversioned (no version info, typically a cooked package); this tool targets versioned editor assets",
             ));
         }
-        if scope == SummaryScope::LegacyReferences {
-            if file_version_ue5 != 0 || !(-7..=-2).contains(&legacy_file_version) {
-                return Err(out_of_scope(format!(
-                    "not a UE4-format package (LegacyFileVersion={legacy_file_version}, FileVersionUE5={file_version_ue5})"
-                )));
-            }
+        if legacy_file_version >= -7 {
+            // A UE4-format package serializes no FileVersionUE5, so every UE5
+            // gate stays closed.
             if file_version_ue4 < ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE {
                 return Err(out_of_scope(format!(
                     "FileVersionUE4={file_version_ue4} is older than the oldest loadable package version ({})",
                     ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE
                 )));
             }
-        } else {
-            if file_version_ue5 < crate::version::SUPPORTED_FILE_VERSION_FLOOR {
+            if file_version_ue4 > ue4::VER_UE4_AUTOMATIC_VERSION {
                 return Err(out_of_scope(format!(
-                    "unsupported package FileVersionUE5={file_version_ue5}; this tool targets UE5.0–5.8 versioned editor assets (FileVersionUE5 >= {})",
-                    crate::version::SUPPORTED_FILE_VERSION_FLOOR
+                    "package FileVersionUE4={file_version_ue4} is newer than this parser understands (highest known is {})",
+                    ue4::VER_UE4_AUTOMATIC_VERSION
+                )));
+            }
+        } else {
+            if file_version_ue5 < ue5::INITIAL_VERSION {
+                return Err(out_of_scope(format!(
+                    "unsupported package FileVersionUE5={file_version_ue5}; this tool targets UE5.0–5.8 packages (FileVersionUE5 >= {})",
+                    ue5::INITIAL_VERSION
                 )));
             }
             // UE stops reading a package whose file version it does not know
             // (PackageFileSummary.cpp bails right after FileVersionLicensee when
-            // IsFileVersionTooNew), because every field after this point may have
-            // changed. Assuming the 5.8 layout would parse the tables from the wrong
-            // offsets and still produce a report. `AUTOMATIC_VERSION` is shared by
-            // UE5.7 and UE5.8 (UE5.6 is 1017).
+            // IsFileVersionTooNew, which checks both halves), because every field
+            // after this point may have changed. Assuming the 5.8 layout would
+            // parse the tables from the wrong offsets and still produce a report.
+            // `AUTOMATIC_VERSION` is shared by UE5.7 and UE5.8 (UE5.6 is 1017).
             if file_version_ue5 > ue5::AUTOMATIC_VERSION {
                 return Err(out_of_scope(format!(
                     "package FileVersionUE5={file_version_ue5} is newer than this parser understands (highest known is {})",
                     ue5::AUTOMATIC_VERSION
+                )));
+            }
+            if file_version_ue4 > ue4::VER_UE4_AUTOMATIC_VERSION {
+                return Err(out_of_scope(format!(
+                    "package FileVersionUE4={file_version_ue4} is newer than this parser understands (highest known is {})",
+                    ue4::VER_UE4_AUTOMATIC_VERSION
                 )));
             }
         }

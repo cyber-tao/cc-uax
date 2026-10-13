@@ -5,7 +5,7 @@ Scans real UE projects with a release build of cc-uax and records the numbers th
 ordinary workspace tests cannot cover: exit code, report status, scan accounting,
 unsupported-package counts, opaque-region totals and their attribution, byte
 conservation, whether every partial asset explains itself, the mount count, the
-FileVersionUE5 distribution the scan actually covered, and rendered report size.
+FileVersionUE5 and FileVersionUE4 distributions the scan actually covered, and rendered report size.
 
 The version distribution is read from the report rather than by walking Content,
 so it reflects exactly what was scanned, including auto-mounted plugin roots.
@@ -157,10 +157,10 @@ def measure_report(
     # scanned -- including auto-mounted plugin content, which a Content-directory
     # walk would miss.
     versions = dict(analysis.get("file_versions") or {})
-    # UE4-format packages stay unsupported but contribute their linker reference
-    # tables; this distribution says how many of them did.
+    # UE4-format packages are analysed like any other; this distribution says how
+    # many of them the scan covered.
     ue4_versions = dict(analysis.get("ue4_file_versions") or {})
-    ue4_reference_packages = sum(ue4_versions.values())
+    ue4_packages = sum(ue4_versions.values())
 
     # Only a complete pair can be compared as sets; a budgeted prefix cannot
     # disprove an overlap.
@@ -220,7 +220,7 @@ def measure_report(
         "reachability_overlap": overlap,
         "file_version_ue5": versions,
         "file_version_ue4": ue4_versions,
-        "ue4_reference_packages": ue4_reference_packages,
+        "ue4_packages": ue4_packages,
         "bytes_read": _number(stats, "bytes_read"),
         "bytes_total": _number(coverage, "bytes_total"),
     }
@@ -296,13 +296,6 @@ def check_invariants(result: Dict[str, Any]) -> List[str]:
                 "capability %s is reported by %s assets, more than the %s scanned"
                 % (kind, total, result["assets"])
             )
-    # Reference tables are only read for packages the analysis does not target.
-    if result["ue4_reference_packages"] > result["unsupported_assets"]:
-        problems.append(
-            "%s UE4-format packages report reference tables, more than the %s "
-            "unsupported assets"
-            % (result["ue4_reference_packages"], result["unsupported_assets"])
-        )
     if result["reference_checked_assets"] > result["assets"]:
         problems.append(
             "reference cross-check ran on %s assets, more than the %s scanned"
@@ -403,14 +396,11 @@ def compare_with_baseline(result: Dict[str, Any], baseline: Dict[str, Any]) -> L
             "value-reachable packages fell: %s -> %s"
             % (baseline["value_only_reachable"], result["value_only_reachable"])
         )
-    # A UE4-format package whose tables stop being read loses all of its edges.
-    if (
-        "ue4_reference_packages" in baseline
-        and result["ue4_reference_packages"] < baseline["ue4_reference_packages"]
-    ):
+    # A UE4-format package that stops being analysed loses its evidence and edges.
+    if "ue4_packages" in baseline and result["ue4_packages"] < baseline["ue4_packages"]:
         problems.append(
-            "UE4-format packages with reference tables fell: %s -> %s"
-            % (baseline["ue4_reference_packages"], result["ue4_reference_packages"])
+            "UE4-format packages analysed fell: %s -> %s"
+            % (baseline["ue4_packages"], result["ue4_packages"])
         )
     # A capability disappearing from the histogram means a whole class of evidence
     # stopped being reported, even if every other count holds.
@@ -561,9 +551,9 @@ def print_summary(name: str, result: Dict[str, Any]) -> None:
         )
     )
     print(
-        "  ue4_reference_packages=%s (FileVersionUE4: %s)  bytes_read=%s of bytes_total=%s"
+        "  ue4_packages=%s (FileVersionUE4: %s)  bytes_read=%s of bytes_total=%s"
         % (
-            result["ue4_reference_packages"],
+            result["ue4_packages"],
             _sorted_distribution(result["file_version_ue4"]),
             result["bytes_read"],
             result["bytes_total"],

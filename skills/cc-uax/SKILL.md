@@ -9,7 +9,7 @@ Use `cc-uax` as the binary-evidence source. Treat its structured graph, referenc
 
 When analyzing a cc-uax checkout that is under active development, run the checkout binary with `cargo run -p cc-uax-cli -- ...` or an explicit `target/release/cc-uax` path so results do not come from an older installed binary on `PATH`.
 
-Scope the result to versioned, uncooked UE5.0–5.8 editor packages (`FileVersionUE5` 1000–1018). The window is checked against UE5.0–5.8 source; real projects have exercised 1002–1004, 1006–1009 and 1012–1018, while 1000, 1001, 1005, 1010 and 1011 have not been seen in a real asset yet. A package may be `status=complete` when its evidence is complete. Anything outside it — cooked, unversioned, UE4, or a file version newer than the parser knows — is rejected rather than guessed at: `cc-uax asset` exits `1` with an error document, while `cc-uax project` records it in `inventory` as `unsupported`. A UE4-format package (`FileVersionUE5` = 0) is still `unsupported`, but a project scan reads its linker reference tables, so it contributes reference edges and carries `file_version_ue4`; its properties and graphs are not analysed. Report missing or corrupt inputs as limitations instead of guessing.
+Scope the result to versioned, uncooked UE4.0–5.8 editor packages: UE4-format packages (`FileVersionUE5` = 0) with `FileVersionUE4` 214–522 and UE5-format packages with `FileVersionUE5` 1000–1018. The UE5 window is checked against UE5.0–5.8 source; real projects have exercised 1002–1004, 1006–1009 and 1012–1018, while 1000, 1001, 1005, 1010 and 1011 have not been seen in a real asset yet. A package may be `status=complete` when its evidence is complete. Anything outside it — cooked, unversioned, UE3, a `FileVersionUE4` below 214, or a file version newer than the parser knows — is rejected rather than guessed at: `cc-uax asset` exits `1` with an error document, while `cc-uax project` records it in `inventory` as `unsupported`. A UE4-format package is accepted and analysed by the same decoders; it carries `file_version_ue4` instead of `file_version_ue5`. Report missing or corrupt inputs as limitations instead of guessing.
 
 A project report also carries the `FileVersionUE5` of each package and an aggregate `analysis.file_versions` histogram. Cite it: one project routinely spans several versions, and a conclusion drawn from a scan that only exercised one version says nothing about the others.
 
@@ -25,7 +25,7 @@ cc-uax project "<PROJECT_OR_CONTENT_DIR>" --output "<REPORT.json>"
 
 Add content roots outside `Plugins/` with `--mount <PACKAGE_PREFIX=RELATIVE_DIR>`; it adds to the discovered mounts, and replaces only a root it names by name. Use `--focus <PACKAGE_OR_GLOB>` to attach full typed analyses for selected packages while retaining the single project inventory and reference graph. Both flags are repeatable.
 
-Keep strict mode enabled: it exits nonzero only for hard scan failures, while inherent partial or unsupported evidence keeps a truthful non-complete `status` and exits zero. A UE4, cooked, or otherwise out-of-scope package is `unsupported` evidence in the inventory, not a failure. Use `--allow-partial` only when the user explicitly accepts hard failures with a zero exit, and carry every failure and non-complete status into the conclusion. See [references/report-contract.md](references/report-contract.md) for the exact exit-code contract.
+Keep strict mode enabled: it exits nonzero only for hard scan failures, while inherent partial or unsupported evidence keeps a truthful non-complete `status` and exits zero. A cooked, UE3, or otherwise out-of-scope package is `unsupported` evidence in the inventory, not a failure. Use `--allow-partial` only when the user explicitly accepts hard failures with a zero exit, and carry every failure and non-complete status into the conclusion. See [references/report-contract.md](references/report-contract.md) for the exact exit-code contract.
 
 4. Inspect `schema_version`, `status`, `stats`, `reachability`, aggregate `analysis`, per-asset coverage/capabilities, `failures`, and `diagnostics` before analyzing gameplay. Read [references/report-contract.md](references/report-contract.md) when interpreting these fields.
 
@@ -94,7 +94,7 @@ Summarize gameplay, resource use, and architecture alongside:
 - indexed, analyzed, complete, partial, unsupported, and failed package counts;
 - adapter-specific node/pin/edge/state/link counts;
 - opaque capability types and byte ranges, separating expected class-owned bulk payloads from `unattributed_tail_bytes`, which is the figure that indicates a decoding gap;
-- the `FileVersionUE5` distribution the scan covered;
+- the `FileVersionUE5` and `FileVersionUE4` distributions the scan covered;
 - excluded mounts or filters;
 - every evidence gap that could change the conclusion.
 

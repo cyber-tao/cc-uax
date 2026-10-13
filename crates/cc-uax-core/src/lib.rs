@@ -3,7 +3,6 @@ mod decode;
 mod diagnostic;
 mod extent;
 mod graph_models;
-mod legacy;
 mod model;
 mod name;
 mod object;
@@ -19,9 +18,8 @@ mod summary;
 mod version;
 
 pub use analysis::PackageView;
-pub use extent::{ReadExtent, legacy_package_read_extent, package_read_extent};
+pub use extent::{ReadExtent, package_read_extent};
 pub use graph_models::*;
-pub use legacy::{LegacyPackageReferences, read_legacy_package_references};
 pub use model::*;
 pub use references::{collect_package_paths_from_value, package_path_from_object_path};
 pub use rejection::{PackageParseError, PackageRejection};

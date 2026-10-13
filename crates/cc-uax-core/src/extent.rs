@@ -9,7 +9,7 @@
 use crate::object::ObjectExport;
 use crate::reader::Reader;
 use crate::rejection::PackageParseError;
-use crate::summary::{PackageFileSummary, SummaryScope};
+use crate::summary::PackageFileSummary;
 
 /// How much of a package file an analysis reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,21 +29,12 @@ pub enum ReadExtent {
 /// reading the whole file and lets the normal parse report exactly what it
 /// always reported. An out-of-scope error stays classified as out of scope.
 pub fn package_read_extent(head: &[u8], file_len: u64) -> Result<ReadExtent, PackageParseError> {
-    extent(head, file_len, SummaryScope::Analysis).map_err(PackageParseError::from)
+    extent(head, file_len).map_err(PackageParseError::from)
 }
 
-/// The extent of a UE4-format package whose reference tables alone are read: the
-/// header, and nothing after it.
-pub fn legacy_package_read_extent(
-    head: &[u8],
-    file_len: u64,
-) -> Result<ReadExtent, PackageParseError> {
-    extent(head, file_len, SummaryScope::LegacyReferences).map_err(PackageParseError::from)
-}
-
-fn extent(head: &[u8], file_len: u64, scope: SummaryScope) -> anyhow::Result<ReadExtent> {
+fn extent(head: &[u8], file_len: u64) -> anyhow::Result<ReadExtent> {
     let mut r = Reader::new(head);
-    let summary = PackageFileSummary::parse_scoped(&mut r, scope)?;
+    let summary = PackageFileSummary::parse(&mut r)?;
     let header = u64::try_from(summary.total_header_size)
         .ok()
         .filter(|&size| size > 0)
@@ -77,16 +68,9 @@ fn extent(head: &[u8], file_len: u64, scope: SummaryScope) -> anyhow::Result<Rea
         ("metadata", summary.metadata_offset, 1),
     ];
     for &(label, offset, count) in tables {
-        let is_read = count > 0
-            && offset > 0
-            && (scope == SummaryScope::Analysis
-                || matches!(label, "name" | "import" | "soft package reference"));
-        if is_read && offset as u64 >= header {
+        if count > 0 && offset > 0 && offset as u64 >= header {
             anyhow::bail!("{label} table at {offset} starts past the header end {header}");
         }
-    }
-    if scope == SummaryScope::LegacyReferences {
-        return Ok(ReadExtent::Prefix(header));
     }
 
     let exports = ObjectExport::parse_table(

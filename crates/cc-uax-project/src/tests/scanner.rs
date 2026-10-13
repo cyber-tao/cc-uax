@@ -1,5 +1,6 @@
 use super::common::{
-    minimal_package, package_with_soft_refs, temp_project, ue4_package, ue4_package_with_soft_refs,
+    minimal_package, package_with_soft_refs, temp_project, too_old_ue4_package,
+    ue4_package_with_soft_refs,
 };
 use crate::{
     AssetAnalysisSummary, CachePathPolicy, MountTable, ProjectIndex, ProjectLayout, ProjectScanner,
@@ -61,14 +62,15 @@ fn strict_returns_partial_index_and_allow_partial_returns_success() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-// UE5 projects routinely contain UE4 assets that were never resaved. Such a
-// package is real evidence about the project, so it is indexed as `unsupported`
-// and does not abort a strict scan; only an unreadable package is a failure.
+// A project can contain packages the parser does not target, such as a UE4
+// package below the oldest loadable version. Such a package is real evidence
+// about the project, so it is indexed as `unsupported` and does not abort a
+// strict scan; only an unreadable package is a failure.
 #[test]
 fn out_of_scope_packages_are_indexed_as_unsupported_and_do_not_fail_strict_mode() {
     let root = temp_project("unsupported");
     std::fs::write(root.join("Content/Valid.uasset"), minimal_package()).unwrap();
-    std::fs::write(root.join("Content/Legacy.uasset"), ue4_package()).unwrap();
+    std::fs::write(root.join("Content/Legacy.uasset"), too_old_ue4_package()).unwrap();
     let scanner = ProjectScanner::new(ProjectLayout::discover(&root).unwrap());
 
     let index = scanner.scan(scan_options(ScanMode::Strict)).unwrap();
@@ -91,7 +93,7 @@ fn out_of_scope_packages_are_indexed_as_unsupported_and_do_not_fail_strict_mode(
         .unsupported_reason
         .as_deref()
         .expect("an unsupported asset records why it is out of scope");
-    assert!(reason.contains("FileVersionUE5"), "{reason}");
+    assert!(reason.contains("FileVersionUE4=213"), "{reason}");
     assert!(
         index
             .reachability
@@ -149,7 +151,7 @@ fn cooked_packages_are_indexed_as_unsupported() {
 #[test]
 fn cached_out_of_scope_packages_replay_as_unsupported() {
     let root = temp_project("unsupported_cache");
-    std::fs::write(root.join("Content/Legacy.uasset"), ue4_package()).unwrap();
+    std::fs::write(root.join("Content/Legacy.uasset"), too_old_ue4_package()).unwrap();
     let cache_file = root.join("cache/index.sqlite");
     let scanner = ProjectScanner::new(ProjectLayout::discover(&root).unwrap());
     let options = ScanOptions {
@@ -175,11 +177,11 @@ fn cached_out_of_scope_packages_replay_as_unsupported() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-// A UE4-format package is out of scope for analysis, but its linker tables are
-// still read: without its edges everything only it references looks unreachable.
-// A warm cache must replay those edges and its summary exactly.
+// A UE4-format package is analysed like any other, so its linker references
+// contribute forward and reverse edges, and a warm cache must replay them and
+// its summary exactly.
 #[test]
-fn ue4_format_packages_contribute_reference_edges_and_replay_from_the_cache() {
+fn ue4_format_packages_are_analysed_and_replay_from_the_cache() {
     let root = temp_project("ue4_references");
     std::fs::create_dir_all(root.join("Config")).unwrap();
     std::fs::write(
@@ -216,8 +218,11 @@ fn ue4_format_packages_contribute_reference_edges_and_replay_from_the_cache() {
     let legacy = cold.asset("/Game/Legacy").expect("UE4 package is indexed");
     assert_eq!(
         legacy.analysis.status,
-        cc_uax_core::AnalysisStatus::Unsupported
+        cc_uax_core::AnalysisStatus::Complete,
+        "{:#?}",
+        legacy.analysis
     );
+    assert_eq!(legacy.analysis.unsupported_reason, None);
     assert_eq!(legacy.analysis.file_version_ue4, Some(522));
     assert_eq!(legacy.analysis.file_version_ue5, None);
     assert!(
@@ -234,6 +239,7 @@ fn ue4_format_packages_contribute_reference_edges_and_replay_from_the_cache() {
     );
     assert_eq!(cold.analysis.ue4_file_versions.get(&522), Some(&1));
     assert!(!cold.analysis.file_versions.contains_key(&522));
+    assert_eq!(cold.analysis.unsupported_assets, 0);
 
     let warm = scanner.scan(options).unwrap();
 

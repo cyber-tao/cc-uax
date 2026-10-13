@@ -47,8 +47,3 @@ impl Default for SerializationPolicy {
 pub const PACKAGE_FILE_TAG: u32 = 0x9E2A_83C1;
 
 pub const PACKAGE_FILE_TAG_SWAPPED: u32 = 0xC183_2A9E;
-
-/// Lowest FileVersionUE5 this parser accepts. `INITIAL_VERSION` (1000) is the
-/// first UE5 AUTOMATIC value; 1000–1007 are UE5.0. UE4 packages keep
-/// FileVersionUE5 = 0 and remain out of scope.
-pub const SUPPORTED_FILE_VERSION_FLOOR: i32 = ue5::INITIAL_VERSION;

@@ -52,9 +52,14 @@ fn version_only_header(legacy: i32, ue4: i32, ue5: i32, licensee: i32) -> Vec<u8
 // of a scan failure. Bytes that are not a readable package stay `Malformed`.
 #[test]
 fn out_of_scope_packages_are_classified_apart_from_malformed_ones() {
-    let out_of_scope: [(&str, Vec<u8>); 5] = [
-        // UE4 package: FileVersionUE5 is 0 but the UE4 version is set.
-        ("ue4 package", version_only_header(-7, 522, 0, 0)),
+    let out_of_scope: [(&str, Vec<u8>); 6] = [
+        // UE4 package below the oldest loadable FileVersionUE4.
+        ("ue4 package too old", version_only_header(-7, 213, 0, 0)),
+        // UE4 package above the newest known FileVersionUE4.
+        (
+            "ue4 package too new",
+            version_only_header(-7, crate::version::ue4::VER_UE4_AUTOMATIC_VERSION + 1, 0, 0),
+        ),
         // Cooked/unversioned package: every version field is 0.
         ("unversioned", version_only_header(-8, 0, 0, 0)),
         // UE3 package: LegacyFileVersion is not negative.
@@ -197,9 +202,9 @@ fn package_accepts_ue50_file_versions() {
 // 1012 (complete type names) are three of the most consequential gates there are.
 #[test]
 fn every_supported_file_version_parses() {
-    use crate::version::{SUPPORTED_FILE_VERSION_FLOOR, ue5};
+    use crate::version::ue5;
 
-    for fv in SUPPORTED_FILE_VERSION_FLOOR..=ue5::AUTOMATIC_VERSION {
+    for fv in ue5::INITIAL_VERSION..=ue5::AUTOMATIC_VERSION {
         // Engine version only has to be plausible; the summary layout is gated on
         // FileVersionUE5 except for the import PackageName field, covered elsewhere.
         let filtered = build_minimal_package_with_version(fv, 5, 8);
