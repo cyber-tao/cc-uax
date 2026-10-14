@@ -4,6 +4,11 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 12 when an element of a static array beyond the first started
+/// carrying `[index]` in its `diagnostics` and `known_opaque` paths: opaque
+/// regions of different elements are no longer merged into one, so the region
+/// counts and `coverage.opaque_value_bytes` can rise.
+///
 /// Bumped to 11 when a pin stored as a `UEdGraphPin_Deprecated` object, in
 /// packages before `FBlueprintsObjectVersion::EdGraphPinOptimized`, became a
 /// graph pin identified as `export:<N>` instead of by a GUID.
@@ -19,7 +24,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 11;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 12;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.

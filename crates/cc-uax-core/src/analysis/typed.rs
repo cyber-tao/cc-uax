@@ -1,6 +1,7 @@
 use crate::model::{
     AssetExport, AssetProperty, DecodedValue, KnownOpaque, KnownOpaqueKind, OpaqueValue, ValueMap,
 };
+use crate::property::property_path_segment;
 use std::collections::BTreeSet;
 
 const PROPERTY_BAG_TYPE: &str = "InstancedPropertyBag";
@@ -137,7 +138,11 @@ pub(super) fn collect_property_bag_gaps(exports: &[AssetExport]) -> Vec<KnownOpa
             // Same shape as every other property path in the report (diagnostics,
             // `known_opaque` from the value walk): raw names, no pointer escaping,
             // so the same gap dedupes against the same region.
-            let path = format!("/exports/{}/properties/{}", export.index, property.name);
+            let path = format!(
+                "/exports/{}/properties/{}",
+                export.index,
+                property_path_segment(&property.name, property.array_index)
+            );
             if property.type_name.contains(PROPERTY_BAG_TYPE)
                 && has_serialized_payload(&property.value)
             {
@@ -165,12 +170,17 @@ fn collect_nested_property_bags(
             let nested_name = values.get("name").and_then(string);
             let nested_type = values.get("type").and_then(string);
             let nested_value = values.get("value");
+            let array_index = values
+                .get("array_index")
+                .and_then(DecodedValue::as_i64)
+                .and_then(|index| i32::try_from(index).ok())
+                .unwrap_or(0);
             if let (Some(name), Some(type_name), Some(value)) =
                 (nested_name, nested_type, nested_value)
                 && type_name.contains(PROPERTY_BAG_TYPE)
                 && has_serialized_payload(value)
             {
-                let path = format!("{parent_path}/{name}");
+                let path = format!("{parent_path}/{}", property_path_segment(name, array_index));
                 push_property_bag_gap(&path, value, seen_paths, opaque);
                 return;
             }

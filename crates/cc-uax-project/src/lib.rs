@@ -14,6 +14,10 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 19: static-array element paths carry `[index]`, so opaque regions of different
+/// elements are no longer merged and cached opaque counts and diagnostic paths
+/// can differ.
+///
 /// 18: `FontCharacter`, `CacheEventTrack` and the `GroomDataflowSettings` rest
 /// collection decode natively, so cached property values, statuses and opaque
 /// regions for font, Chaos cache and Groom assets differ.
@@ -63,7 +67,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 18;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 19;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,

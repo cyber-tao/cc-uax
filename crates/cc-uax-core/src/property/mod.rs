@@ -10,6 +10,7 @@ use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
 use crate::version::SerializationPolicy;
 use anyhow::{Result, bail};
+use std::borrow::Cow;
 
 pub use tag::TypeName;
 pub(crate) use text::parse_text;
@@ -142,6 +143,17 @@ impl PropertyParseStatus {
             self,
             PropertyParseStatus::NonTaggedPayload | PropertyParseStatus::FailedAfterEntries
         )
+    }
+}
+
+/// The path segment of one property: its name, with `[index]` appended for an
+/// element of a static array beyond the first, which shares its name with its
+/// siblings and would otherwise share their diagnostics and opaque-region paths.
+pub(crate) fn property_path_segment(name: &str, array_index: i32) -> Cow<'_, str> {
+    if array_index == 0 {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(format!("{name}[{array_index}]"))
     }
 }
 

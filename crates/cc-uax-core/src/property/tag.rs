@@ -1,7 +1,7 @@
 use super::value::parse_property_value;
 use super::{
     BlockOwner, OVERRIDABLE_SERIALIZATION_BIT, PREVIEW_MAX, ParseCtx, PropertyEntry, PropertyParse,
-    PropertyParseStatus, to_hex,
+    PropertyParseStatus, property_path_segment, to_hex,
 };
 use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::model::{OpaqueByteRange, OpaqueReason, OpaqueValue};
@@ -388,7 +388,10 @@ pub(crate) fn parse_properties_report(
             let _ = r.seek(end_limit);
             break;
         }
-        let prop_path = format!("{path}/{}", tag.name);
+        let prop_path = format!(
+            "{path}/{}",
+            property_path_segment(&tag.name, tag.array_index)
+        );
 
         if tag.size < 0 {
             status = PropertyParseStatus::FailedAfterEntries;

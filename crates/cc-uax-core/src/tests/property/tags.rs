@@ -909,3 +909,63 @@ fn nesting_within_the_limit_decodes_fully() {
         );
     }
 }
+
+/// One `Outer: MyStruct` element of a static array; `payload` is the struct's
+/// value and `index` its `ArrayIndex`.
+fn push_static_array_element(d: &mut Vec<u8>, index: i32, payload: &[u8]) {
+    push_raw_name(d, 0); // Outer
+    push_raw_name(d, 1); // StructProperty
+    push_i32(d, 1);
+    push_raw_name(d, 2); // MyStruct
+    push_i32(d, 0);
+    push_i32(d, payload.len() as i32);
+    if index == 0 {
+        d.push(0);
+    } else {
+        d.push(0x01); // HasArrayIndex
+        push_i32(d, index);
+    }
+    d.extend_from_slice(payload);
+}
+
+#[test]
+fn a_failing_static_array_element_is_reported_under_its_own_index() {
+    let names = NameMap {
+        names: ["Outer", "StructProperty", "MyStruct", "None"]
+            .map(str::to_string)
+            .to_vec(),
+    };
+    let mut empty_struct = Vec::new();
+    push_raw_name(&mut empty_struct, 3);
+    let mut d = Vec::new();
+    push_static_array_element(&mut d, 0, &empty_struct);
+    push_static_array_element(&mut d, 1, &empty_struct);
+    // Not a tagged block: no name index in it resolves to a tag.
+    push_static_array_element(&mut d, 2, &[0xFF; 16]);
+    push_raw_name(&mut d, 3);
+    let ctx = ParseCtx {
+        names: &names,
+        resolve_object: &|_idx: i32| crate::DecodedValue::Null,
+        pins: PinSerCtx::default(),
+        soft_object_paths: &[],
+        soft_object_paths_unavailable: false,
+        serialization: crate::version::SerializationPolicy::default(),
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
+        file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
+        nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
+    };
+    let mut r = Reader::new(&d);
+
+    let parse = parse_properties_report(&mut r, &ctx, d.len() as u64, "/properties");
+
+    assert_eq!(parse.entries.len(), 3);
+    assert!(parse.entries[2].value.is_opaque());
+    let paths: Vec<&str> = parse
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code.as_str() == "property_value_fallback")
+        .map(|diagnostic| diagnostic.path.as_str())
+        .collect();
+    assert_eq!(paths, ["/properties/Outer[2]"], "{:#?}", parse.diagnostics);
+}

@@ -265,6 +265,58 @@ fn nested_decode_failures_reach_the_report_and_its_status() {
     assert_eq!(analysis.coverage.unclassified_bytes, 0);
 }
 
+#[test]
+fn opaque_elements_of_a_static_array_are_separate_regions() {
+    let base = Package::parse(&build_minimal_package_with_version(1009, 5, 3)).unwrap();
+    // `Arr` is a static array of two elements, each a struct with no native
+    // decoder whose 4 payload bytes are not a tagged block.
+    let mut data = Vec::new();
+    for index in 0..2 {
+        push_raw_name(&mut data, 1); // Arr
+        push_raw_name(&mut data, 2); // StructProperty
+        push_i32(&mut data, 4); // size
+        push_i32(&mut data, index); // ArrayIndex
+        push_raw_name(&mut data, 4); // struct name NoSuchStruct
+        push_guid(&mut data, 0, 0, 0, 0);
+        push_legacy_tag_tail(&mut data, 1009);
+        data.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+    }
+    push_raw_name(&mut data, 3); // None
+    let package = Package {
+        summary: base.summary,
+        names: NameMap {
+            names: ["Obj", "Arr", "StructProperty", "None", "NoSuchStruct"]
+                .map(String::from)
+                .to_vec(),
+        },
+        imports: Vec::new(),
+        exports: vec![test_export(0, data.len() as i64, 0, 0)],
+        soft_object_paths: Vec::new(),
+        soft_object_path_error: None,
+        soft_package_references: Vec::new(),
+        soft_package_reference_error: None,
+        package_metadata: None,
+        package_metadata_error: None,
+    };
+
+    let analysis = analyze_package(&package, &data, AssetView::Full);
+
+    let mut paths: Vec<&str> = analysis
+        .known_opaque
+        .iter()
+        .filter(|region| region.kind == KnownOpaqueKind::PropertyValue)
+        .map(|region| region.path.as_str())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        ["/exports/1/properties/Arr", "/exports/1/properties/Arr[1]"],
+        "{:#?}",
+        analysis.known_opaque
+    );
+    assert_eq!(analysis.coverage.known_opaque_regions, 2);
+    assert_eq!(analysis.coverage.opaque_value_bytes, 8);
+}
 /// `URigVMLink::Serialize` writes two FStrings and never a tagged block. The link
 /// decoder owns that export; the tagged-property decoder must not run on it
 /// afterwards and report the FStrings as a payload that "does not start with a

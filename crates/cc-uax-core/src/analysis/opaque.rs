@@ -9,7 +9,7 @@ use crate::decode::{
     DecodeReport, DecodedExport, is_niagara_compiled_class, is_script_bytecode_class,
 };
 use crate::model::{KnownOpaque, KnownOpaqueKind, OpaqueByteRange};
-use crate::property::PropertyParseStatus;
+use crate::property::{PropertyParseStatus, property_path_segment};
 use crate::structured_value::Value;
 use std::collections::BTreeSet;
 
@@ -123,7 +123,10 @@ pub(super) fn collect_known_opaque(
                 for property in properties {
                     collect_opaque_value(
                         &property.value,
-                        &format!("{export_path}/properties/{}", property.name),
+                        &format!(
+                            "{export_path}/properties/{}",
+                            property_path_segment(&property.name, property.array_index)
+                        ),
                         Some(&property.type_str),
                         KnownOpaqueKind::PropertyValue,
                         &mut opaque,
@@ -180,9 +183,14 @@ pub(super) fn collect_opaque_value(
                     ) else {
                         continue;
                     };
+                    let array_index = entry
+                        .get("array_index")
+                        .and_then(Value::as_i64)
+                        .and_then(|index| i32::try_from(index).ok())
+                        .unwrap_or(0);
                     collect_opaque_value(
                         value,
-                        &format!("{path}/{name}"),
+                        &format!("{path}/{}", property_path_segment(name, array_index)),
                         entry.get("type").and_then(Value::as_str).or(type_name),
                         kind,
                         output,
