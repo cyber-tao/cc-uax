@@ -2,6 +2,7 @@
 import copy
 import json
 import os
+import sys
 import tempfile
 import unittest
 
@@ -130,6 +131,30 @@ class MeasureReportTests(unittest.TestCase):
         keys = list(measure())
         self.assertEqual(keys[:4], ["exit_code", "status", "seconds", "report_bytes"])
         self.assertEqual(keys[-2:], ["bytes_read", "bytes_total"])
+
+    def test_new_fields_are_absent_tolerant(self):
+        result = measure()
+        self.assertIsNone(result["peak_memory_bytes"])
+        self.assertEqual(result["isolated_assets"], 0)
+        self.assertEqual(result["editor_only_reachable"], 0)
+        self.assertEqual(result["engine_releases"], {})
+        self.assertEqual(result["engine_release_unknown"], 0)
+
+    def test_new_fields_are_read(self):
+        report = sparse_report()
+        report["reachability"] = {
+            "isolated_project_assets": ["/A", {"@elided": 4}],
+            "editor_only_reachable": ["/B"],
+        }
+        report["analysis"]["engine_releases"] = {"4.27": 2, "5.7": 3}
+        report["analysis"]["engine_release_unknown"] = 6
+        result = harness.measure_report(report, 0, 1.0, 10, 2048)
+
+        self.assertEqual(result["peak_memory_bytes"], 2048)
+        self.assertEqual(result["isolated_assets"], 5)
+        self.assertEqual(result["editor_only_reachable"], 1)
+        self.assertEqual(result["engine_releases"], {"4.27": 2, "5.7": 3})
+        self.assertEqual(result["engine_release_unknown"], 6)
 
     def test_missing_required_field_is_named(self):
         report = sparse_report()
@@ -281,10 +306,122 @@ class BaselineTests(unittest.TestCase):
             ["UE4-format packages analysed fell: 1 -> 0"],
         )
 
+    def test_engine_release_coverage_falls(self):
+        self.baseline["engine_releases"] = {"5.7": 4, "5.8": 2}
+        self.result["engine_releases"] = {"5.7": 5, "5.8": 1}
+        self.assertEqual(
+            self.compare(), ["engine release 5.8 coverage fell: 2 -> 1 package(s)"]
+        )
+        self.result["engine_releases"] = {"5.7": 4}
+        self.assertEqual(
+            self.compare(), ["engine release 5.8 coverage fell: 2 -> 0 package(s)"]
+        )
+
+    def test_baseline_without_engine_releases_is_ignored(self):
+        self.baseline.pop("engine_releases", None)
+        self.result["engine_releases"] = {}
+        self.assertEqual(self.compare(), [])
+
     def test_missing_required_baseline_key_raises(self):
         del self.baseline["mounts"]
         with self.assertRaises(KeyError):
             self.compare()
+
+
+class PerformanceWarningTests(unittest.TestCase):
+    GIB = 2**30
+
+    def warnings(self, result, baseline):
+        return harness.performance_warnings(result, baseline)
+
+    def test_within_the_threshold_is_quiet(self):
+        self.assertEqual(
+            self.warnings(
+                {"seconds": 12.5, "peak_memory_bytes": 5 * self.GIB},
+                {"seconds": 10.0, "peak_memory_bytes": 4 * self.GIB},
+            ),
+            [],
+        )
+
+    def test_time_and_memory_above_the_threshold_warn_with_ratio(self):
+        found = self.warnings(
+            {"seconds": 20.0, "peak_memory_bytes": 8 * self.GIB},
+            {"seconds": 10.0, "peak_memory_bytes": 4 * self.GIB},
+        )
+        self.assertEqual(
+            found,
+            [
+                "scan time 10.0s -> 20.0s (x2.00)",
+                "peak memory 4.00 GB -> 8.00 GB (x2.00)",
+            ],
+        )
+
+    def test_missing_values_are_ignored(self):
+        self.assertEqual(
+            self.warnings(
+                {"seconds": 99.0, "peak_memory_bytes": None},
+                {"seconds": 10.0, "peak_memory_bytes": 1},
+            )[1:],
+            [],
+        )
+        self.assertEqual(self.warnings({"seconds": 50.0}, {"seconds": 10.0}), [
+            "scan time 10.0s -> 50.0s (x5.00)"
+        ])
+        self.assertEqual(
+            self.warnings({"peak_memory_bytes": 9 * self.GIB}, {"seconds": 10.0}), []
+        )
+
+    def test_short_baseline_runs_are_ignored(self):
+        self.assertEqual(self.warnings({"seconds": 40.0}, {"seconds": 4.9}), [])
+
+
+class ReportDifferenceTests(unittest.TestCase):
+    def test_equal_reports_have_no_difference(self):
+        report = {"status": "ok", "stats": {"cache_hits": 0}, "a": [1, {"b": 2}]}
+        self.assertIsNone(harness.first_report_difference(report, copy.deepcopy(report)))
+
+    def test_top_level_stats_is_ignored(self):
+        cold = {"stats": {"cache_misses": 3}, "a": 1}
+        warm = {"stats": {"cache_misses": 0}, "a": 1}
+        self.assertIsNone(harness.first_report_difference(cold, warm))
+
+    def test_nested_difference_names_its_path(self):
+        cold = {"a": [{"x": 1}, {"y": {"z": 1}}]}
+        warm = {"a": [{"x": 1}, {"y": {"z": 2}}]}
+        self.assertEqual(harness.first_report_difference(cold, warm), "$.a[1].y.z")
+
+    def test_missing_keys_and_lengths_are_named(self):
+        self.assertEqual(
+            harness.first_report_difference({"a": 1}, {"a": 1, "b": 2}),
+            "$.b (only in the warm report)",
+        )
+        self.assertEqual(
+            harness.first_report_difference({"a": [1, 2]}, {"a": [1]}),
+            "$.a (length 2 != 1)",
+        )
+
+    def test_a_nested_stats_key_is_not_ignored(self):
+        self.assertEqual(
+            harness.first_report_difference(
+                {"x": {"stats": 1}}, {"x": {"stats": 2}}
+            ),
+            "$.x.stats",
+        )
+
+
+class RunMeasuredTests(unittest.TestCase):
+    def test_reports_exit_code_time_and_optional_memory(self):
+        code, seconds, peak = harness.run_measured([sys.executable, "-c", "pass"])
+
+        self.assertEqual(code, 0)
+        self.assertGreaterEqual(seconds, 0.0)
+        self.assertTrue(peak is None or isinstance(peak, int))
+
+    def test_nonzero_exit_code_is_returned(self):
+        code, _, _ = harness.run_measured(
+            [sys.executable, "-c", "import sys; sys.exit(3)"]
+        )
+        self.assertEqual(code, 3)
 
 
 class CorpusNameTests(unittest.TestCase):

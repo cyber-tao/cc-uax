@@ -5,14 +5,20 @@ Scans real UE projects with a release build of cc-uax and records the numbers th
 ordinary workspace tests cannot cover: exit code, report status, scan accounting,
 unsupported-package counts, opaque-region totals and their attribution, byte
 conservation, whether every partial asset explains itself, the mount count, the
-FileVersionUE5 and FileVersionUE4 distributions the scan actually covered, and rendered report size.
+FileVersionUE5 and FileVersionUE4 distributions the scan actually covered, the engine
+releases that saved the scanned packages, rendered report size, wall time and peak
+memory.
 
 The version distribution is read from the report rather than by walking Content,
 so it reflects exactly what was scanned, including auto-mounted plugin roots.
 
-Reports are rendered with --max-output-bytes: the harness only reads aggregate
-numbers. The top-level skeleton that budgeting always preserves is exactly what is
-measured here.
+Reports are rendered in full, without --max-output-bytes: a budgeted report depends
+on the size of its own `stats`, which differs between a cold and a warm run, so
+only complete reports can be compared for equality.
+
+Each scan runs cold against a fresh cache file and then again warm: the warm report
+must equal the cold one everywhere except the top-level `stats`. Wall time and peak
+memory are recorded and compared against the baseline as warnings only.
 
 The first run writes a baseline. Later runs compare against it and fail on any
 regression, so a decoder change that silently loses evidence or reclassifies
@@ -25,12 +31,13 @@ OS temp dir. Nothing corpus-specific is written into the repository.
 
 Usage:
     python tools/corpus_acceptance.py PROJECT [PROJECT ...] [--output-dir DIR]
-                                      [--update-baseline]
+                                      [--update-baseline] [--no-warm-check]
 
 PROJECT is a UE project root, a .uproject file, or a Content directory.
 --output-dir is where reports and the baseline are written (default
 <temp>/cc-uax-corpus). --update-baseline overwrites the baseline with this run's
-numbers instead of comparing against it.
+numbers instead of comparing against it. --no-warm-check skips the second, warm-cache
+run of each corpus.
 
 Examples:
     python tools/corpus_acceptance.py D:/Work/StackOBot D:/Work/Vehicle_58
@@ -53,13 +60,11 @@ from typing import Any, Dict, List, Optional, Sequence
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# The harness reads aggregate numbers only, so it renders with a budget: the
-# top-level skeleton (status, stats, analysis, coverage) is always preserved while
-# the per-asset inventory is elided.
-#
-# The per-asset reconciliation is not lost: the report publishes the grouped opaque
-# totals and the unexplained-partial count in `analysis`.
-METRICS_BUDGET_BYTES = 1000000
+# A time or memory figure this much above the baseline is worth a warning. Both
+# depend on the machine, so they never fail a run.
+PERFORMANCE_RATIO = 1.25
+# Below this a baseline run is too short for a ratio to mean anything.
+PERFORMANCE_MIN_SECONDS = 5.0
 
 ELIDED = "@elided"
 STATUS_RANK = {"complete": 0, "partial": 1, "unsupported": 2}
@@ -74,8 +79,10 @@ def _is_elided(item: Any) -> bool:
 
 
 def count_json_array(value: Any) -> int:
-    """A budgeted array keeps its leading entries followed by an `{"@elided": N}`
-    marker, so a raw element count understates the real total.
+    """An array from a budgeted report (the harness itself renders in full, but a
+    report file rendered with --max-output-bytes can still be measured) keeps its
+    leading entries followed by an `{"@elided": N}` marker, so a raw element count
+    understates the real total.
 
     Reports are sparse, so an absent section arrives here as `None`; that counts
     as zero.
@@ -125,7 +132,11 @@ def _section(mapping: Any, key: str) -> Any:
 
 
 def measure_report(
-    report: Dict[str, Any], exit_code: int, seconds: float, report_bytes: int
+    report: Dict[str, Any],
+    exit_code: int,
+    seconds: float,
+    report_bytes: int,
+    peak_memory_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
     analysis = report.get("analysis")
     stats = report.get("stats")
@@ -152,6 +163,8 @@ def measure_report(
     evidence = _section(analysis, "reference_evidence")
     unreachable = _section(reachability, "unreachable_project_assets")
     value_only_reachable = _section(reachability, "value_reference_only_reachable")
+    isolated = _section(reachability, "isolated_project_assets")
+    editor_only_reachable = _section(reachability, "editor_only_reachable")
 
     # The version distribution comes from the report, so it covers exactly what was
     # scanned -- including auto-mounted plugin content, which a Content-directory
@@ -177,6 +190,7 @@ def measure_report(
         "status": status,
         "seconds": round(seconds, 1),
         "report_bytes": report_bytes,
+        "peak_memory_bytes": peak_memory_bytes,
         "discovered": _require(stats, "discovered", "stats"),
         "indexed": _require(stats, "indexed", "stats"),
         "failed": _require(stats, "failed", "stats"),
@@ -216,11 +230,15 @@ def measure_report(
         ),
         "unreachable_assets": count_json_array(unreachable),
         "value_only_reachable": count_json_array(value_only_reachable),
+        "isolated_assets": count_json_array(isolated),
+        "editor_only_reachable": count_json_array(editor_only_reachable),
         "reachability_sets_complete": sets_complete,
         "reachability_overlap": overlap,
         "file_version_ue5": versions,
         "file_version_ue4": ue4_versions,
         "ue4_packages": ue4_packages,
+        "engine_releases": dict(analysis.get("engine_releases") or {}),
+        "engine_release_unknown": analysis.get("engine_release_unknown") or 0,
         "bytes_read": _number(stats, "bytes_read"),
         "bytes_total": _number(coverage, "bytes_total"),
     }
@@ -417,7 +435,81 @@ def compare_with_baseline(result: Dict[str, Any], baseline: Dict[str, Any]) -> L
                 "FileVersionUE5 %s coverage fell: %s -> %s package(s)"
                 % (version, before_count, now)
             )
+    # The saving release is what tells 5.7 from 5.8 and 5.2 from 5.3, which the
+    # file versions cannot; one dropping out of the scan is lost coverage.
+    if "engine_releases" in baseline:
+        for release, before_count in baseline["engine_releases"].items():
+            now = (result.get("engine_releases") or {}).get(release, 0)
+            if now < before_count:
+                problems.append(
+                    "engine release %s coverage fell: %s -> %s package(s)"
+                    % (release, before_count, now)
+                )
     return problems
+
+
+def performance_warnings(result: Dict[str, Any], baseline: Dict[str, Any]) -> List[str]:
+    """Time and peak memory against the baseline. Both depend on the machine, so
+    these are reported and never fail a run."""
+    warnings: List[str] = []
+    old_seconds = baseline.get("seconds")
+    new_seconds = result.get("seconds")
+    if (
+        old_seconds is not None
+        and new_seconds is not None
+        and old_seconds >= PERFORMANCE_MIN_SECONDS
+        and new_seconds > PERFORMANCE_RATIO * old_seconds
+    ):
+        warnings.append(
+            "scan time %ss -> %ss (x%.2f)"
+            % (old_seconds, new_seconds, new_seconds / old_seconds)
+        )
+    old_memory = baseline.get("peak_memory_bytes")
+    new_memory = result.get("peak_memory_bytes")
+    if (
+        old_memory
+        and new_memory is not None
+        and new_memory > PERFORMANCE_RATIO * old_memory
+    ):
+        warnings.append(
+            "peak memory %.2f GB -> %.2f GB (x%.2f)"
+            % (old_memory / 2**30, new_memory / 2**30, new_memory / old_memory)
+        )
+    return warnings
+
+
+def first_report_difference(cold: Any, warm: Any) -> Optional[str]:
+    """JSON path of the first difference between a cold and a warm report, ignoring
+    the top-level `stats` object (cache hits, misses and bytes read differ by
+    design), or None when they are equal."""
+    cold = {key: value for key, value in cold.items() if key != "stats"}
+    warm = {key: value for key, value in warm.items() if key != "stats"}
+    return _first_difference(cold, warm, "$")
+
+
+def _first_difference(cold: Any, warm: Any, path: str) -> Optional[str]:
+    if isinstance(cold, dict) and isinstance(warm, dict):
+        for key in sorted(set(cold) | set(warm)):
+            child = "%s.%s" % (path, key)
+            if key not in warm:
+                return "%s (only in the cold report)" % child
+            if key not in cold:
+                return "%s (only in the warm report)" % child
+            found = _first_difference(cold[key], warm[key], child)
+            if found is not None:
+                return found
+        return None
+    if isinstance(cold, list) and isinstance(warm, list):
+        for index, (left, right) in enumerate(zip(cold, warm)):
+            found = _first_difference(left, right, "%s[%d]" % (path, index))
+            if found is not None:
+                return found
+        if len(cold) != len(warm):
+            return "%s (length %d != %d)" % (path, len(cold), len(warm))
+        return None
+    if cold != warm or type(cold) is not type(warm):
+        return path
+    return None
 
 
 def _split_path(path: str):
@@ -477,36 +569,143 @@ def build_release_binary() -> str:
     return path
 
 
-def measure_project(binary: str, target: str, report_path: str) -> Dict[str, Any]:
-    started = time.monotonic()
-    # Exit code 2 is an expected outcome (a hard scan failure still writes a
-    # report), so only the invariant judges the exit code.
-    sys.stdout.flush()
-    exit_code = subprocess.call(
-        [
-            binary,
-            "project",
-            target,
-            "--no-cache",
-            "--compact",
-            "--max-output-bytes",
-            str(METRICS_BUDGET_BYTES),
-            "--output",
-            report_path,
-        ]
-    )
-    seconds = time.monotonic() - started
+def _windows_peak_working_set(proc: "subprocess.Popen[Any]") -> Optional[int]:
+    """`PeakWorkingSetSize` of an exited child, read from its still-open handle."""
+    try:
+        import ctypes
+        from ctypes import wintypes
 
-    if not os.path.exists(report_path):
+        names = (
+            "PeakWorkingSetSize",
+            "WorkingSetSize",
+            "QuotaPeakPagedPoolUsage",
+            "QuotaPagedPoolUsage",
+            "QuotaPeakNonPagedPoolUsage",
+            "QuotaNonPagedPoolUsage",
+            "PagefileUsage",
+            "PeakPagefileUsage",
+        )
+
+        class ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                (name, ctypes.c_size_t) for name in names
+            ]
+
+        counters = ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        read = ctypes.WinDLL("kernel32").K32GetProcessMemoryInfo
+        read.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(ProcessMemoryCounters),
+            wintypes.DWORD,
+        ]
+        read.restype = wintypes.BOOL
+        if not read(int(proc._handle), ctypes.byref(counters), counters.cb):  # type: ignore[attr-defined]
+            return None
+        return int(counters.PeakWorkingSetSize)
+    except Exception:
+        return None
+
+
+def run_measured(command: Sequence[str]) -> "tuple[int, float, Optional[int]]":
+    """Runs `command` and returns its exit code, wall time and peak resident memory
+    in bytes. The memory is None wherever the platform cannot say; that is never an
+    error."""
+    sys.stdout.flush()
+    started = time.monotonic()
+    proc = subprocess.Popen(list(command))
+    peak: Optional[int] = None
+    if os.name == "nt":
+        proc.wait()
+        seconds = time.monotonic() - started
+        peak = _windows_peak_working_set(proc)
+        return proc.returncode, seconds, peak
+    try:
+        _, status, usage = os.wait4(proc.pid, 0)
+        proc.returncode = os.waitstatus_to_exitcode(status)
+        # Linux reports KiB, macOS bytes.
+        peak = int(usage.ru_maxrss) * (1 if sys.platform == "darwin" else 1024)
+    except Exception:
+        proc.wait()
+    return proc.returncode, time.monotonic() - started, peak
+
+
+def _remove_cache(cache_path: str) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        try:
+            os.remove(cache_path + suffix)
+        except FileNotFoundError:
+            pass
+
+
+def _project_command(
+    binary: str, target: str, cache_path: str, report_path: str
+) -> List[str]:
+    return [
+        binary,
+        "project",
+        target,
+        "--cache-file",
+        cache_path,
+        "--compact",
+        "--output",
+        report_path,
+    ]
+
+
+def _read_report(path: str, target: str, exit_code: int) -> Dict[str, Any]:
+    if not os.path.exists(path):
         raise HarnessError(
             "no report was written for %s (exit code %d)" % (target, exit_code)
         )
-    with open(report_path, "r", encoding="utf-8-sig") as handle:
-        report = json.load(handle)
+    with open(path, "r", encoding="utf-8-sig") as handle:
+        return json.load(handle)
+
+
+def measure_project(
+    binary: str,
+    target: str,
+    report_path: str,
+    cache_path: str,
+    warm_report_path: Optional[str],
+) -> "tuple[Dict[str, Any], List[str]]":
+    """Scans `target` cold into a fresh cache file and, unless `warm_report_path`
+    is None, again warm. Returns the measurement and the warm-check problems."""
+    _remove_cache(cache_path)
+    # Exit code 2 is an expected outcome (a hard scan failure still writes a
+    # report), so only the invariant judges the exit code.
+    exit_code, seconds, peak = run_measured(
+        _project_command(binary, target, cache_path, report_path)
+    )
+    report = _read_report(report_path, target, exit_code)
     try:
-        return measure_report(report, exit_code, seconds, os.path.getsize(report_path))
+        result = measure_report(
+            report, exit_code, seconds, os.path.getsize(report_path), peak
+        )
     except HarnessError as error:
         raise HarnessError("%s (target %s)" % (error, target))
+
+    problems: List[str] = []
+    if warm_report_path is not None:
+        warm_exit, _, _ = run_measured(
+            _project_command(binary, target, cache_path, warm_report_path)
+        )
+        warm = _read_report(warm_report_path, target, warm_exit)
+        if warm_exit != exit_code:
+            problems.append(
+                "warm-cache exit code %s differs from the cold one %s"
+                % (warm_exit, exit_code)
+            )
+        difference = first_report_difference(report, warm)
+        if difference is not None:
+            problems.append(
+                "warm-cache report differs from the cold one at %s" % difference
+            )
+        misses = _number(warm.get("stats"), "cache_misses")
+        if misses != 0:
+            problems.append("warm-cache run had %s cache miss(es), expected 0" % misses)
+    _remove_cache(cache_path)
+    return result, problems
 
 
 def _sorted_distribution(distribution: Dict[str, Any]) -> str:
@@ -559,6 +758,24 @@ def print_summary(name: str, result: Dict[str, Any]) -> None:
             result["bytes_total"],
         )
     )
+    peak = result.get("peak_memory_bytes")
+    releases = result["engine_releases"]
+    print(
+        "  peak=%s GB  isolated=%s  editor_only_reachable=%s  engine releases: %s  "
+        "unknown=%s"
+        % (
+            "n/a" if peak is None else "%.2f" % (peak / 2**30),
+            result["isolated_assets"],
+            result["editor_only_reachable"],
+            ", ".join(
+                "%s=%s" % (key, releases[key])
+                for key in sorted(
+                    releases, key=lambda release: tuple(int(p) for p in release.split("."))
+                )
+            ),
+            result["engine_release_unknown"],
+        )
+    )
 
 
 def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
@@ -581,6 +798,11 @@ def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
         action="store_true",
         help="overwrite the baseline with this run's numbers instead of comparing",
     )
+    parser.add_argument(
+        "--no-warm-check",
+        action="store_true",
+        help="skip the second, warm-cache run that must reproduce the cold report",
+    )
     return parser.parse_args(argv)
 
 
@@ -593,20 +815,29 @@ def run(args: argparse.Namespace) -> int:
     print("")
 
     results: Dict[str, Dict[str, Any]] = {}
+    warm_problems: Dict[str, List[str]] = {}
     for target in args.project:
         if not os.path.exists(target):
             raise HarnessError("corpus not found: %s" % target)
         name = corpus_name(target, results)
         report_path = os.path.join(args.output_dir, "%s.json" % name)
+        cache_path = os.path.join(args.output_dir, "%s.cache.sqlite" % name)
+        warm_path = (
+            None
+            if args.no_warm_check
+            else os.path.join(args.output_dir, "%s.warm.json" % name)
+        )
         print("scanning %s ..." % name)
-        result = measure_project(binary, target, report_path)
+        result, warm_problems[name] = measure_project(
+            binary, target, report_path, cache_path, warm_path
+        )
         results[name] = result
         print_summary(name, result)
 
     print("")
     ok = True
     for name, result in results.items():
-        problems = check_invariants(result)
+        problems = check_invariants(result) + warm_problems[name]
         for problem in problems:
             print("  INVARIANT  %s : %s" % (name, problem))
         if problems:
@@ -637,6 +868,8 @@ def run(args: argparse.Namespace) -> int:
             print("  REGRESSION %s : %s" % (name, problem))
         if problems:
             ok = False
+        for warning in performance_warnings(result, baseline[name]):
+            print("  PERF       %s : %s" % (name, warning))
 
     if not ok:
         print("")
