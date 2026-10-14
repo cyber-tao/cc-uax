@@ -312,7 +312,7 @@ fn a_pin_list_entry_that_is_not_a_pin_object_makes_the_node_incomplete() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "deprecated_pin_unresolved")
+        .find(|diagnostic| diagnostic.code.as_str() == "deprecated_pin_unresolved")
         .unwrap_or_else(|| panic!("{:#?}", analysis.diagnostics));
     assert_eq!(diagnostic.path, "/exports/3/pins");
     assert_eq!(graph.nodes[0].pins.len(), 1, "the resolved pins are kept");

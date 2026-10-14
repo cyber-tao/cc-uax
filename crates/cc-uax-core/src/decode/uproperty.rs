@@ -14,7 +14,7 @@
 //! A class that is not in the table fails the decode rather than being guessed.
 
 use super::DecodedExport;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::package::Package;
 use crate::reader::Reader;
 use crate::script::ScriptStructContext;
@@ -215,7 +215,7 @@ pub(super) fn assemble_property_chains(
 
 fn chain_break(path: &str, index: i32, known: bool) -> Diagnostic {
     Diagnostic::warning(
-        "field_chain_broken",
+        DiagnosticCode::FieldChainBroken,
         path,
         if known {
             format!("the UField::Next chain loops back to export {index}")
@@ -248,7 +248,7 @@ fn build_field(
             Some(inner_field) => field.inner.push(inner_field),
             None => diagnostics.push(
                 Diagnostic::warning(
-                    "uproperty_inner_unresolved",
+                    DiagnosticCode::UpropertyInnerUnresolved,
                     path,
                     format!(
                         "inner property export {inner} of `{}` did not decode as a property",

@@ -146,7 +146,7 @@ fn a_legacy_map_without_an_inner_struct_name_is_its_own_limitation() {
         parse
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_tag_missing_inner_struct_name"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_tag_missing_inner_struct_name"),
         "{:#?}",
         parse.diagnostics
     );
@@ -154,7 +154,7 @@ fn a_legacy_map_without_an_inner_struct_name_is_its_own_limitation() {
         !parse
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_fallback"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback"),
         "{:#?}",
         parse.diagnostics
     );
@@ -296,7 +296,8 @@ fn a_scoped_declaration_resolves_only_under_its_owner() {
             parse
                 .diagnostics
                 .iter()
-                .any(|diagnostic| diagnostic.code == "property_tag_missing_inner_struct_name"),
+                .any(|diagnostic| diagnostic.code.as_str()
+                    == "property_tag_missing_inner_struct_name"),
             "{:#?}",
             parse.diagnostics
         );
@@ -743,7 +744,7 @@ fn a_truncated_inner_array_tag_falls_back_without_desyncing() {
         parse
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_fallback"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback"),
         "{:#?}",
         parse.diagnostics
     );
@@ -893,7 +894,7 @@ fn unavailable_soft_object_path_table_does_not_fall_back_to_inline() {
     let diagnostic = parse
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "property_value_fallback")
+        .find(|diagnostic| diagnostic.code.as_str() == "property_value_fallback")
         .unwrap_or_else(|| panic!("expected a fallback diagnostic: {:#?}", parse.diagnostics));
     assert!(
         diagnostic.message.contains("soft object path list"),
@@ -1338,7 +1339,7 @@ fn legacy_byte_map_that_neither_width_fills_falls_back_naming_the_container() {
         parse
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_fallback"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback"),
         "{:#?}",
         parse.diagnostics
     );
@@ -1377,7 +1378,7 @@ fn complete_type_name_byte_array_is_read_as_bytes_without_probing() {
         parse
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_fallback"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback"),
         "{:#?}",
         parse.diagnostics
     );

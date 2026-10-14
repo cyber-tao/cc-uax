@@ -9,7 +9,7 @@
 
 use super::DecodedExport;
 use super::pins::is_graph_node_class;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::package::Package;
 use crate::pin::{
     CONTAINER_TYPE_ARRAY, CONTAINER_TYPE_MAP, CONTAINER_TYPE_NONE, CONTAINER_TYPE_SET, Pin,
@@ -91,13 +91,17 @@ pub(super) fn assemble_deprecated_pins(
                 };
                 incomplete = true;
                 diagnostics.push(
-                    Diagnostic::warning("deprecated_pin_unresolved", &path, failure.clone())
-                        .with_context(json!({
-                            "node": node_index,
-                            "pin_index": position,
-                            "pin_export": target,
-                            "reason": failure,
-                        })),
+                    Diagnostic::warning(
+                        DiagnosticCode::DeprecatedPinUnresolved,
+                        &path,
+                        failure.clone(),
+                    )
+                    .with_context(json!({
+                        "node": node_index,
+                        "pin_index": position,
+                        "pin_export": target,
+                        "reason": failure,
+                    })),
                 );
             }
         }

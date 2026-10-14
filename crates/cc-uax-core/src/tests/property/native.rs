@@ -300,7 +300,7 @@ fn utf8_and_ansi_string_properties_decode_and_reject_negative_lengths() {
         parsed
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_fallback"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback"),
         "{:#?}",
         parsed.diagnostics
     );
@@ -1804,7 +1804,7 @@ fn native_struct_instanced_struct_truncation_falls_back() {
         parsed
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_fallback")
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback")
     );
 }
 
@@ -2266,7 +2266,7 @@ fn native_struct_pcg_point_truncation_falls_back() {
         parsed
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_fallback")
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback")
     );
 }
 
@@ -4337,7 +4337,7 @@ fn legacy_event_tracks_decode_only_under_the_chaos_cache_class() {
         other
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_incomplete"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_incomplete"),
         "{:#?}",
         other.diagnostics
     );

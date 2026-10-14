@@ -9,6 +9,7 @@ mod state_tree;
 mod typed;
 
 use crate::decode::DecodeOptions;
+use crate::diagnostic::DiagnosticCode;
 use crate::model::*;
 use crate::package::Package;
 use crate::references::build_reference_evidence;
@@ -157,9 +158,9 @@ fn analyze_package_of_file(
     // Overridable serialization means the tagged-property layout was not decoded
     // faithfully, so the capability cannot claim completeness even if every
     // export otherwise parsed.
-    let overridable_serialization = diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "overridable_serialization_unsupported");
+    let overridable_serialization = diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == DiagnosticCode::OverridableSerializationUnsupported.as_str()
+    });
     // A property value the decoder kept only as bytes is missing evidence the
     // capability was asked for, whichever export it sits in. Counting it here is
     // the same rule PCG and StateTree already apply to their PropertyBag gaps.
@@ -172,7 +173,7 @@ fn analyze_package_of_file(
     // bytes of a window went unread. Nested ones are re-rooted into `diagnostics`.
     let incomplete_property_values = diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "property_value_incomplete")
+        .filter(|diagnostic| diagnostic.code == DiagnosticCode::PropertyValueIncomplete.as_str())
         .count();
     let property_partial = property_coverage.is_partial()
         || overridable_serialization

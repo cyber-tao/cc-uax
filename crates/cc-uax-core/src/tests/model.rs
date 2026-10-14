@@ -1,4 +1,5 @@
 use crate::collect_package_references;
+use crate::diagnostic::DiagnosticCode;
 use crate::name::NameMap;
 use crate::object::PackageIndex;
 use crate::property::TypeName;
@@ -88,7 +89,7 @@ fn typename_display_nested() {
 #[test]
 fn diagnostic_json_shape_is_stable() {
     let diagnostic = Diagnostic::warning(
-        "property_value_fallback",
+        DiagnosticCode::PropertyValueFallback,
         "/exports/2/properties/Health",
         "decoded property value using fallback bytes",
     )
@@ -109,7 +110,12 @@ fn diagnostic_json_shape_is_stable() {
     assert_eq!(json["offset"], 128);
     assert_eq!(json["context"]["preview"]["size"], 4);
 
-    let info = Diagnostic::new(Severity::Info, "note", "/", "message");
+    let info = Diagnostic::new(
+        Severity::Info,
+        DiagnosticCode::PropertyValueFallback,
+        "/",
+        "message",
+    );
     let info_json = serde_json_crate::to_value(&info).unwrap();
     assert_eq!(info_json["severity"], "info");
     assert!(info_json.get("offset").is_none());
@@ -133,4 +139,25 @@ fn package_references_partition() {
     assert_eq!(assets, vec!["/Game/Audio/SC_Test", "/Game/Foo/BP_Bar"]);
 
     assert_eq!(scripts, vec!["/Script/CoreUObject", "/Script/Engine"]);
+}
+
+#[test]
+fn diagnostic_codes_are_unique_snake_case_and_serialize_as_their_string() {
+    let mut seen = std::collections::BTreeSet::new();
+    for code in DiagnosticCode::ALL {
+        let text = code.as_str();
+        assert!(!text.is_empty());
+        assert!(
+            text.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+            "{text} is not snake_case"
+        );
+        assert!(seen.insert(text), "{text} is declared twice");
+        assert_eq!(
+            serde_json_crate::to_string(&code).unwrap(),
+            format!("\"{text}\"")
+        );
+        let parsed: DiagnosticCode = serde_json_crate::from_str(&format!("\"{text}\"")).unwrap();
+        assert_eq!(parsed, code);
+    }
 }

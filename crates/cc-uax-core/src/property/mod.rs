@@ -3,7 +3,7 @@ mod tag;
 mod text;
 mod value;
 
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::name::NameMap;
 use crate::pin::PinSerCtx;
 use crate::reader::Reader;
@@ -197,7 +197,7 @@ pub fn parse_object_properties_report(
                     entries: Vec::new(),
                     diagnostics: vec![
                         Diagnostic::warning(
-                            "property_control_byte_read_failed",
+                            DiagnosticCode::PropertyControlByteReadFailed,
                             path,
                             format!("failed to read object property control byte: {err:#}"),
                         )
@@ -214,7 +214,7 @@ pub fn parse_object_properties_report(
                     entries: Vec::new(),
                     diagnostics: vec![
                         Diagnostic::warning(
-                            "property_override_byte_read_failed",
+                            DiagnosticCode::PropertyOverrideByteReadFailed,
                             path,
                             format!("failed to read overridden property operation byte: {err:#}"),
                         )
@@ -229,7 +229,7 @@ pub fn parse_object_properties_report(
             // support. Declare it instead of silently decoding the wrong layout.
             control_diagnostics.push(
                 Diagnostic::warning(
-                    "overridable_serialization_unsupported",
+                    DiagnosticCode::OverridableSerializationUnsupported,
                     path,
                     "export uses overridable serialization; container layout is not decoded and tagged-property values may be unreliable",
                 )
@@ -307,7 +307,7 @@ fn parse_nested_report(
     let depth = ctx.nesting_depth.get();
     let parsed = if depth >= MAX_NESTED_BLOCK_DEPTH {
         let diagnostic = Diagnostic::warning(
-            "property_nesting_limit_exceeded",
+            DiagnosticCode::PropertyNestingLimitExceeded,
             path,
             format!(
                 "tagged blocks nest deeper than {MAX_NESTED_BLOCK_DEPTH} levels; the payload is retained opaque"

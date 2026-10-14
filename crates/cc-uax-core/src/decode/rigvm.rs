@@ -1,6 +1,6 @@
 use super::DecodedExport;
 use super::window::ExportSerialWindow;
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::reader::Reader;
 use crate::structured_value::json;
 
@@ -57,7 +57,7 @@ pub(super) fn decode_rigvm_link_for_export(
     if end < start {
         diagnostics.push(
             Diagnostic::error(
-                "rigvm_link_window_invalid",
+                DiagnosticCode::RigvmLinkWindowInvalid,
                 path,
                 format!("RigVM link window [{start}, {end}) is invalid"),
             )
@@ -71,7 +71,7 @@ pub(super) fn decode_rigvm_link_for_export(
         Err(_) => {
             diagnostics.push(
                 Diagnostic::error(
-                    "rigvm_link_window_too_large",
+                    DiagnosticCode::RigvmLinkWindowTooLarge,
                     path,
                     format!("RigVM link payload size {} does not fit usize", end - start),
                 )
@@ -88,7 +88,7 @@ pub(super) fn decode_rigvm_link_for_export(
         Err(err) => {
             diagnostics.push(
                 Diagnostic::error(
-                    "rigvm_link_payload_read_failed",
+                    DiagnosticCode::RigvmLinkPayloadReadFailed,
                     path,
                     format!("failed to read bounded RigVM link payload: {err:#}"),
                 )
@@ -133,7 +133,7 @@ pub(super) fn decode_rigvm_link_for_export(
     if payload_reader.remaining() > 0 {
         diagnostics.push(
             Diagnostic::warning(
-                "rigvm_link_trailing_bytes",
+                DiagnosticCode::RigvmLinkTrailingBytes,
                 path,
                 format!(
                     "{} byte(s) remain after the two URigVMLink FString fields",
@@ -159,7 +159,7 @@ fn record_link_decode_failure(
     // The link decoded nothing; the tail step classifies the whole window opaque.
     diagnostics.push(
         Diagnostic::error(
-            "rigvm_link_decode_failed",
+            DiagnosticCode::RigvmLinkDecodeFailed,
             format!("{export_path}/rigvm_link"),
             message,
         )
@@ -249,7 +249,7 @@ mod tests {
 
         assert!(export.rigvm_link.is_none());
         assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].code, "rigvm_link_decode_failed");
+        assert_eq!(diagnostics[0].code.as_str(), "rigvm_link_decode_failed");
         // The decoder leaves the window unaccounted; the export-tail step
         // classifies it opaque, so no decoded high-water mark is recorded.
         assert!(export.decoded_end.is_none());

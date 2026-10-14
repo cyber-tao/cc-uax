@@ -515,7 +515,7 @@ fn a_cdo_resolves_a_legacy_map_from_its_class_export_even_when_the_class_comes_l
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_tag_missing_inner_struct_name"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_tag_missing_inner_struct_name"),
         "{:#?}",
         analysis.diagnostics
     );
@@ -552,7 +552,7 @@ fn a_cdo_whose_class_is_imported_keeps_the_legacy_map_opaque() {
         analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_tag_missing_inner_struct_name"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_tag_missing_inner_struct_name"),
         "{:#?}",
         analysis.diagnostics
     );

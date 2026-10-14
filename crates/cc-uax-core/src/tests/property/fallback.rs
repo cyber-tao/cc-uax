@@ -102,7 +102,7 @@ fn property_value_fallback_reports_diagnostic_context() {
     let diag = report
         .diagnostics
         .iter()
-        .find(|diag| diag.code == "property_value_fallback")
+        .find(|diag| diag.code.as_str() == "property_value_fallback")
         .expect("fallback diagnostic should be emitted");
     assert_eq!(diag.path, "/exports/0/properties/Nums");
     assert_eq!(diag.offset, Some(value_start));
@@ -314,7 +314,7 @@ fn value_crossing_its_window_falls_back_through_the_read_limit() {
     let diag = report
         .diagnostics
         .iter()
-        .find(|diag| diag.code == "property_value_fallback")
+        .find(|diag| diag.code.as_str() == "property_value_fallback")
         .expect("fallback diagnostic should be emitted");
     assert_eq!(diag.path, "/properties/Location");
     assert_eq!(diag.offset, Some(value_start));
@@ -396,7 +396,7 @@ fn an_underconsumed_fixed_width_container_becomes_an_opaque_value() {
     let diagnostic = report
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "property_value_fallback")
+        .find(|diagnostic| diagnostic.code.as_str() == "property_value_fallback")
         .unwrap_or_else(|| panic!("{:#?}", report.diagnostics));
     assert!(
         diagnostic.message.contains("left 2 undecoded byte(s)")
@@ -408,7 +408,7 @@ fn an_underconsumed_fixed_width_container_becomes_an_opaque_value() {
         !report
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_incomplete")
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_incomplete")
     );
     assert_eq!(report.entries[1].name, "Count");
     assert_eq!(report.entries[1].value.as_i64(), Some(42));
@@ -433,7 +433,7 @@ fn an_underconsumed_variable_width_container_keeps_its_decoded_elements() {
         report
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_incomplete"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_incomplete"),
         "{:#?}",
         report.diagnostics
     );

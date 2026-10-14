@@ -233,7 +233,7 @@ fn nested_decode_failures_reach_the_report_and_its_status() {
     let nested = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "property_value_fallback")
+        .find(|diagnostic| diagnostic.code.as_str() == "property_value_fallback")
         .unwrap_or_else(|| panic!("nested fallback not reported: {:#?}", analysis.diagnostics));
     assert_eq!(nested.path, "/exports/1/properties/Outer/properties/Inner");
     assert_eq!(analysis.status, AnalysisStatus::Partial);
@@ -372,7 +372,7 @@ fn an_unrecognized_node_under_a_graph_is_reported() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "graph_node_class_unrecognized")
+        .find(|diagnostic| diagnostic.code.as_str() == "graph_node_class_unrecognized")
         .unwrap_or_else(|| panic!("{:#?}", analysis.diagnostics));
     assert_eq!(diagnostic.path, "/exports/2/pins");
     assert_eq!(analysis.status, AnalysisStatus::Partial);
@@ -993,7 +993,7 @@ fn overridable_serialization_is_declared_unsupported() {
         analysis
             .diagnostics
             .iter()
-            .any(|d| d.code == "overridable_serialization_unsupported")
+            .any(|d| d.code.as_str() == "overridable_serialization_unsupported")
     );
     let tagged = analysis
         .capabilities
@@ -1343,7 +1343,7 @@ fn an_incomplete_property_value_downgrades_the_tagged_properties_capability() {
         analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_incomplete"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_incomplete"),
         "{:#?}",
         analysis.diagnostics
     );

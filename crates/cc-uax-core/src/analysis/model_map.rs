@@ -250,7 +250,7 @@ pub(super) fn diagnostic_to_model(diagnostic: &Diagnostic) -> AnalysisDiagnostic
             Severity::Warning => DiagnosticSeverity::Warning,
             Severity::Info => DiagnosticSeverity::Info,
         },
-        code: diagnostic.code.clone(),
+        code: diagnostic.code.as_str().to_owned(),
         path: diagnostic.path.clone(),
         message: diagnostic.message.clone(),
         offset: diagnostic.offset,

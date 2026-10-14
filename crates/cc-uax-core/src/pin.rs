@@ -1,4 +1,4 @@
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::property::{
     BlockOwner, ParseCtx, PropertyParseStatus, parse_object_properties_report, parse_text,
 };
@@ -252,7 +252,7 @@ pub(crate) fn locate_legacy_pin_start(
         .map(|diagnostic| diagnostic.code.as_str())
         .collect();
     Err(Diagnostic::warning(
-        "legacy_pin_property_boundary_unavailable",
+        DiagnosticCode::LegacyPinPropertyBoundaryUnavailable,
         path,
         "legacy graph-node properties did not end in a usable None terminator; pin offset was not guessed",
     )
@@ -307,16 +307,18 @@ pub fn parse_node_pins_report(
         Ok((object_guid, pins)) if r.pos() <= end => Ok(PinParse { object_guid, pins }),
         Ok(_) => {
             let _ = r.seek(start);
-            Err(
-                Diagnostic::warning("pin_region_overrun", path, "pin parser overran pin region")
-                    .with_offset(start),
+            Err(Diagnostic::warning(
+                DiagnosticCode::PinRegionOverrun,
+                path,
+                "pin parser overran pin region",
             )
+            .with_offset(start))
         }
         Err(err) => {
             let failed_at = r.pos();
             let _ = r.seek(start);
             Err(Diagnostic::warning(
-                "pin_parse_failed",
+                DiagnosticCode::PinParseFailed,
                 path,
                 format!("pin parser failed: {err:#}"),
             )
@@ -374,7 +376,7 @@ pub(crate) fn parse_user_defined_pins_report(
         Ok(_) => {
             let _ = r.seek(start);
             Err(Diagnostic::warning(
-                "user_defined_pins_region_overrun",
+                DiagnosticCode::UserDefinedPinsRegionOverrun,
                 path,
                 "FUserPinInfo array overran the export serial region",
             )
@@ -384,7 +386,7 @@ pub(crate) fn parse_user_defined_pins_report(
             let failed_at = r.pos();
             let _ = r.seek(start);
             Err(Diagnostic::warning(
-                "user_defined_pins_parse_failed",
+                DiagnosticCode::UserDefinedPinsParseFailed,
                 path,
                 format!("failed to parse FUserPinInfo array: {error:#}"),
             )

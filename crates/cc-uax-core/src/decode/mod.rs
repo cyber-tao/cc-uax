@@ -10,7 +10,7 @@ mod window;
 
 pub(crate) use import_data::ImportSourceFile;
 
-use crate::diagnostic::{ByteRangePreview, Diagnostic};
+use crate::diagnostic::{ByteRangePreview, Diagnostic, DiagnosticCode};
 use crate::object::ObjectExport;
 use crate::package::Package;
 use crate::pin::{Pin, PinSerCtx, UserDefinedPin};
@@ -225,21 +225,21 @@ impl Package {
         let mut diagnostics = Vec::new();
         if let Some(err) = &self.soft_object_path_error {
             diagnostics.push(Diagnostic::warning(
-                "soft_object_path_table_error",
+                DiagnosticCode::SoftObjectPathTableError,
                 "/summary/soft_object_paths",
                 err.clone(),
             ));
         }
         if let Some(err) = &self.soft_package_reference_error {
             diagnostics.push(Diagnostic::warning(
-                "soft_package_reference_table_error",
+                DiagnosticCode::SoftPackageReferenceTableError,
                 "/summary/soft_package_references",
                 err.clone(),
             ));
         }
         if let Some(err) = &self.package_metadata_error {
             diagnostics.push(Diagnostic::warning(
-                "package_metadata_table_error",
+                DiagnosticCode::PackageMetadataTableError,
                 "/summary/metadata_offset",
                 err.clone(),
             ));
@@ -479,12 +479,16 @@ impl Package {
             Ok(w) => w,
             Err(err) => {
                 diagnostics.push(
-                    Diagnostic::error("serial_window_invalid", export_path.clone(), err)
-                        .with_context(json!({
-                            "export_index": pkg_index,
-                            "serial_offset": exp.serial_offset,
-                            "serial_size": exp.serial_size,
-                        })),
+                    Diagnostic::error(
+                        DiagnosticCode::SerialWindowInvalid,
+                        export_path.clone(),
+                        err,
+                    )
+                    .with_context(json!({
+                        "export_index": pkg_index,
+                        "serial_offset": exp.serial_offset,
+                        "serial_size": exp.serial_size,
+                    })),
                 );
                 // No valid window: the payload cannot be accounted for, so
                 // every declared byte is unclassified.
@@ -582,7 +586,7 @@ impl Package {
         {
             diagnostics.push(
                 Diagnostic::warning(
-                    "graph_node_class_unrecognized",
+                    DiagnosticCode::GraphNodeClassUnrecognized,
                     format!("{export_path}/pins"),
                     format!(
                         "{class_full} is owned by a graph and named like a node but is not a known UEdGraphNode class; its pins were not decoded"
@@ -709,7 +713,7 @@ fn account_export_tail(
                     if let Some(failure) = &code.failure {
                         diagnostics.push(
                             Diagnostic::warning(
-                                "script_bytecode_undecoded",
+                                DiagnosticCode::ScriptBytecodeUndecoded,
                                 export_path.to_string(),
                                 format!(
                                     "compiled script bytecode could not be disassembled: {failure}"
@@ -725,7 +729,7 @@ fn account_export_tail(
                         // mismatch here means an expression's in-memory width is
                         // wrong even though it consumed the right file bytes.
                         diagnostics.push(Diagnostic::warning(
-                            "script_bytecode_size_mismatch",
+                            DiagnosticCode::ScriptBytecodeSizeMismatch,
                             export_path.to_string(),
                             format!(
                                 "disassembly accounted for {} in-memory byte(s) but the struct declares {}",
@@ -743,7 +747,7 @@ fn account_export_tail(
             }
             Err(error) => {
                 diagnostics.push(Diagnostic::warning(
-                    "script_struct_undecoded",
+                    DiagnosticCode::ScriptStructUndecoded,
                     export_path.to_string(),
                     format!("{class_full} script serializer could not be decoded: {error:#}"),
                 ));
@@ -771,7 +775,7 @@ fn account_export_tail(
             }
             Err(error) => {
                 diagnostics.push(Diagnostic::warning(
-                    "uproperty_undecoded",
+                    DiagnosticCode::UpropertyUndecoded,
                     export_path.to_string(),
                     format!("{class_full} property block could not be decoded: {error:#}"),
                 ));
@@ -824,7 +828,7 @@ fn account_export_tail(
     if overlap > 0 {
         diagnostics.push(
             Diagnostic::warning(
-                "export_bytes_double_claimed",
+                DiagnosticCode::ExportBytesDoubleClaimed,
                 export_path.to_string(),
                 format!(
                     "{overlap} byte(s) were claimed by more than one decoder; the export's byte accounting is not trustworthy"

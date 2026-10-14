@@ -1,7 +1,7 @@
 use super::DecodedExport;
 use super::member::distill_member;
 use super::window::{ExportSerialWindow, preview_range};
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::model::{OpaqueByteRange, OpaqueReason, OpaqueValue};
 use crate::property::{
     BlockOwner, ParseCtx, PropertyParse, PropertyParseStatus, parse_object_properties_report,
@@ -53,7 +53,7 @@ pub(super) fn decode_properties_for_export(
     if status == PropertyParseStatus::NonTaggedPayload {
         diagnostics.push(
             Diagnostic::warning(
-                "export_payload_not_tagged",
+                DiagnosticCode::ExportPayloadNotTagged,
                 &prop_path,
                 format!(
                     "export payload does not start with a tagged property block; the declared range [{start}, {end}) is retained as opaque evidence"

@@ -801,7 +801,7 @@ fn interchange_node_class_is_native_only_below_the_script_range() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "export_payload_not_tagged")
+            .any(|diagnostic| diagnostic.code.as_str() == "export_payload_not_tagged")
     );
     assert_eq!(analysis.coverage.unattributed_tail_bytes, 0);
 }

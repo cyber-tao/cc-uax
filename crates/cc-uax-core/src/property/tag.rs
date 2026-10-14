@@ -3,7 +3,7 @@ use super::{
     BlockOwner, OVERRIDABLE_SERIALIZATION_BIT, PREVIEW_MAX, ParseCtx, PropertyEntry, PropertyParse,
     PropertyParseStatus, to_hex,
 };
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::model::{OpaqueByteRange, OpaqueReason, OpaqueValue};
 use crate::name::NameMap;
 use crate::reader::{RAW_NAME_BYTES, Reader};
@@ -171,11 +171,11 @@ fn is_fixed_width_container(ty: &TypeName) -> bool {
         .all(|param| FIXED_WIDTH_ELEMENTS.contains(&param.name.as_str()))
 }
 
-fn fallback_code(unnamed_inner_struct: bool) -> &'static str {
+fn fallback_code(unnamed_inner_struct: bool) -> DiagnosticCode {
     if unnamed_inner_struct {
-        "property_tag_missing_inner_struct_name"
+        DiagnosticCode::PropertyTagMissingInnerStructName
     } else {
-        "property_value_fallback"
+        DiagnosticCode::PropertyValueFallback
     }
 }
 
@@ -319,7 +319,7 @@ pub(crate) fn parse_properties_report(
             status = PropertyParseStatus::FailedAfterEntries;
             diagnostics.push(
                 Diagnostic::warning(
-                    "property_guard_limit_reached",
+                    DiagnosticCode::PropertyGuardLimitReached,
                     path,
                     "stopped after 1000000 properties; data may be corrupt",
                 )
@@ -337,7 +337,7 @@ pub(crate) fn parse_properties_report(
             } else {
                 diagnostics.push(
                     Diagnostic::warning(
-                        "property_tag_terminator_missing",
+                        DiagnosticCode::PropertyTagTerminatorMissing,
                         path,
                         "property list ended before a complete None tag could be read",
                     )
@@ -369,7 +369,7 @@ pub(crate) fn parse_properties_report(
                 status = PropertyParseStatus::FailedAfterEntries;
                 diagnostics.push(
                     Diagnostic::warning(
-                        "property_tag_parse_failed",
+                        DiagnosticCode::PropertyTagParseFailed,
                         prop_index_path,
                         format!("failed to parse property tag: {err:#}"),
                     )
@@ -394,7 +394,7 @@ pub(crate) fn parse_properties_report(
             status = PropertyParseStatus::FailedAfterEntries;
             diagnostics.push(
                 Diagnostic::warning(
-                    "property_negative_size",
+                    DiagnosticCode::PropertyNegativeSize,
                     prop_path,
                     format!("property '{}' has negative size {}", tag.name, tag.size),
                 )
@@ -413,7 +413,7 @@ pub(crate) fn parse_properties_report(
             status = PropertyParseStatus::FailedAfterEntries;
             diagnostics.push(
                 Diagnostic::warning(
-                    "property_value_overruns_window",
+                    DiagnosticCode::PropertyValueOverrunsWindow,
                     prop_path,
                     format!(
                         "property '{}' value range [{value_start}, {aligned}) exceeds end {end_limit}",
@@ -457,7 +457,7 @@ pub(crate) fn parse_properties_report(
                     );
                     diagnostics.push(
                         Diagnostic::warning(
-                            "property_value_fallback",
+                            DiagnosticCode::PropertyValueFallback,
                             prop_path.clone(),
                             message.clone(),
                         )
@@ -492,7 +492,7 @@ pub(crate) fn parse_properties_report(
                     let preview = r.read_bytes(preview_len).unwrap_or_default();
                     diagnostics.push(
                         Diagnostic::warning(
-                            "property_value_incomplete",
+                            DiagnosticCode::PropertyValueIncomplete,
                             prop_path.clone(),
                             format!(
                                 "decoded property '{}' as {} left {gap} undecoded byte(s): read to {consumed_to}, declared end {aligned}",

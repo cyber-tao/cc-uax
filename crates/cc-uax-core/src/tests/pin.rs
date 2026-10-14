@@ -374,7 +374,7 @@ fn node_pin_parse_failure_reports_diagnostic() {
     )
     .expect_err("invalid pin stream should report a diagnostic");
 
-    assert_eq!(err.code, "pin_parse_failed");
+    assert_eq!(err.code.as_str(), "pin_parse_failed");
     assert_eq!(err.path, "/exports/0/pins");
     assert!(err.message.contains("pin count out of range"));
     assert_eq!(err.offset, Some(8));
@@ -801,7 +801,10 @@ fn legacy_pin_boundary_is_not_guessed_without_none_terminator() {
     let diagnostic =
         locate_legacy_pin_start(&mut reader, data.len() as u64, &context, "/exports/0/pins")
             .expect_err("a property list without None must not produce a pin offset");
-    assert_eq!(diagnostic.code, "legacy_pin_property_boundary_unavailable");
+    assert_eq!(
+        diagnostic.code.as_str(),
+        "legacy_pin_property_boundary_unavailable"
+    );
     assert_eq!(reader.pos(), 0);
 }
 
@@ -946,7 +949,10 @@ fn dynamic_cast_pure_state_tail_is_version_gated_and_bounded() {
         "/exports/0/pins",
     )
     .expect_err("missing PureState must be explicit");
-    assert_eq!(diagnostic.code, "dynamic_cast_pure_state_truncated");
+    assert_eq!(
+        diagnostic.code.as_str(),
+        "dynamic_cast_pure_state_truncated"
+    );
 }
 
 #[test]

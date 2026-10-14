@@ -141,7 +141,7 @@ fn nested_struct_with_unparsable_payload_falls_back_instead_of_reporting_success
         parsed
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_fallback"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback"),
         "the fallback must say why: {:?}",
         parsed.diagnostics
     );
@@ -188,7 +188,7 @@ fn under_consumed_property_value_is_recorded_not_silently_dropped() {
     let diag = parsed
         .diagnostics
         .iter()
-        .find(|diag| diag.code == "property_value_incomplete")
+        .find(|diag| diag.code.as_str() == "property_value_incomplete")
         .expect("under-consumed value should be recorded, not silently dropped");
     assert_eq!(diag.path, "/exports/0/properties/Padded");
     assert_eq!(diag.offset, Some(value_start + 4));
@@ -273,7 +273,10 @@ fn failed_property_after_entries_reports_status_and_diagnostic() {
     assert_eq!(parsed.entries.len(), 1);
     assert_eq!(parsed.status, PropertyParseStatus::FailedAfterEntries);
     assert_eq!(parsed.diagnostics.len(), 1);
-    assert_eq!(parsed.diagnostics[0].code, "property_tag_parse_failed");
+    assert_eq!(
+        parsed.diagnostics[0].code.as_str(),
+        "property_tag_parse_failed"
+    );
 }
 
 #[test]
@@ -659,7 +662,7 @@ fn a_tag_header_crossing_the_window_end_does_not_read_past_it() {
         parse
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_tag_parse_failed"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_tag_parse_failed"),
         "{:#?}",
         parse.diagnostics
     );
@@ -714,7 +717,7 @@ fn a_value_overrunning_the_window_does_not_count_as_decoded() {
         parse
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_value_overruns_window"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_value_overruns_window"),
         "{:#?}",
         parse.diagnostics
     );
@@ -802,7 +805,7 @@ fn variable_length_values_are_bounded_by_the_declared_window_not_the_file() {
             parse
                 .diagnostics
                 .iter()
-                .any(|diagnostic| diagnostic.code == "property_value_fallback"),
+                .any(|diagnostic| diagnostic.code.as_str() == "property_value_fallback"),
             "{label}: {:#?}",
             parse.diagnostics
         );
@@ -883,7 +886,7 @@ fn nesting_beyond_the_limit_is_retained_opaque_with_a_diagnostic() {
         parse
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "property_nesting_limit_exceeded"),
+            .any(|diagnostic| diagnostic.code.as_str() == "property_nesting_limit_exceeded"),
         "{:#?}",
         parse.diagnostics
     );

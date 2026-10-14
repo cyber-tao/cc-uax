@@ -13,6 +13,7 @@ use crate::decode::{
     DecodeReport, is_niagara_compiled_class, is_rig_hierarchy_class, is_rigvm_bytecode_class,
     is_script_bytecode_class,
 };
+use crate::diagnostic::DiagnosticCode;
 use crate::model::{
     AnalysisCapability, AnalysisStatus, CapabilityKind, KnownOpaque, KnownOpaqueKind,
 };
@@ -44,6 +45,35 @@ pub(super) struct CapabilityInputs<'a> {
     pub(super) pcg_coverage: &'a PcgCoverage,
 }
 
+/// Exports of the classes `predicate` accepts whose payload leaves bytes after
+/// the tagged properties: the evidence that a compiled form is present.
+fn payload_export_count(report: &DecodeReport, predicate: fn(&str) -> bool) -> usize {
+    report
+        .exports
+        .iter()
+        .filter(|export| {
+            predicate(&export.identity.class)
+                && export
+                    .post_property_tail
+                    .as_ref()
+                    .is_some_and(|tail| tail.size > 0)
+        })
+        .count()
+}
+
+/// A diagnostic that leaves the package tables incomplete: a failed table read
+/// (soft object paths, soft package references, package metadata) or an export
+/// whose serial window is unusable.
+fn breaks_package_tables(code: DiagnosticCode) -> bool {
+    matches!(
+        code,
+        DiagnosticCode::SoftObjectPathTableError
+            | DiagnosticCode::SoftPackageReferenceTableError
+            | DiagnosticCode::PackageMetadataTableError
+            | DiagnosticCode::SerialWindowInvalid
+    )
+}
+
 pub(super) fn build_capabilities(
     report: &DecodeReport<'_>,
     package: &Package,
@@ -71,9 +101,11 @@ pub(super) fn build_capabilities(
     } = input;
     let mut capabilities = vec![AnalysisCapability {
         kind: CapabilityKind::PackageTables,
-        status: if report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code.contains("table") || diagnostic.code == "serial_window_invalid"
-        }) {
+        status: if report
+            .diagnostics
+            .iter()
+            .any(|diagnostic| breaks_package_tables(diagnostic.code))
+        {
             AnalysisStatus::Partial
         } else {
             AnalysisStatus::Complete
@@ -158,20 +190,7 @@ pub(super) fn build_capabilities(
     // mere presence of a RigVM graph gave every hierarchy-less RigVM asset (UAF /
     // AnimNext) a RigHierarchy gap it does not have.
     if wants_logic {
-        let payload_exports = |predicate: fn(&str) -> bool| {
-            report
-                .exports
-                .iter()
-                .filter(|export| {
-                    predicate(&export.identity.class)
-                        && export
-                            .post_property_tail
-                            .as_ref()
-                            .is_some_and(|tail| tail.size > 0)
-                })
-                .count()
-        };
-        let rigvm_exports = payload_exports(is_rigvm_bytecode_class);
+        let rigvm_exports = payload_export_count(report, is_rigvm_bytecode_class);
         if rigvm_exports > 0 {
             capabilities.push(AnalysisCapability {
                 kind: CapabilityKind::RigVmBytecode,
@@ -188,7 +207,7 @@ pub(super) fn build_capabilities(
                 byte_range: None,
             });
         }
-        let hierarchy_exports = payload_exports(is_rig_hierarchy_class);
+        let hierarchy_exports = payload_export_count(report, is_rig_hierarchy_class);
         if hierarchy_exports > 0 {
             capabilities.push(AnalysisCapability {
                 kind: CapabilityKind::RigHierarchy,
@@ -211,19 +230,6 @@ pub(super) fn build_capabilities(
     // Without a named capability they were an anonymous export tail, so a Niagara
     // system could report `complete` while its compiled VM was missing.
     if wants_logic {
-        let compiled = |predicate: fn(&str) -> bool| {
-            report
-                .exports
-                .iter()
-                .filter(|export| {
-                    predicate(&export.identity.class)
-                        && export
-                            .post_property_tail
-                            .as_ref()
-                            .is_some_and(|tail| tail.size > 0)
-                })
-                .count()
-        };
         // Blueprint bytecode is disassembled rather than retained opaque, so this
         // capability now reports what the walk achieved. Both declared sizes must
         // agree: consuming the right number of file bytes while disagreeing with
@@ -281,7 +287,7 @@ pub(super) fn build_capabilities(
                 });
             }
         }
-        let niagara_exports = compiled(is_niagara_compiled_class);
+        let niagara_exports = payload_export_count(report, is_niagara_compiled_class);
         if niagara_exports > 0 {
             capabilities.push(AnalysisCapability {
                 kind: CapabilityKind::NiagaraCompiled,
@@ -376,5 +382,31 @@ pub(super) fn determine_analysis_status(
         AnalysisStatus::Partial
     } else {
         AnalysisStatus::Complete
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_table_and_serial_window_codes_break_the_package_tables() {
+        let breaking = [
+            DiagnosticCode::SoftObjectPathTableError,
+            DiagnosticCode::SoftPackageReferenceTableError,
+            DiagnosticCode::PackageMetadataTableError,
+            DiagnosticCode::SerialWindowInvalid,
+        ];
+        for code in DiagnosticCode::ALL {
+            assert_eq!(
+                breaks_package_tables(code),
+                breaking.contains(&code),
+                "{}",
+                code.as_str()
+            );
+            if code.as_str().contains("table") {
+                assert!(breaking.contains(&code), "{}", code.as_str());
+            }
+        }
     }
 }

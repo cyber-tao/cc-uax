@@ -1,6 +1,6 @@
 use super::window::ExportSerialWindow;
 use super::{DecodedExport, read_object_guid_field};
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::package::Package;
 use crate::pin::{
     PinParse, PinSerCtx, UserDefinedPin, framework_pin_version, is_supported_framework_pin_version,
@@ -78,7 +78,7 @@ pub(super) fn decode_pins_for_export(
                     let failed_at = reader.pos();
                     let _ = reader.seek(start);
                     Diagnostic::warning(
-                        "pin_parse_failed",
+                        DiagnosticCode::PinParseFailed,
                         &path,
                         format!("object GUID field failed: {error:#}"),
                     )
@@ -112,7 +112,7 @@ pub(super) fn decode_pins_for_export(
                 if framework_version.is_none() && pin_ctx.file_version_ue5 > 0 {
                     selected_diagnostics.push(
                         Diagnostic::warning(
-                            "framework_pin_version_missing",
+                            DiagnosticCode::FrameworkPinVersionMissing,
                             format!("{path}/user_defined"),
                             "Dev-Framework custom version is absent from a UE5-format package; parsed FUserPinInfo with the legacy FString name layout",
                         )
@@ -122,7 +122,7 @@ pub(super) fn decode_pins_for_export(
             } else {
                 selected_diagnostics.push(
                     Diagnostic::warning(
-                        "framework_pin_version_unsupported",
+                        DiagnosticCode::FrameworkPinVersionUnsupported,
                         format!("{path}/user_defined"),
                         format!(
                             "Dev-Framework custom version {version} is newer than the supported pin layout"
@@ -140,9 +140,9 @@ pub(super) fn decode_pins_for_export(
             selected_diagnostics.push(
                 Diagnostic::warning(
                     if editable_pin_class {
-                        "user_defined_pins_trailing_bytes"
+                        DiagnosticCode::UserDefinedPinsTrailingBytes
                     } else {
-                        "pin_region_trailing_bytes"
+                        DiagnosticCode::PinRegionTrailingBytes
                     },
                     &path,
                     format!(
@@ -185,7 +185,7 @@ pub(super) fn decode_pins_for_export(
     if pin_bytes > 0 {
         diagnostics.push(
             Diagnostic::warning(
-                "pins_unparsed_bytes",
+                DiagnosticCode::PinsUnparsedBytes,
                 format!("{export_path}/pins"),
                 format!("pin parser could not decode {pin_bytes} byte(s)"),
             )
@@ -329,7 +329,7 @@ pub(crate) fn consume_known_node_tail(
         if offset >= end || reader.read_u8().is_err() || reader.pos() > end {
             let _ = reader.seek(offset);
             return Err(Diagnostic::warning(
-                "dynamic_cast_pure_state_truncated",
+                DiagnosticCode::DynamicCastPureStateTruncated,
                 path,
                 "K2Node_DynamicCast PureState byte is missing or truncated",
             )
