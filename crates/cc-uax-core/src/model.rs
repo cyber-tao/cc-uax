@@ -4,6 +4,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 13 when `references` gained `editor_only`, the packages UE recorded as
+/// not used in game, and a package whose dependency flags cannot be read gained
+/// the `asset_registry_dependency_data_invalid` diagnostic.
 /// Bumped to 12 when an element of a static array beyond the first started
 /// carrying `[index]` in its `diagnostics` and `known_opaque` paths: opaque
 /// regions of different elements are no longer merged into one, so the region
@@ -24,7 +27,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 12;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 13;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.
@@ -816,6 +819,16 @@ pub struct AssetReferences {
     pub scripts: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub soft: Vec<String>,
+    /// The packages above that UE recorded as not used in game: none of the imports
+    /// that name them (by outermost package) and none of the soft package
+    /// references to them has its bit set in the `ImportUsedInGame` /
+    /// `SoftPackageUsedInGame` bit arrays an editor save writes after the asset
+    /// registry tags (`WritePackageData`, SavePackageUtilities.cpp; read back by
+    /// `ReadPackageDataDependencies`, PackageReader.cpp). Empty when the package
+    /// carries no such flags (older than 4.26, cooked, or none written), where UE
+    /// itself counts every dependency as used in game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub editor_only: Vec<String>,
 }
 
 /// Package paths found inside decoded values, checked against the linker tables

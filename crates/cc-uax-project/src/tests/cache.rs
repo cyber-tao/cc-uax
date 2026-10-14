@@ -10,6 +10,7 @@ fn cache_entry(mtime: i64, size: i64, references: &[&str]) -> CacheEntry {
         parse: CachedParse::Ok,
         references: references.iter().map(|value| value.to_string()).collect(),
         owned_sublevels: Vec::new(),
+        editor_only_references: Vec::new(),
         analysis: None,
         reason: None,
     }
@@ -117,5 +118,27 @@ fn disabled_and_custom_cache_policies_are_deterministic() {
     assert!(!system.starts_with(layout.project_root()));
     assert_eq!(system.file_name().unwrap(), "project-index.sqlite");
 
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn editor_only_references_survive_a_cache_round_trip() {
+    let root = temp_project("cache_editor_only");
+    let path = root.join("cache/index.sqlite");
+    let mut entry = cache_entry(1, 10, &["/Game/Runtime", "/Game/Tool"]);
+    entry.editor_only_references = vec!["/Game/Tool".to_string()];
+    {
+        let mut cache = ProjectCache::open(&path).unwrap();
+        let current = HashMap::from([("A".to_string(), entry.clone())]);
+        assert!(cache.store(&current).unwrap());
+    }
+
+    let cache = ProjectCache::open(&path).unwrap();
+
+    assert_eq!(
+        cache.lookup("A", 1, 10).unwrap().editor_only_references,
+        ["/Game/Tool"]
+    );
+    drop(cache);
     std::fs::remove_dir_all(root).unwrap();
 }

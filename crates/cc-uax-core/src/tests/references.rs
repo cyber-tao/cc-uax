@@ -99,6 +99,7 @@ fn tables(assets: &[&str], soft: &[&str]) -> AssetReferences {
         assets: assets.iter().map(|value| value.to_string()).collect(),
         scripts: vec!["/Script/Engine".into()],
         soft: soft.iter().map(|value| value.to_string()).collect(),
+        ..Default::default()
     }
 }
 

@@ -76,6 +76,8 @@ pub struct PackageFileSummary {
     /// package-level metadata maps live now that `UMetaData` is no longer an
     /// export. `0` when the package predates the field or wrote no table.
     pub metadata_offset: i32,
+    /// `AssetRegistryDataOffset`: where the editor-save asset registry block starts.
+    pub asset_registry_data_offset: i32,
     pub engine_version: EngineVersion,
     pub compatible_engine_version: EngineVersion,
     pub bulk_data_start_offset: i64,
@@ -364,7 +366,7 @@ impl PackageFileSummary {
             let _num_texture_allocations = r.read_i32()?;
         }
 
-        let _asset_registry_data_offset = r.read_i32()?;
+        let asset_registry_data_offset = r.read_i32()?;
         let bulk_data_start_offset = r.read_i64()?;
 
         if ue4v >= ue4::VER_UE4_WORLD_LEVEL_INFO {
@@ -419,6 +421,7 @@ impl PackageFileSummary {
             soft_package_references_count,
             soft_package_references_offset,
             metadata_offset,
+            asset_registry_data_offset,
             engine_version,
             compatible_engine_version,
             bulk_data_start_offset,

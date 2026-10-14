@@ -11,7 +11,7 @@ const CACHE_NAMESPACE: &str = "cc-uax/projects";
 // on the same file actually triggers the in-place reset, instead of silently
 // orphaning a version-named file on every schema change.
 const CACHE_FILE_NAME: &str = "project-index.sqlite";
-const CACHE_SCHEMA_VERSION: i64 = 4;
+const CACHE_SCHEMA_VERSION: i64 = 5;
 /// How long a scan waits for another process's write transaction on the same
 /// cache file before treating the lock as a cache failure.
 const CACHE_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -106,6 +106,8 @@ pub(crate) struct CacheEntry {
     pub(crate) parse: CachedParse,
     pub(crate) references: Vec<String>,
     pub(crate) owned_sublevels: Vec<String>,
+    /// The editor-only subset of `references`.
+    pub(crate) editor_only_references: Vec<String>,
     pub(crate) analysis: Option<AssetAnalysisSummary>,
     /// Message for a non-`Ok` parse: the scan failure text for `Failed`, or the
     /// out-of-scope explanation for `Unsupported`.
@@ -175,6 +177,7 @@ impl ProjectCache {
                     parse       INTEGER NOT NULL,
                     refs        TEXT NOT NULL,
                     owned_sublevels TEXT NOT NULL,
+                    editor_only_refs TEXT NOT NULL,
                     analysis    TEXT,
                     reason      TEXT
                 )",
@@ -220,7 +223,7 @@ impl ProjectCache {
         {
             let mut statement = connection
                 .prepare(
-                    "SELECT file_path, mtime, size, parse, refs, owned_sublevels, analysis, reason FROM package_refs",
+                    "SELECT file_path, mtime, size, parse, refs, owned_sublevels, editor_only_refs, analysis, reason FROM package_refs",
                 )
                 .map_err(|error| format!("prepare cache load: {error}"))?;
             let rows = statement
@@ -233,10 +236,11 @@ impl ProjectCache {
                             parse: CachedParse::from_column(row.get::<_, i64>(3)?),
                             references: split_references(&row.get::<_, String>(4)?),
                             owned_sublevels: split_references(&row.get::<_, String>(5)?),
+                            editor_only_references: split_references(&row.get::<_, String>(6)?),
                             analysis: None,
-                            reason: row.get(7)?,
+                            reason: row.get(8)?,
                         },
-                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
                     ))
                 })
                 .map_err(|error| format!("query cache entries: {error}"))?;
@@ -293,8 +297,8 @@ impl ProjectCache {
             let mut upsert = transaction
                 .prepare(
                     "INSERT OR REPLACE INTO package_refs
-                     (file_path, mtime, size, parse, refs, owned_sublevels, analysis, reason)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                     (file_path, mtime, size, parse, refs, owned_sublevels, editor_only_refs, analysis, reason)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 )
                 .map_err(|error| format!("prepare cache store: {error}"))?;
             for (path, entry) in current {
@@ -316,6 +320,7 @@ impl ProjectCache {
                         entry.parse.to_column(),
                         join_references(&entry.references),
                         join_references(&entry.owned_sublevels),
+                        join_references(&entry.editor_only_references),
                         analysis.as_deref(),
                         entry.reason.as_deref(),
                     ])

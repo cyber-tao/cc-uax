@@ -62,6 +62,8 @@ fn package() -> Package {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     }
 }
 

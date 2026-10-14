@@ -46,6 +46,7 @@ pub(super) fn references_to_model(package: &Package) -> AssetReferences {
         &package.names,
         &package.imports,
         &package.soft_package_references,
+        package.dependency_flags.as_ref(),
     )
 }
 

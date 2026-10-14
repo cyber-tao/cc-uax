@@ -48,6 +48,11 @@ pub struct AssetRecord {
     pub value_references: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub owned_sublevels: BTreeSet<String>,
+    /// The subset of `forward_references` UE recorded as not used in game (see
+    /// `AssetReferences::editor_only`). Empty when the package carries no flags,
+    /// where every dependency counts as used in game.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub editor_only_references: BTreeSet<String>,
     pub analysis: AssetAnalysisSummary,
 }
 
@@ -66,6 +71,12 @@ pub struct ProjectReachability {
     /// leaves, and the set an "unreferenced, safe to delete" claim must clear.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub value_reference_only_reachable: BTreeSet<String>,
+    /// Packages in `reachable_runtime_packages` that stop being reachable once every
+    /// `editor_only_references` edge is dropped: what only build-time dependencies
+    /// (editor-only imports and soft references) pull in. The runtime set itself is
+    /// unchanged. Empty when no package carries dependency flags.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub editor_only_reachable: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub unreachable_project_assets: BTreeSet<String>,
     /// Unreachable project assets with no linker-table or value-level edge to or
@@ -269,6 +280,9 @@ pub struct ProjectIndex {
     /// Value-level edges, kept out of `forward`/`reverse` so those stay exactly
     /// what the engine's linker tables recorded.
     pub value_references: Adjacency,
+    /// The `forward` edges UE recorded as not used in game (`AssetReferences::editor_only`),
+    /// kept inside `forward` and repeated here so the build-only subset is visible.
+    pub editor_only_references: Adjacency,
     pub ownership: BTreeMap<String, BTreeSet<String>>,
     pub ownership_closure: BTreeMap<String, BTreeSet<String>>,
     pub reachability: ProjectReachability,

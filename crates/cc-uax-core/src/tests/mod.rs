@@ -1,4 +1,5 @@
 mod analysis;
+mod asset_registry;
 mod common;
 mod end_to_end;
 mod extent;

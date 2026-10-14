@@ -1,4 +1,5 @@
 mod analysis;
+mod asset_registry;
 mod decode;
 mod diagnostic;
 mod extent;

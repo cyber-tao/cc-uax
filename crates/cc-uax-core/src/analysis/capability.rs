@@ -62,14 +62,15 @@ fn payload_export_count(report: &DecodeReport, predicate: fn(&str) -> bool) -> u
 }
 
 /// A diagnostic that leaves the package tables incomplete: a failed table read
-/// (soft object paths, soft package references, package metadata) or an export
-/// whose serial window is unusable.
+/// (soft object paths, soft package references, package metadata, asset registry
+/// dependency flags) or an export whose serial window is unusable.
 fn breaks_package_tables(code: DiagnosticCode) -> bool {
     matches!(
         code,
         DiagnosticCode::SoftObjectPathTableError
             | DiagnosticCode::SoftPackageReferenceTableError
             | DiagnosticCode::PackageMetadataTableError
+            | DiagnosticCode::AssetRegistryDependencyDataInvalid
             | DiagnosticCode::SerialWindowInvalid
     )
 }
@@ -395,6 +396,7 @@ mod tests {
             DiagnosticCode::SoftObjectPathTableError,
             DiagnosticCode::SoftPackageReferenceTableError,
             DiagnosticCode::PackageMetadataTableError,
+            DiagnosticCode::AssetRegistryDependencyDataInvalid,
             DiagnosticCode::SerialWindowInvalid,
         ];
         for code in DiagnosticCode::ALL {

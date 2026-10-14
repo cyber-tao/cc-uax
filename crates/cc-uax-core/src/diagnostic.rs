@@ -51,6 +51,7 @@ diagnostic_codes! {
     GraphNodeClassUnrecognized => "graph_node_class_unrecognized",
     LegacyPinPropertyBoundaryUnavailable => "legacy_pin_property_boundary_unavailable",
     OverridableSerializationUnsupported => "overridable_serialization_unsupported",
+    AssetRegistryDependencyDataInvalid => "asset_registry_dependency_data_invalid",
     PackageMetadataTableError => "package_metadata_table_error",
     PinParseFailed => "pin_parse_failed",
     PinRegionOverrun => "pin_region_overrun",

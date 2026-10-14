@@ -237,6 +237,13 @@ impl Package {
                 err.clone(),
             ));
         }
+        if let Some(err) = &self.dependency_flags_error {
+            diagnostics.push(Diagnostic::warning(
+                DiagnosticCode::AssetRegistryDependencyDataInvalid,
+                "/summary/asset_registry_data_offset",
+                err.clone(),
+            ));
+        }
         if let Some(err) = &self.package_metadata_error {
             diagnostics.push(Diagnostic::warning(
                 DiagnosticCode::PackageMetadataTableError,

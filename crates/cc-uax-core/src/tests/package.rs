@@ -648,6 +648,8 @@ fn invalid_script_window_is_structured() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
 
     let analysis = analyze_package(&package, &[0; 4], AssetView::Properties);
@@ -700,6 +702,8 @@ fn zero_script_window_means_the_class_wrote_no_tagged_block() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
 
     let analysis = analyze_package(&package, &data, AssetView::Full);
@@ -744,6 +748,8 @@ fn known_native_only_class_is_classified_without_a_script_range() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
 
     let analysis = analyze_package(&package, &data, AssetView::Full);
@@ -789,6 +795,8 @@ fn interchange_node_class_is_native_only_below_the_script_range() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
 
     let analysis = analyze_package(&package, &data, AssetView::Full);
@@ -877,6 +885,8 @@ fn asset_import_data_json_prefix_decodes_in_both_window_shapes() {
             soft_package_reference_error: None,
             package_metadata: None,
             package_metadata_error: None,
+            dependency_flags: None,
+            dependency_flags_error: None,
         };
 
         let analysis = analyze_package(&package, &data, AssetView::Full);
@@ -968,6 +978,8 @@ fn metadata_export_maps_are_read_past_the_declared_property_range() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
     package
         .summary
@@ -1138,6 +1150,8 @@ fn a_first_tag_with_a_non_property_type_is_a_non_tagged_payload() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
 
     let analysis = analyze_package(&package, &data, AssetView::Full);
@@ -1200,6 +1214,8 @@ fn pre_complete_typename_version_decodes_legacy_properties() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
 
     let analysis = analyze_package(&package, &data, AssetView::Properties);
@@ -1249,6 +1265,8 @@ fn post_property_tail_is_classified_with_its_byte_range() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
 
     let analysis = analyze_package(&package, &data, AssetView::Properties);
@@ -1291,6 +1309,8 @@ fn export_tails_separate_class_payloads_from_unattributed_bytes() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
     let tail_of = |analysis: &crate::AssetAnalysis| {
         analysis
@@ -1374,6 +1394,8 @@ fn non_tagged_property_payload_is_reported_as_status() {
         soft_package_reference_error: None,
         package_metadata: None,
         package_metadata_error: None,
+        dependency_flags: None,
+        dependency_flags_error: None,
     };
 
     let analysis = analyze_package(&package, &data, AssetView::Properties);

@@ -28,6 +28,7 @@ fn builds_forward_and_reverse_adjacency_with_canonical_case() {
         forward_references: references.iter().map(|value| value.to_string()).collect(),
         value_references: BTreeSet::new(),
         owned_sublevels: BTreeSet::new(),
+        editor_only_references: BTreeSet::new(),
         analysis: analysis.clone(),
     };
     let index = build_project_index(
@@ -73,6 +74,7 @@ fn self_reference_is_excluded_from_adjacency_so_the_asset_can_be_isolated() {
         forward_references: references.iter().map(|value| value.to_string()).collect(),
         value_references: BTreeSet::new(),
         owned_sublevels: BTreeSet::new(),
+        editor_only_references: BTreeSet::new(),
         analysis: analysis.clone(),
     };
     // /Game/Loner cites only itself (as UE writes a Blueprint's own GeneratedClass),
@@ -122,6 +124,7 @@ fn edges_to_script_and_unscanned_packages_do_not_prevent_isolation() {
         forward_references: references.iter().map(|value| value.to_string()).collect(),
         value_references: BTreeSet::new(),
         owned_sublevels: BTreeSet::new(),
+        editor_only_references: BTreeSet::new(),
         analysis: analysis.clone(),
     };
     let index = build_project_index(
@@ -180,6 +183,7 @@ fn repeated_external_references_normalize_to_a_single_case() {
         forward_references: references.iter().map(|value| value.to_string()).collect(),
         value_references: BTreeSet::new(),
         owned_sublevels: BTreeSet::new(),
+        editor_only_references: BTreeSet::new(),
         analysis: analysis.clone(),
     };
     // /Engine/Shared has no project record; A and B cite it with different casing.
@@ -225,6 +229,7 @@ fn level_instance_sublevels_join_the_owner_closure() {
         forward_references: BTreeSet::new(),
         value_references: BTreeSet::new(),
         owned_sublevels: owned.iter().map(|value| value.to_string()).collect(),
+        editor_only_references: BTreeSet::new(),
         analysis: analysis.clone(),
     };
     let index = build_project_index(
@@ -278,6 +283,7 @@ fn value_level_edges_reach_a_package_the_linker_tables_do_not_record() {
             .map(|value| value.to_string())
             .collect(),
         owned_sublevels: BTreeSet::new(),
+        editor_only_references: BTreeSet::new(),
         analysis: analysis.clone(),
     };
     let mut entry_points = ProjectEntryPoints::default();
@@ -360,6 +366,7 @@ fn an_unresolvable_value_path_creates_no_edge() {
             forward_references: BTreeSet::new(),
             value_references: BTreeSet::from(["/Game/Deleted/Gone".to_string()]),
             owned_sublevels: BTreeSet::new(),
+            editor_only_references: BTreeSet::new(),
             analysis,
         }],
         Vec::new(),
@@ -369,6 +376,80 @@ fn an_unresolvable_value_path_creates_no_edge() {
 
     assert!(index.value_references.is_empty());
     assert!(index.reachability.value_reference_only_reachable.is_empty());
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+// An edge UE recorded as not used in game stays in `forward`, and what only such
+// edges reach is reported without touching the runtime-reachable set.
+#[test]
+fn editor_only_edges_are_reported_and_separate_what_only_they_reach() {
+    let root = temp_project("editor_only_edges");
+    let layout = ProjectLayout::discover(&root).unwrap();
+    let bytes = minimal_package();
+    let analysis = AssetAnalysisSummary::from_analysis(
+        &PackageView::parse(&bytes).unwrap().analyze(AssetView::Full),
+    );
+    let record = |package: &str, references: &[&str], editor_only: &[&str]| AssetRecord {
+        package_path: package.to_string(),
+        mount_root: "/Game".to_string(),
+        file_path: root.join(format!(
+            "Content/{}.uasset",
+            package.trim_start_matches("/Game/")
+        )),
+        relative_path: format!("{}.uasset", package.trim_start_matches("/Game/")),
+        asset_kind: AssetKind::Asset,
+        ownership: AssetOwnership::ProjectAsset,
+        forward_references: references.iter().map(|value| value.to_string()).collect(),
+        value_references: BTreeSet::new(),
+        owned_sublevels: BTreeSet::new(),
+        editor_only_references: editor_only.iter().map(|value| value.to_string()).collect(),
+        analysis: analysis.clone(),
+    };
+    let mut entry_points = ProjectEntryPoints::default();
+    entry_points.defaults.insert(
+        "GameDefaultMap".to_string(),
+        ConfigReference {
+            key: "GameDefaultMap".to_string(),
+            source: "Config/DefaultEngine.ini".to_string(),
+            object_path: "/Game/A.A".to_string(),
+            package_path: "/Game/A".to_string(),
+        },
+    );
+    let index = build_project_index(
+        layout.clone(),
+        MountTable::default_for(&layout),
+        entry_points,
+        vec![
+            record("/Game/A", &["/Game/B", "/game/c"], &["/game/c"]),
+            record("/Game/B", &[], &[]),
+            record("/Game/C", &["/Game/D"], &[]),
+            record("/Game/D", &[], &[]),
+        ],
+        Vec::new(),
+        Vec::new(),
+        4,
+    );
+
+    assert_eq!(
+        index.editor_only_references.get("/Game/A"),
+        Some(&BTreeSet::from(["/Game/C".to_string()])),
+        "the edge keeps its canonical casing"
+    );
+    assert!(
+        index
+            .forward_references("/Game/A")
+            .unwrap()
+            .contains("/Game/C")
+    );
+    let reachability = &index.reachability;
+    assert_eq!(
+        reachability.editor_only_reachable,
+        BTreeSet::from(["/Game/C".to_string(), "/Game/D".to_string()])
+    );
+    for package in ["/Game/A", "/Game/B", "/Game/C", "/Game/D"] {
+        assert!(reachability.reachable_runtime_packages.contains(package));
+    }
 
     std::fs::remove_dir_all(root).unwrap();
 }

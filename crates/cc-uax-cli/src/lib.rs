@@ -16,6 +16,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Bumped to 15: the report gained `editor_only_references`, the `forward` edges UE
+/// recorded as not used in game, and `reachability.editor_only_reachable`, the
+/// packages only those edges keep in `reachable_runtime_packages`.
+///
 /// Bumped to 14: `analysis` gained `engine_releases` and `engine_release_unknown`
 /// and each inventory entry `engine_release`, because `FileVersionUE5` cannot tell
 /// 5.7 from 5.8 (both 1018) or 5.2 from 5.3 (both 1009).
@@ -41,7 +45,7 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 14;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 15;
 
 pub fn run(cli: Cli) -> ExitCode {
     match execute(&cli) {
@@ -399,6 +403,8 @@ struct ProjectReport {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     value_references: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    editor_only_references: BTreeMap<String, BTreeSet<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     ownership_closure: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failures: Vec<ProjectIssue>,
@@ -490,6 +496,7 @@ impl ProjectReport {
             forward: index.forward.clone(),
             reverse: index.reverse.clone(),
             value_references: index.value_references.clone(),
+            editor_only_references: index.editor_only_references.clone(),
             ownership_closure: index.ownership_closure.clone(),
             failures,
             diagnostics,

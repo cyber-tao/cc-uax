@@ -4,16 +4,21 @@
 //! in `cc-uax-project`; the parser core only classifies references already
 //! present in one package.
 
+use crate::asset_registry::DependencyFlags;
 use crate::graph_models::LogicGraph;
 use crate::model::{
     AssetExport, AssetReferences, DecodedValue, ReferenceEvidence, ReferenceEvidenceSources,
 };
 use crate::name::NameMap;
 use crate::object::ObjectImport;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PACKAGE_CLASS_NAME: &str = "Package";
 const SCRIPT_PATH_PREFIX: &str = "/Script/";
+
+/// Outer-chain step bound when finding an import's outermost package; guards
+/// against cyclic outer references in malformed packages.
+const MAX_OUTER_STEPS: usize = 64;
 
 /// Key an `FSoftObjectPath`-style string carries its package under, as written by
 /// the property decoder for a soft object or class reference.
@@ -31,6 +36,7 @@ pub(crate) fn asset_references(
     names: &NameMap,
     imports: &[ObjectImport],
     soft_package_references: &[String],
+    flags: Option<&DependencyFlags>,
 ) -> AssetReferences {
     let (assets, scripts) = collect_package_references(imports.iter().map(|import| {
         (
@@ -38,18 +44,65 @@ pub(crate) fn asset_references(
             names.resolve_raw(import.object_name),
         )
     }));
-    let soft = soft_package_references
+    let soft: Vec<String> = soft_package_references
         .iter()
         .filter(|reference| !reference.is_empty() && reference.as_str() != "None")
         .cloned()
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let editor_only = flags
+        .map(|flags| editor_only_packages(names, imports, soft_package_references, flags))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|package| {
+            assets.contains(package) || scripts.contains(package) || soft.contains(package)
+        })
+        .collect();
     AssetReferences {
         assets,
         scripts,
         soft,
+        editor_only,
     }
+}
+
+/// Packages that only editor-only dependencies name. Each import counts for its
+/// outermost package and is used in game when its bit is set, a soft package
+/// reference for itself (`LoadDependenciesFromPackageHeader`,
+/// PackageDependencyData.cpp); a package is editor-only when no contributor is
+/// used in game.
+fn editor_only_packages(
+    names: &NameMap,
+    imports: &[ObjectImport],
+    soft_package_references: &[String],
+    flags: &DependencyFlags,
+) -> BTreeSet<String> {
+    let mut used_in_game: BTreeMap<String, bool> = BTreeMap::new();
+    let mut note = |package: String, used: bool| {
+        *used_in_game.entry(package).or_default() |= used;
+    };
+    for (index, used) in flags.import_used_in_game.iter().enumerate() {
+        let mut outermost = index;
+        for _ in 0..MAX_OUTER_STEPS {
+            let outer = imports[outermost].outer_index.0;
+            match usize::try_from(-i64::from(outer) - 1) {
+                Ok(next) if outer < 0 && next < imports.len() => outermost = next,
+                _ => break,
+            }
+        }
+        note(names.resolve_raw(imports[outermost].object_name), *used);
+    }
+    for (reference, used) in soft_package_references
+        .iter()
+        .zip(&flags.soft_package_used_in_game)
+    {
+        note(reference.clone(), *used);
+    }
+    used_in_game
+        .into_iter()
+        .filter_map(|(package, used)| (!used).then_some(package))
+        .collect()
 }
 
 pub(crate) fn collect_package_references<I, S>(imports: I) -> (Vec<String>, Vec<String>)

@@ -160,6 +160,11 @@ impl ProjectScanner {
                                 forward_references: entry.references.iter().cloned().collect(),
                                 value_references: analysis.value_only_packages(),
                                 owned_sublevels: entry.owned_sublevels.iter().cloned().collect(),
+                                editor_only_references: entry
+                                    .editor_only_references
+                                    .iter()
+                                    .cloned()
+                                    .collect(),
                                 analysis,
                             };
                             steps.push(ScanStep::settled(
@@ -191,6 +196,7 @@ impl ProjectScanner {
                             forward_references: entry.references.iter().cloned().collect(),
                             value_references: BTreeSet::new(),
                             owned_sublevels: BTreeSet::new(),
+                            editor_only_references: BTreeSet::new(),
                             analysis,
                         };
                         steps.push(ScanStep::settled(
@@ -295,6 +301,7 @@ impl ProjectScanner {
                                 parse: CachedParse::Failed,
                                 references: Vec::new(),
                                 owned_sublevels: Vec::new(),
+                                editor_only_references: Vec::new(),
                                 analysis: None,
                                 reason: Some(message),
                             },
@@ -316,6 +323,7 @@ impl ProjectScanner {
                                 parse: CachedParse::Unsupported,
                                 references: Vec::new(),
                                 owned_sublevels: Vec::new(),
+                                editor_only_references: Vec::new(),
                                 analysis: Some(analysis.clone()),
                                 reason: Some(reason),
                             },
@@ -331,6 +339,7 @@ impl ProjectScanner {
                         forward_references: BTreeSet::new(),
                         value_references: BTreeSet::new(),
                         owned_sublevels: BTreeSet::new(),
+                        editor_only_references: BTreeSet::new(),
                         analysis,
                     });
                     continue;
@@ -345,6 +354,7 @@ impl ProjectScanner {
                         parse: CachedParse::Ok,
                         references: parsed.references.clone(),
                         owned_sublevels: parsed.owned_sublevels.iter().cloned().collect(),
+                        editor_only_references: parsed.editor_only_references.clone(),
                         analysis: Some(parsed.analysis.clone()),
                         reason: None,
                     },
@@ -360,6 +370,7 @@ impl ProjectScanner {
                 forward_references: parsed.references.into_iter().collect(),
                 value_references: parsed.analysis.value_only_packages(),
                 owned_sublevels: parsed.owned_sublevels,
+                editor_only_references: parsed.editor_only_references.into_iter().collect(),
                 analysis: parsed.analysis,
             });
         }
@@ -613,6 +624,20 @@ pub(crate) fn build_project_index(
             .filter(|reference| reference.to_ascii_lowercase() != self_key)
             .filter_map(|reference| canonical.get(&reference.to_ascii_lowercase()).cloned())
             .collect();
+        // A subset of the forward edges, so it is canonicalized the same way and
+        // an edge that did not survive there does not survive here.
+        record.editor_only_references = record
+            .editor_only_references
+            .iter()
+            .filter(|reference| reference.to_ascii_lowercase() != self_key)
+            .map(|reference| {
+                canonical
+                    .get(&reference.to_ascii_lowercase())
+                    .cloned()
+                    .unwrap_or_else(|| reference.clone())
+            })
+            .filter(|reference| record.forward_references.contains(reference))
+            .collect();
     }
 
     resolve_external_ownership(&mut records, &mut failures);
@@ -624,6 +649,7 @@ pub(crate) fn build_project_index(
     let mut forward = Adjacency::new();
     let mut reverse = Adjacency::new();
     let mut value_references = Adjacency::new();
+    let mut editor_only_references = Adjacency::new();
     let mut ownership = BTreeMap::<String, BTreeSet<String>>::new();
     let mut stats = ScanStats {
         discovered,
@@ -643,6 +669,12 @@ pub(crate) fn build_project_index(
         }
         if !record.value_references.is_empty() {
             value_references.insert(record.package_path.clone(), record.value_references.clone());
+        }
+        if !record.editor_only_references.is_empty() {
+            editor_only_references.insert(
+                record.package_path.clone(),
+                record.editor_only_references.clone(),
+            );
         }
         if let AssetOwnership::External {
             external_kind,
@@ -684,6 +716,7 @@ pub(crate) fn build_project_index(
             forward: &forward,
             reverse: &reverse,
             value_references: &value_references,
+            editor_only_references: &editor_only_references,
             ownership_closure: &ownership_closure,
             canonical: &canonical,
         },
@@ -715,6 +748,7 @@ pub(crate) fn build_project_index(
         forward,
         reverse,
         value_references,
+        editor_only_references,
         ownership,
         ownership_closure,
         reachability,
@@ -729,11 +763,13 @@ pub(crate) fn build_project_index(
 
 /// The graphs reachability is computed over. `forward`, `value_references` and
 /// `ownership_closure` are traversed; `reverse` only answers whether an
-/// unreachable asset is also isolated.
+/// unreachable asset is also isolated, and `editor_only_references` marks the
+/// `forward` edges to leave out when asking what a runtime build reaches.
 struct ReachabilityGraphs<'a> {
     forward: &'a Adjacency,
     reverse: &'a Adjacency,
     value_references: &'a Adjacency,
+    editor_only_references: &'a Adjacency,
     ownership_closure: &'a BTreeMap<String, BTreeSet<String>>,
     canonical: &'a HashMap<String, String>,
 }
@@ -748,6 +784,7 @@ fn build_project_reachability(
         forward,
         reverse,
         value_references,
+        editor_only_references,
         ownership_closure,
         canonical,
     } = *graphs;
@@ -770,6 +807,35 @@ fn build_project_reachability(
             walk_reachable(&roots, forward, None, ownership_closure, canonical);
         reachable_runtime_packages
             .difference(&table_reachable)
+            .cloned()
+            .collect()
+    };
+
+    // What stays reachable once every edge UE recorded as editor-only is dropped
+    // (same roots, ownership closure and value-level edges); what this loses is
+    // reachable only through build-time dependencies.
+    let editor_only_reachable = if editor_only_references.is_empty() {
+        BTreeSet::new()
+    } else {
+        let game_forward: Adjacency = forward
+            .iter()
+            .map(|(package, targets)| {
+                let targets = match editor_only_references.get(package) {
+                    Some(editor_only) => targets.difference(editor_only).cloned().collect(),
+                    None => targets.clone(),
+                };
+                (package.clone(), targets)
+            })
+            .collect();
+        let (game_reachable, _) = walk_reachable(
+            &roots,
+            &game_forward,
+            Some(value_references),
+            ownership_closure,
+            canonical,
+        );
+        reachable_runtime_packages
+            .difference(&game_reachable)
             .cloned()
             .collect()
     };
@@ -816,6 +882,7 @@ fn build_project_reachability(
         reachable_runtime_packages,
         ownership_closure_members,
         value_reference_only_reachable,
+        editor_only_reachable,
         unreachable_project_assets,
         isolated_project_assets,
         partial_packages,
@@ -1222,6 +1289,7 @@ enum ParseFileError {
 struct ParsedAsset {
     references: Vec<String>,
     owned_sublevels: BTreeSet<String>,
+    editor_only_references: Vec<String>,
     analysis: AssetAnalysisSummary,
 }
 
@@ -1269,12 +1337,15 @@ fn analyze_package_bytes(package: &PackageBytes) -> Result<ParsedAsset, ParseFil
             return Err(ParseFileError::Unsupported { reason });
         }
     };
-    let references = flatten_references(view.references());
+    let asset_references = view.references();
+    let editor_only_references = asset_references.editor_only.clone();
+    let references = flatten_references(asset_references);
     let analysis = view.analyze(AssetView::Full);
     let owned_sublevels = collect_owned_sublevels(&analysis);
     Ok(ParsedAsset {
         references,
         owned_sublevels,
+        editor_only_references,
         analysis: AssetAnalysisSummary::from_analysis(&analysis),
     })
 }

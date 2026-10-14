@@ -14,6 +14,9 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 21: cache rows carry the editor-only subset of each package's references
+/// (`AssetRecord::editor_only_references`), so older rows replay without it.
+///
 /// 20: cached summaries carry `engine_release`, the engine release that saved the
 /// package, so a warm scan would otherwise replay summaries without it.
 ///
@@ -70,7 +73,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 20;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 21;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,

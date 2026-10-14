@@ -3,6 +3,7 @@
 //! tables, plus the name/object index resolution shared by the output and reference
 //! layers.
 
+use crate::asset_registry::{DependencyFlags, read_dependency_flags};
 use crate::name::NameMap;
 use crate::object::{ObjectExport, ObjectImport};
 use crate::property::read_soft_object_path;
@@ -31,6 +32,10 @@ pub struct Package {
     /// package has no table.
     pub(crate) package_metadata: Option<Value>,
     pub(crate) package_metadata_error: Option<String>,
+    /// Which imports and soft package references UE recorded as used in game, when
+    /// the package carries them (see [`crate::asset_registry`]).
+    pub(crate) dependency_flags: Option<DependencyFlags>,
+    pub(crate) dependency_flags_error: Option<String>,
 }
 
 impl Package {
@@ -88,11 +93,26 @@ impl Package {
             soft_package_reference_error,
             package_metadata: None,
             package_metadata_error: None,
+            dependency_flags: None,
+            dependency_flags_error: None,
         };
         let (package_metadata, package_metadata_error) =
             parse_package_metadata_table(&mut r, &package);
         package.package_metadata = package_metadata;
         package.package_metadata_error = package_metadata_error;
+        // A broken soft-reference table already has its own diagnostic and leaves
+        // no count the bit array could be checked against.
+        if package.soft_package_reference_error.is_none() {
+            match read_dependency_flags(
+                data,
+                &package.summary,
+                package.imports.len(),
+                package.soft_package_references.len(),
+            ) {
+                Ok(flags) => package.dependency_flags = flags,
+                Err(error) => package.dependency_flags_error = Some(format!("{error:#}")),
+            }
+        }
         Ok(package)
     }
 
