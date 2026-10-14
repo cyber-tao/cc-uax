@@ -62,7 +62,7 @@ Options, views, mounts, the cache, and exit codes are in the [CLI guide](website
 
 ## Scope
 
-`cc-uax` targets versioned, uncooked UE4.0–5.8 editor packages, checked against UE4.0–5.8 source: UE4-format packages (`FileVersionUE5` = 0) with `FileVersionUE4` 214–522, and UE5-format packages with `FileVersionUE5` 1000–1018. Real projects have exercised `FileVersionUE4` 397, 451, 482, 490, 504, 514, 517, 518, 521 and 522, and `FileVersionUE5` 1002–1004, 1006–1009 and 1012–1018; the other versions decode per version gates checked against source, but no real asset has confirmed them yet. A package may be `status=complete` when its evidence is complete.
+`cc-uax` targets versioned, uncooked UE4.0–5.8 editor packages, checked against UE4.0–5.8 source: UE4-format packages (`FileVersionUE5` = 0) with `FileVersionUE4` 214–522, and UE5-format packages with `FileVersionUE5` 1000–1018. Which file versions and engine releases real projects have exercised is tracked in [Scope and limits](website/docs/guide/limits.md); a project report states its own coverage in `analysis.file_versions`, `analysis.ue4_file_versions` and `analysis.engine_releases`. A package may be `status=complete` when its evidence is complete.
 
 Out of scope, and rejected rather than guessed at: UE3 and older, a `FileVersionUE4` below 214, anything above `FileVersionUE4` 522 or `FileVersionUE5` 1018, cooked packages (including `PKG_Cooked` and `PKG_UnversionedProperties`), unversioned, big-endian, and compressed packages. `cc-uax asset` exits `1` for them; `cc-uax project` indexes them as `unsupported` evidence and still exits `0`. See [Scope and limits](website/docs/guide/limits.md).
 

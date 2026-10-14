@@ -56,7 +56,7 @@ cc-uax project <PROJECT_OR_CONTENT_DIR>
 
 ```powershell
 # Scan a .uproject directory or Content directory once.
-# If several .uproject files share one Content tree, pass one file explicitly.
+# Several .uproject files sharing one Content tree still scan; pass one to use its own entry points.
 cc-uax project D:/Games/MyGame --output project-report.json
 cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
 

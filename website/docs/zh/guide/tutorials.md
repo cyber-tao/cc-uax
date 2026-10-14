@@ -25,7 +25,7 @@ cc-uax project D:/Games/MyGame --output project-report.json
 
 缺省字段表示默认值（空 / false / 零），不是扫描没做完。字段级含义见 [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)。
 
-同一 Content 树下有多个 `.uproject` 时，显式传入其中一个文件：
+同一 Content 树下有多个 `.uproject` 时，扫描照常进行：入口点取自共享的 `Config/`，并由一条 `config` 诊断列出候选文件。需要某个描述文件自己的入口点时，再显式传入该文件：
 
 ```powershell
 cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
@@ -75,7 +75,7 @@ reverse["/Game/Blueprints/BP_Player"]  →  引用它的包
 forward["/Game/Blueprints/BP_Player"] →  它引用的包
 ```
 
-`reachability.isolated_project_assets` 和 `reachability.unreachable_project_assets` 只是已扫描 mount 下的图事实，不能当成可以安全删除的证明。软加载、Primary Asset 规则、本地化和运行时拼出来的名字都不在这张图里。
+`reachability.isolated_project_assets` 和 `reachability.unreachable_project_assets` 只是已扫描 mount 下的图事实，不能当成可以安全删除的证明。软加载、Primary Asset 规则、本地化和运行时拼出来的名字都不在这张图里。`reachability.editor_only_reachable` 列出只经由 UE 记录为 editor-only 的依赖、才能从配置根到达的包。
 
 从未在 UE5 中重新保存的 UE4 格式包（`FileVersionUE5` = 0）与其他包一样被分析：它的属性、图和 linker 引用表都会提供证据，所以它引用的内容可以通过它到达，不会仅仅因为只有 UE4 格式的包指向它就被报告为不可达。
 

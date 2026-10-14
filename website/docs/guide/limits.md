@@ -13,6 +13,8 @@ Versioned, uncooked UE4.0–5.8 editor packages: UE4-format packages (`FileVersi
 
 Real projects have exercised `FileVersionUE4` 397, 451, 482, 490, 504, 514, 517, 518, 521 and 522, and `FileVersionUE5` 1002–1004, 1006–1009 and 1012–1018. The other versions have not been seen in a real asset yet: they decode per version gates checked against source, but no real package has confirmed them.
 
+A file version does not name a release: 5.7 and 5.8 both write `1018`, and 5.2 and 5.3 both write `1009`. A project report therefore also counts the packages each engine release saved (`analysis.engine_releases`). Across the reference projects every release from 5.0 to 5.8, and most 4.x releases, saved real packages, but 5.2 (18 packages), 5.4 (1) and 5.8 (22) only thinly, so evidence for those releases is less exercised.
+
 ## Out of scope
 
 Rejected rather than guessed at:
@@ -35,6 +37,7 @@ A UE4-format package (`FileVersionUE5` = 0, `FileVersionUE4` 214–522) is not u
 - payloads whose layout depends on UE's reflection or class registry
 - runtime behavior not evidenced by serialized graphs, properties, configuration, or references
 - plugin-native formats without a verified UE4.0–5.8 serialization contract
+- memory for a single very large asset: a package with hundreds of megabytes of tagged data (Chaos caches, long animation sequences) decodes into a value tree several times its size. A project scan keeps at most two such packages in memory at once, but `cc-uax asset --view full` on one, especially with `--max-output-bytes`, can need several gigabytes
 
 Compiled Blueprint script is no longer on that list: `UStruct`, `UFunction` and `UClass` are decoded as structured fields and the Kismet stream is disassembled, so a Blueprint's functions, variables and the targets its compiled code reaches are reported evidence. What the linker tables still cannot hold is an asset path typed into a graph pin as a string, and `reference_evidence` measures that residue per asset instead of leaving it as an open-ended caveat.
 

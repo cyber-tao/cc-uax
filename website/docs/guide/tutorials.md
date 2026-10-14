@@ -25,7 +25,7 @@ Read these fields first, in this order:
 
 A missing field is the default (empty / false / zero), not an unfinished scan. Field-level meaning lives in [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md).
 
-If several `.uproject` files share one Content tree, pass one file explicitly:
+If several `.uproject` files share one Content tree, the scan still runs: entry points then come from the shared `Config/`, and a `config` diagnostic lists the candidates. Pass one file explicitly when you need that descriptor's own entry points:
 
 ```powershell
 cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
@@ -75,7 +75,7 @@ reverse["/Game/Blueprints/BP_Player"]  →  packages that reference it
 forward["/Game/Blueprints/BP_Player"] →  packages it references
 ```
 
-`reachability.isolated_project_assets` and `reachability.unreachable_project_assets` are graph facts under the scanned mounts, not proof that deletion is safe. Soft loads, primary asset rules, localization, and runtime-generated names sit outside that graph.
+`reachability.isolated_project_assets` and `reachability.unreachable_project_assets` are graph facts under the scanned mounts, not proof that deletion is safe. Soft loads, primary asset rules, localization, and runtime-generated names sit outside that graph. `reachability.editor_only_reachable` lists the packages reachable from the configured roots only through dependencies UE recorded as editor-only.
 
 A UE4-format package that was never resaved in UE5 (`FileVersionUE5` = 0) is analysed like any other: its properties, graphs and linker reference tables all contribute, so what it references is reachable through it and is not reported as unreachable merely because only a UE4-format package points to it.
 

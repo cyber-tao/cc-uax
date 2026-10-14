@@ -62,7 +62,7 @@ cc-uax project D:/Games/MyGame --output project-report.json
 
 ## 支持范围
 
-`cc-uax` 面向有版本信息、未 Cook 的 UE4.0–5.8 编辑器包，对照 UE4.0–5.8 源码核对：UE4 格式的包（`FileVersionUE5` = 0）的 `FileVersionUE4` 为 214–522，UE5 格式的包的 `FileVersionUE5` 为 1000–1018。真实项目已经覆盖过 `FileVersionUE4` 397、451、482、490、504、514、517、518、521 和 522，以及 `FileVersionUE5` 1002–1004、1006–1009 和 1012–1018；其余版本按对照源码核对过的版本门控解码，但还没有真实资产加以确认。证据完整时包可以为 `status=complete`。
+`cc-uax` 面向有版本信息、未 Cook 的 UE4.0–5.8 编辑器包，对照 UE4.0–5.8 源码核对：UE4 格式的包（`FileVersionUE5` = 0）的 `FileVersionUE4` 为 214–522，UE5 格式的包的 `FileVersionUE5` 为 1000–1018。真实项目已覆盖哪些文件版本和引擎发行版，见[范围与限制](website/docs/zh/guide/limits.md)；项目报告会在 `analysis.file_versions`、`analysis.ue4_file_versions` 和 `analysis.engine_releases` 中给出本次扫描自己的覆盖情况。证据完整时包可以为 `status=complete`。
 
 范围之外的包会被直接拒绝而不是猜着解析：UE3 及更早、低于 214 的 `FileVersionUE4`、高于 `FileVersionUE4` 522 或 `FileVersionUE5` 1018、cooked 包（包括带 `PKG_Cooked` 和 `PKG_UnversionedProperties` 标志的包）、无版本包、大端包以及压缩包。`cc-uax asset` 对它们以退出码 `1` 结束；`cc-uax project` 把它们记为 `unsupported` 证据，进程仍以 `0` 退出。详见[范围与限制](website/docs/zh/guide/limits.md)。
 
