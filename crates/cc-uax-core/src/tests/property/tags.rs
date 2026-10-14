@@ -2,8 +2,8 @@ use super::super::common::*;
 use crate::name::NameMap;
 use crate::pin::PinSerCtx;
 use crate::property::{
-    ParseCtx, PropertyParseStatus, parse_object_properties, parse_properties,
-    parse_properties_report,
+    MAX_NESTED_BLOCK_DEPTH, ParseCtx, PropertyParseStatus, parse_object_properties,
+    parse_properties, parse_properties_report,
 };
 use crate::reader::Reader;
 
@@ -62,6 +62,7 @@ fn nested_struct_respects_declared_value_end() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -119,6 +120,7 @@ fn nested_struct_with_unparsable_payload_falls_back_instead_of_reporting_success
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let parsed = parse_properties_report(&mut r, &ctx, d.len() as u64, "/properties");
@@ -175,6 +177,7 @@ fn under_consumed_property_value_is_recorded_not_silently_dropped() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let parsed = parse_properties_report(&mut r, &ctx, d.len() as u64, "/exports/0/properties");
@@ -221,6 +224,7 @@ fn truncated_property_array_index_stops_parse() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -261,6 +265,7 @@ fn failed_property_after_entries_reports_status_and_diagnostic() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let parsed = parse_properties_report(&mut r, &ctx, d.len() as u64, "/properties");
@@ -364,6 +369,7 @@ fn legacy_property_tags_decode_type_metadata() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: fv,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let props = parse_object_properties(&mut r, &ctx, d.len() as u64);
@@ -435,6 +441,7 @@ fn legacy_property_tags_match_ue5_1_on_disk_layout() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: fv,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let props = parse_object_properties(&mut r, &ctx, d.len() as u64);
@@ -486,6 +493,7 @@ fn property_tag_extensions_are_byte_aligned() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -530,6 +538,7 @@ fn property_tag_extension_has_external_objects_is_parsed() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -592,6 +601,7 @@ fn skipped_serialize_property_is_marked_and_parsing_continues() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -637,6 +647,7 @@ fn a_tag_header_crossing_the_window_end_does_not_read_past_it() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 0,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let parse = parse_properties_report(&mut r, &ctx, window_end, "/properties");
@@ -692,6 +703,7 @@ fn a_value_overrunning_the_window_does_not_count_as_decoded() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 0,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let parse = parse_properties_report(&mut r, &ctx, d.len() as u64, "/properties");
@@ -775,6 +787,7 @@ fn variable_length_values_are_bounded_by_the_declared_window_not_the_file() {
             file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             nested_diagnostics: Default::default(),
+            nesting_depth: Default::default(),
         };
         let mut r = Reader::new(&d);
         let parse = parse_properties_report(&mut r, &ctx, d.len() as u64, "/properties");
@@ -791,6 +804,104 @@ fn variable_length_values_are_bounded_by_the_declared_window_not_the_file() {
                 .iter()
                 .any(|diagnostic| diagnostic.code == "property_value_fallback"),
             "{label}: {:#?}",
+            parse.diagnostics
+        );
+    }
+}
+
+/// A struct property whose payload is a tagged block holding the next struct, `levels` deep.
+fn nested_struct_block(levels: u32) -> Vec<u8> {
+    // Name indices: 0 Outer, 1 StructProperty, 2 MyStruct, 3 None.
+    let mut block = Vec::new();
+    push_raw_name(&mut block, 3);
+    for _ in 0..levels {
+        let mut outer = Vec::new();
+        push_raw_name(&mut outer, 0);
+        push_raw_name(&mut outer, 1);
+        push_i32(&mut outer, 1);
+        push_raw_name(&mut outer, 2);
+        push_i32(&mut outer, 0);
+        push_i32(&mut outer, block.len() as i32);
+        outer.push(0);
+        outer.extend_from_slice(&block);
+        push_raw_name(&mut outer, 3);
+        block = outer;
+    }
+    block
+}
+
+/// Decodes `levels` nested structs on a thread whose stack is the smallest one a
+/// real run gets, so a depth that would overflow it fails here too.
+fn decode_nested_structs(levels: u32) -> crate::property::PropertyParse {
+    let stack_size = if cfg!(debug_assertions) {
+        64 << 20
+    } else {
+        1 << 20
+    };
+    std::thread::Builder::new()
+        .stack_size(stack_size)
+        .spawn(move || {
+            let names = NameMap {
+                names: ["Outer", "StructProperty", "MyStruct", "None"]
+                    .map(str::to_string)
+                    .to_vec(),
+            };
+            let d = nested_struct_block(levels);
+            let ctx = ParseCtx {
+                names: &names,
+                resolve_object: &|_idx: i32| crate::DecodedValue::Null,
+                pins: PinSerCtx::default(),
+                soft_object_paths: &[],
+                soft_object_paths_unavailable: false,
+                serialization: crate::version::SerializationPolicy::default(),
+                file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
+                file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
+                nested_diagnostics: Default::default(),
+                nesting_depth: Default::default(),
+            };
+            let mut r = Reader::new(&d);
+            parse_properties_report(&mut r, &ctx, d.len() as u64, "/properties")
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn nesting_beyond_the_limit_is_retained_opaque_with_a_diagnostic() {
+    let parse = decode_nested_structs(MAX_NESTED_BLOCK_DEPTH + 10);
+
+    let mut value = &parse.entries[0].value;
+    let mut decoded_levels = 0;
+    while !value.is_opaque() {
+        value = &value["properties"][0]["value"];
+        decoded_levels += 1;
+    }
+    // The block holding the first struct counts as one level.
+    assert_eq!(decoded_levels, MAX_NESTED_BLOCK_DEPTH - 1);
+    assert!(
+        parse
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "property_nesting_limit_exceeded"),
+        "{:#?}",
+        parse.diagnostics
+    );
+}
+
+#[test]
+fn nesting_within_the_limit_decodes_fully() {
+    for levels in [8, MAX_NESTED_BLOCK_DEPTH - 1] {
+        let parse = decode_nested_structs(levels);
+
+        assert!(
+            !parse.entries[0].value.is_opaque(),
+            "{levels} levels: {:?}",
+            parse.entries[0].value
+        );
+        assert!(
+            parse.diagnostics.is_empty(),
+            "{levels} levels: {:#?}",
             parse.diagnostics
         );
     }

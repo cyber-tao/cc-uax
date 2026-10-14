@@ -328,6 +328,7 @@ impl Package {
             file_version_ue4: self.summary.file_version_ue4,
             file_version_ue5: self.summary.file_version_ue5,
             nested_diagnostics: Default::default(),
+            nesting_depth: Default::default(),
         };
         let script_ctx = ScriptStructContext::new(self);
         let mut reader = Reader::new(data);

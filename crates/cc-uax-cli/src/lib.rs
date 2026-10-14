@@ -7,7 +7,7 @@ use cc_uax_core::{AnalysisStatus, AssetAnalysis, AssetView, PackageView};
 use cc_uax_project::{
     AssetKind, AssetOwnership, CachePathPolicy, MountTable, ProjectIndex, ProjectLayout,
     ProjectScanner, ScanDiagnosticSeverity, ScanFailureStage, ScanMode, ScanOptions,
-    read_package_file, strip_asset_extension,
+    catch_decoder_panic, read_package_file, strip_asset_extension,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,9 +102,12 @@ fn execute(cli: &Cli) -> Result<ExitCode> {
 fn analyze_asset(args: &AssetArgs) -> Result<AssetAnalysis> {
     let read = read_package_file(&args.file)
         .with_context(|| format!("failed to read {}", args.file.display()))?;
-    let package = PackageView::parse_prefix(&read.bytes, read.file_len)
-        .with_context(|| format!("failed to parse {}", args.file.display()))?;
-    Ok(package.analyze(args.view.into()))
+    catch_decoder_panic(|| {
+        let package = PackageView::parse_prefix(&read.bytes, read.file_len)
+            .with_context(|| format!("failed to parse {}", args.file.display()))?;
+        Ok(package.analyze(args.view.into()))
+    })
+    .map_err(|message| anyhow::anyhow!("failed to analyze {}: {message}", args.file.display()))?
 }
 
 fn analyze_project(args: &ProjectArgs) -> Result<(ProjectReport, bool)> {
@@ -185,17 +188,24 @@ fn analyze_focused_assets(
     for package in selected {
         let record = &index.assets[&package];
         match read_package_file(&record.file_path) {
-            Ok(read) => match PackageView::parse_prefix(&read.bytes, read.file_len) {
-                Ok(view) => {
-                    analyses.insert(package, view.analyze(AssetView::Full));
+            Ok(read) => match catch_decoder_panic(|| {
+                PackageView::parse_prefix(&read.bytes, read.file_len)
+                    .map(|view| view.analyze(AssetView::Full))
+            }) {
+                Ok(Ok(analysis)) => {
+                    analyses.insert(package, analysis);
                 }
                 // A focused package the parser deliberately does not target has no
                 // full analysis to attach; the inventory record already reports it
                 // as `unsupported`, so this is not a focus failure.
-                Err(error) if error.is_out_of_scope() => {}
-                Err(error) => issues.push(FocusIssue {
+                Ok(Err(error)) if error.is_out_of_scope() => {}
+                Ok(Err(error)) => issues.push(FocusIssue {
                     path: package.clone(),
                     message: format!("failed to parse focused package {package}: {error}"),
+                }),
+                Err(message) => issues.push(FocusIssue {
+                    path: package.clone(),
+                    message: format!("failed to analyze focused package {package}: {message}"),
                 }),
             },
             Err(error) => issues.push(FocusIssue {

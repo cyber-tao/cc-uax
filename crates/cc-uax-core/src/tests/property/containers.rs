@@ -51,6 +51,7 @@ fn optional_property_decodes_set_and_unset() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -118,6 +119,7 @@ fn a_legacy_map_without_an_inner_struct_name_is_its_own_limitation() {
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION
             - 1,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let parse =
@@ -170,6 +172,7 @@ fn legacy_ctx<'a>(names: &'a NameMap) -> ParseCtx<'a> {
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION
             - 1,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     }
 }
 
@@ -580,6 +583,7 @@ fn legacy_struct_array_ctx(names: &NameMap, file_version_ue5: i32) -> ParseCtx<'
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     }
 }
 
@@ -783,6 +787,7 @@ fn multicast_inline_delegate_decodes() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -829,6 +834,7 @@ fn soft_object_property_resolves_list_index() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -872,6 +878,7 @@ fn unavailable_soft_object_path_table_does_not_fall_back_to_inline() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let parse =
@@ -1014,6 +1021,7 @@ fn lazy_object_property_decodes_guid() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -1067,6 +1075,7 @@ fn map_removed_keys_are_discarded() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -1116,6 +1125,7 @@ fn set_removed_elements_are_discarded() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);

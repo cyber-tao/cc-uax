@@ -264,6 +264,7 @@ mod metadata_tests {
             file_version_ue4: ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
             nested_diagnostics: Default::default(),
+            nesting_depth: Default::default(),
         }
     }
 

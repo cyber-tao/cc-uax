@@ -250,6 +250,7 @@ fn node_pin_array_decodes() {
 
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
 
     let vc = PinSerCtx {
@@ -360,6 +361,7 @@ fn node_pin_parse_failure_reports_diagnostic() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
 
     let mut r = Reader::new(&d);
@@ -461,6 +463,7 @@ fn edgraph_pin_type_map_container_decodes() {
 
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
 
     let mut r = Reader::new(&d);
@@ -532,6 +535,7 @@ fn legacy_property_terminator_locates_the_same_pin_stream_as_script_offset() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1009,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let script_offset_context = ParseCtx {
         names: &names,
@@ -543,6 +547,7 @@ fn legacy_property_terminator_locates_the_same_pin_stream_as_script_offset() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1010,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
 
     let mut legacy_reader = Reader::new(&data);
@@ -605,6 +610,7 @@ fn locate_legacy_pin_start_after_bool_property_tags() {
             file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5: fv,
             nested_diagnostics: Default::default(),
+            nesting_depth: Default::default(),
         };
         let mut reader = Reader::new(&data);
         let located = locate_legacy_pin_start(
@@ -754,6 +760,7 @@ fn pin_friendly_name_consumes_ftext_dev_notes() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1018,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut reader = Reader::new(&data);
     let pins = parse_node_pins(&mut reader, data.len() as u64, &context, &pin_context)
@@ -788,6 +795,7 @@ fn legacy_pin_boundary_is_not_guessed_without_none_terminator() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1009,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut reader = Reader::new(&data);
     let diagnostic =
@@ -812,6 +820,7 @@ fn user_defined_pins_follow_framework_name_layout() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: 1017,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
 
     let mut fname_data = Vec::new();
@@ -896,6 +905,7 @@ fn dynamic_cast_pure_state_tail_is_version_gated_and_bounded() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::IMPORT_TYPE_HIERARCHIES,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let bytes = [2u8];
     // UK2Node_ClassDynamicCast inherits the Serialize override, so it carries

@@ -1,5 +1,6 @@
 use crate::cache::{CacheEntry, CachedParse, ProjectCache};
 use crate::entry_points::load_project_entry_points;
+use crate::isolation::catch_decoder_panic;
 use crate::package_file::{PackageBytes, read_package_file};
 use crate::{
     Adjacency, AssetAnalysisSummary, AssetKind, AssetOwnership, AssetRecord, CachePathPolicy,
@@ -1249,7 +1250,8 @@ fn read_asset(path: &Path) -> ReadOutcome {
             };
         }
     };
-    let result = analyze_package_bytes(&package);
+    let result = catch_decoder_panic(|| analyze_package_bytes(&package))
+        .unwrap_or_else(|message| Err(ParseFileError::Parse(message)));
     ReadOutcome {
         bytes_read: package.bytes.len() as u64,
         result,

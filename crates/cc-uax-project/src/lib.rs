@@ -1,6 +1,7 @@
 mod analysis_summary;
 mod cache;
 mod entry_points;
+mod isolation;
 mod layout;
 mod model;
 mod mount;
@@ -67,6 +68,7 @@ pub use analysis_summary::{
 };
 pub use cache::{CACHE_ROOT_ENV, CachePathError, CachePathPolicy};
 pub use entry_points::{ConfigReference, ProjectEntryPoints};
+pub use isolation::catch_decoder_panic;
 pub use layout::{PluginContentRoot, ProjectLayout, ProjectLayoutError};
 pub use model::{
     Adjacency, AssetKind, AssetOwnership, AssetRecord, ExternalPackageKind, ProjectIndex,

@@ -458,6 +458,7 @@ fn property_tag_layout_switches_exactly_at_its_version_gate() {
             file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
             file_version_ue5,
             nested_diagnostics: Default::default(),
+            nesting_depth: Default::default(),
         };
         let mut reader = Reader::new(bytes);
         let parse = parse_properties_report(&mut reader, &ctx, bytes.len() as u64, "/properties");

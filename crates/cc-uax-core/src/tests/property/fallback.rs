@@ -36,6 +36,7 @@ fn excessive_array_count_falls_back_to_hex() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -82,6 +83,7 @@ fn property_value_fallback_reports_diagnostic_context() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let report = parse_properties_report(&mut r, &ctx, d.len() as u64, "/exports/0/properties");
@@ -144,6 +146,7 @@ fn float_curve_parses_as_tagged_fallback() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -193,6 +196,7 @@ fn tagged_fallback_struct_parses_as_properties() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -238,6 +242,7 @@ fn vm_external_function_binding_info_parses_as_tagged_fallback() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let entries = parse_properties(&mut r, &ctx, d.len() as u64);
@@ -296,6 +301,7 @@ fn value_crossing_its_window_falls_back_through_the_read_limit() {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     };
     let mut r = Reader::new(&d);
     let report = parse_properties_report(&mut r, &ctx, d.len() as u64, "/properties");
@@ -328,6 +334,7 @@ fn complete_name_ctx<'a>(names: &'a NameMap) -> ParseCtx<'a> {
         file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
         file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     }
 }
 

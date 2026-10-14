@@ -33,6 +33,7 @@ fn ctx(names: &NameMap, ue4: i32, serialization: SerializationPolicy) -> ParseCt
         file_version_ue4: ue4,
         file_version_ue5: 0,
         nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
     }
 }
 
