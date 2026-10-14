@@ -73,7 +73,7 @@ Passing an explicit `.uproject` file selects that file even when sibling platfor
 
 The default mounts are `/Game` plus every plugin content root under `Plugins/`, mounted the way Unreal mounts them: `/{name}` from the `.uplugin` file's base name, which is often not the plugin's directory name. Without them, plugin packages are invisible to inventory, adjacency, and reachability.
 
-`--mount` adds other content roots or redirects one of the discovered roots. The path after `=` is project-relative, and an explicit mount is added to the discovered set (naming an existing root replaces just that one). A malformed `--mount` exits `1` and produces no report.
+`--mount` adds other content roots or redirects one of the discovered roots. The path after `=` is project-relative, or absolute for a directory outside the project (for example one listed in the `.uproject`'s `AdditionalPluginDirectories`); report paths under such a mount are written as `<mount /Name>/…`, never as the absolute directory. An explicit mount is added to the discovered set (naming an existing root replaces just that one). A malformed `--mount` exits `1` and produces no report.
 
 ### Configured roots
 

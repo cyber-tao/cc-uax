@@ -115,7 +115,7 @@ cc-uax project D:/Games/MyGame `
   --output project-report.json
 ```
 
-`=` 后面的路径相对项目根；显式 mount 是在自动发现的集合上追加（指定同名根时只替换那一个）。`--mount` 语法错误会以退出码 `1` 结束，且不会产出报告。
+`=` 后面的路径相对项目根；项目之外的目录（例如 `.uproject` 的 `AdditionalPluginDirectories` 里列出的目录）可以写绝对路径，报告里该 mount 下的路径写成 `<mount /Name>/…`，不会出现绝对目录。显式 mount 是在自动发现的集合上追加（指定同名根时只替换那一个）。`--mount` 语法错误会以退出码 `1` 结束，且不会产出报告。
 
 ## 8. 把报告限制在上下文窗口内
 

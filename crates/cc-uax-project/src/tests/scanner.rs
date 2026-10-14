@@ -368,7 +368,7 @@ fn world_partition_ownership_is_isolated_by_mount_root() {
     }
 
     let layout = ProjectLayout::discover(&root).unwrap();
-    let mounts = MountTable::parse(&layout, "/Game=Content,/Plugin=Plugins/X/Content").unwrap();
+    let mounts = MountTable::resolve(&layout, &["/Plugin=Plugins/X/Content".to_string()]).unwrap();
     let index = ProjectScanner::with_mounts(layout, mounts)
         .scan(scan_options(ScanMode::Strict))
         .unwrap();

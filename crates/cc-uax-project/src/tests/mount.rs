@@ -38,9 +38,9 @@ fn scans_game_plugin_and_engine_mounts_once() {
     std::fs::write(unmapped.join("Ignored.uasset"), minimal_package()).unwrap();
 
     let layout = ProjectLayout::discover(&root).unwrap();
-    let mounts = MountTable::parse(
+    let mounts = MountTable::resolve(
         &layout,
-        "/Game=Content,/Plugin=Plugins/X/Content,/Engine=Engine/Content",
+        &["/Plugin=Plugins/X/Content,/Engine=Engine/Content".to_string()],
     )
     .unwrap();
     let index = ProjectScanner::with_mounts(layout, mounts)
@@ -132,7 +132,7 @@ fn duplicate_disk_root_is_a_structured_mount_failure() {
     let root = temp_project("duplicate_mount_root");
     std::fs::write(root.join("Content/A.uasset"), minimal_package()).unwrap();
     let layout = ProjectLayout::discover(&root).unwrap();
-    let mounts = MountTable::parse(&layout, "/Game=Content,/Plugin=Content").unwrap();
+    let mounts = MountTable::resolve(&layout, &["/Plugin=Content".to_string()]).unwrap();
     let error = ProjectScanner::with_mounts(layout, mounts)
         .scan(no_cache())
         .unwrap_err();
@@ -160,7 +160,7 @@ fn overlapping_mounts_that_map_the_same_package_fail_indexing() {
     std::fs::write(content_asset, minimal_package()).unwrap();
     std::fs::write(other.join("A.uasset"), minimal_package()).unwrap();
     let layout = ProjectLayout::discover(&root).unwrap();
-    let mounts = MountTable::parse(&layout, "/Game=Content,/Game/Foo=Other").unwrap();
+    let mounts = MountTable::resolve(&layout, &["/Game/Foo=Other".to_string()]).unwrap();
     let error = ProjectScanner::with_mounts(layout, mounts)
         .scan(no_cache())
         .unwrap_err();

@@ -69,24 +69,6 @@ impl MountTable {
         Self { mounts }
     }
 
-    /// Parses a comma-separated `PACKAGE=DIR,?` list; the CLI resolves repeated
-    /// `--mount` values through [`Self::resolve`] instead.
-    #[cfg(test)]
-    pub(crate) fn parse(layout: &ProjectLayout, value: &str) -> Result<Self, MountTableError> {
-        let mut mounts = Vec::new();
-        for raw in value.split(',') {
-            if let Some(spec) = parse_mount_token(layout, raw)? {
-                mounts.push(spec);
-            }
-        }
-        if mounts.is_empty() {
-            return Err(MountTableError::Invalid(
-                "mount table must contain at least one mapping".to_string(),
-            ));
-        }
-        Ok(Self { mounts })
-    }
-
     /// The default mounts with `requested` applied on top.
     ///
     /// Explicit mounts add to the auto-discovered set rather than replacing it,

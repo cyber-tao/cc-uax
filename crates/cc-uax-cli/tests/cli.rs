@@ -351,6 +351,53 @@ fn strict_project_scan_emits_a_partial_report_and_fails() {
     assert!(!path.contains(root.to_str().unwrap()));
 }
 
+// A mount may point outside the project (a plugin from `AdditionalPluginDirectories`),
+// but the report names it by package root and never prints the absolute directory.
+#[test]
+fn a_mount_outside_the_project_is_reported_by_package_root() {
+    let root = temp_dir("external_mount_project");
+    let extra = temp_dir("external_mount_dir");
+    write_package(&root.join("Content/Good.uasset"));
+    std::fs::write(extra.join("Broken.uasset"), b"not a package").unwrap();
+    let mount = format!("/Extra={}", extra.to_str().unwrap());
+    let output = bin()
+        .args([
+            "project",
+            root.to_str().unwrap(),
+            "--no-cache",
+            "--mount",
+            &mount,
+        ])
+        .output()
+        .unwrap();
+    let extra_name = extra.file_name().unwrap().to_str().unwrap().to_string();
+    let extra_path = extra.to_str().unwrap().to_string();
+    let root_path = root.to_str().unwrap().to_string();
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&extra).unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let extra_mount = report["mounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|mount| mount["package_root"] == "/Extra")
+        .expect("the external mount is listed");
+    assert_eq!(extra_mount["relative_path"], "<mount /Extra>");
+    assert_eq!(
+        report["failures"][0]["path"],
+        "<mount /Extra>/Broken.uasset"
+    );
+    for private in [&extra_path, &root_path, &extra_name] {
+        assert!(!stdout.contains(private.as_str()), "{private} leaked");
+        assert!(
+            !stdout.contains(&private.replace('\\', "\\\\")),
+            "{private} leaked escaped"
+        );
+    }
+}
 #[test]
 fn allow_partial_is_an_explicit_zero_exit_override() {
     let root = temp_dir("partial");

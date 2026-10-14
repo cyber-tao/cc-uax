@@ -557,14 +557,32 @@ const SYSTEM_CACHE_PATH_LABEL: &str = "<system cache directory>";
 
 fn project_relative_path(index: &ProjectIndex, path: &Path) -> String {
     let Ok(relative) = path.strip_prefix(index.layout.project_root()) else {
-        // Everything the scan touches is under the project root except the cache
-        // file. A `--cache-file` was named by the caller and can be echoed; the
-        // default one lives under the user's profile and must not be.
-        return if index.cache_file.as_deref() == Some(path) {
-            path.to_string_lossy().replace('\\', "/")
-        } else {
-            SYSTEM_CACHE_PATH_LABEL.to_string()
-        };
+        // Outside the project root there are only the cache file and mounts the
+        // caller pointed elsewhere (a plugin listed in `AdditionalPluginDirectories`).
+        // A `--cache-file` was named by the caller and can be echoed; a mount is
+        // named by its package root instead of the absolute directory, and the
+        // default cache lives under the user's profile and must not be printed.
+        if index.cache_file.as_deref() == Some(path) {
+            return path.to_string_lossy().replace('\\', "/");
+        }
+        let external_mount = index
+            .mounts
+            .mounts()
+            .iter()
+            .filter(|mount| !mount.disk_root().starts_with(index.layout.project_root()))
+            .filter_map(|mount| Some((mount, path.strip_prefix(mount.disk_root()).ok()?)))
+            .max_by_key(|(mount, _)| mount.disk_root().components().count());
+        if let Some((mount, inside)) = external_mount {
+            let label = format!("<mount {}>", mount.package_root());
+            let inside = inside.to_string_lossy().replace('\\', "/");
+            let inside = inside.trim_matches('/');
+            return if inside.is_empty() {
+                label
+            } else {
+                format!("{label}/{inside}")
+            };
+        }
+        return SYSTEM_CACHE_PATH_LABEL.to_string();
     };
     let relative = relative
         .to_string_lossy()

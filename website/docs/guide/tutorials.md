@@ -115,7 +115,7 @@ cc-uax project D:/Games/MyGame `
   --output project-report.json
 ```
 
-The path after `=` is project-relative, and an explicit mount is added to the discovered set (naming an existing root replaces just that one). A malformed `--mount` exits `1` and produces no report.
+The path after `=` is project-relative, or absolute for a directory outside the project (for example one listed in the `.uproject`'s `AdditionalPluginDirectories`); report paths under such a mount are written as `<mount /Name>/…`, never as the absolute directory. An explicit mount is added to the discovered set (naming an existing root replaces just that one). A malformed `--mount` exits `1` and produces no report.
 
 ## 8. Keep a report inside a context window
 
