@@ -74,7 +74,7 @@ pub(super) fn imports_to_model(package: &Package) -> Vec<AssetImport> {
 
 pub(super) fn export_to_model(
     package: &Package,
-    export: &DecodedExport,
+    export: &mut DecodedExport,
     include_serialization: bool,
 ) -> AssetExport {
     let raw = package
@@ -110,9 +110,9 @@ pub(super) fn export_to_model(
         property_status: export.property_status.map(property_status_to_model),
         properties: export
             .properties
-            .as_deref()
+            .take()
             .unwrap_or_default()
-            .iter()
+            .into_iter()
             .map(property_to_model)
             .collect(),
         source_files: export.source_files.as_ref().map(|files| {
@@ -126,7 +126,7 @@ pub(super) fn export_to_model(
                 })
                 .collect()
         }),
-        metadata: export.metadata.clone(),
+        metadata: export.metadata.take(),
         member: export.member.as_ref().map(|member| MemberReference {
             name: member.name.clone(),
             parent: member.parent.clone(),
@@ -233,13 +233,13 @@ pub(super) fn property_status_to_model(status: PropertyParseStatus) -> PropertyD
     }
 }
 
-pub(super) fn property_to_model(property: &PropertyEntry) -> AssetProperty {
+pub(super) fn property_to_model(property: PropertyEntry) -> AssetProperty {
     AssetProperty {
-        name: property.name.clone(),
-        type_name: property.type_str.clone(),
+        name: property.name,
+        type_name: property.type_str,
         array_index: property.array_index,
-        value: property.value.clone(),
-        guid: property.guid.clone(),
+        value: property.value,
+        guid: property.guid,
     }
 }
 

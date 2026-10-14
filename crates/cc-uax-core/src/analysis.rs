@@ -97,7 +97,7 @@ fn analyze_package_of_file(
     let wants_properties = matches!(view, AssetView::Properties | AssetView::Full);
     let wants_references = matches!(view, AssetView::References | AssetView::Full);
     let options = build_decode_options(view);
-    let report = package.decode(bytes, &options);
+    let mut report = package.decode(bytes, &options);
     let rigvm_adapter = if wants_logic {
         build_rigvm_graphs(&report)
     } else {
@@ -114,9 +114,14 @@ fn analyze_package_of_file(
     };
     let mut known_opaque = collect_known_opaque(&report, wants_properties);
     let include_serialization = matches!(view, AssetView::Full);
+    // Counted before the conversion below moves the decoded values out of the
+    // report.
+    let property_coverage = compute_property_coverage(&report, package, wants_properties);
+    // Moving the values instead of cloning them keeps one copy of a large
+    // payload alive rather than two.
     let exports = report
         .exports
-        .iter()
+        .iter_mut()
         .map(|export| export_to_model(package, export, include_serialization))
         .collect::<Vec<_>>();
     let pcg_adapter = build_pcg_graphs(if wants_logic { &exports } else { &[] });
@@ -133,7 +138,6 @@ fn analyze_package_of_file(
 
     let graph_coverage =
         compute_graph_coverage(&report, wants_logic, &control_rig_mirrors, &graphs);
-    let property_coverage = compute_property_coverage(&report, package, wants_properties);
     let pcg_coverage = compute_pcg_coverage(&pcg_adapter);
     let state_tree_coverage = compute_state_tree_coverage(&state_tree_adapter);
     let rigvm_coverage = compute_rigvm_coverage(&rigvm_adapter);

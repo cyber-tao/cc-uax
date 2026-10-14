@@ -644,6 +644,48 @@ fn scans_real_project_from_environment() {
     );
 }
 
+// Packages at or above the large-file threshold take a separate pool, and the
+// index must come out the same as when everything is scheduled together. Their
+// zero padding is never read: a padded file costs the 64 KiB first read, not its size.
+#[test]
+fn scans_large_and_small_packages_into_one_ordered_index() {
+    const LARGE_FILE_BYTES: usize = 16 * 1024 * 1024 + 1;
+    const FIRST_READ_BYTES: u64 = 64 * 1024;
+    let root = temp_project("large_and_small");
+    let content = root.join("Content");
+    let names = ["A", "B", "C", "D", "E"];
+    let mut expected_bytes_read = 0u64;
+    for (position, name) in names.iter().enumerate() {
+        let next = format!("/Game/{}", names[(position + 1) % names.len()]);
+        let mut data = package_with_soft_refs(&[next.as_str()]);
+        if matches!(*name, "B" | "D") {
+            data.resize(LARGE_FILE_BYTES, 0);
+            expected_bytes_read += FIRST_READ_BYTES;
+        } else {
+            expected_bytes_read += data.len() as u64;
+        }
+        std::fs::write(content.join(format!("{name}.uasset")), data).unwrap();
+    }
+    let scanner = ProjectScanner::new(ProjectLayout::discover(&root).unwrap());
+
+    let index = scanner.scan(scan_options(ScanMode::Strict)).unwrap();
+
+    assert!(index.failures.is_empty(), "{:#?}", index.failures);
+    assert_scan_accounting(&index);
+    assert_eq!(
+        index.assets.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["/Game/A", "/Game/B", "/Game/C", "/Game/D", "/Game/E"]
+    );
+    for (position, name) in names.iter().enumerate() {
+        let next = format!("/Game/{}", names[(position + 1) % names.len()]);
+        let references = index.forward_references(&format!("/Game/{name}")).unwrap();
+        assert!(references.contains(&next), "{name} must reference {next}");
+    }
+    assert_eq!(index.stats.bytes_read, expected_bytes_read);
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn synthetic_project_scan_builds_adjacency_without_self_loops() {
     // CI-runnable analogue of scans_real_project_from_environment: hand-built packages

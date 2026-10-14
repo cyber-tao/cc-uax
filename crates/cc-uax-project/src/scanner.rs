@@ -456,6 +456,15 @@ impl SettledStep {
     }
 }
 
+/// A file this large can decode into a value tree many times its size (a 115 MB
+/// ChaosCache package needed over 10 GB), so such files are throttled separately
+/// from ordinary assets.
+const LARGE_PACKAGE_FILE_BYTES: i64 = 16 * 1024 * 1024;
+
+/// Heavy decodes allowed in memory at once. Each can hold gigabytes, so the cap
+/// bounds the peak while the small files keep every global worker busy.
+const LARGE_PACKAGE_CONCURRENCY: usize = 2;
+
 /// A file that still has to be read, parsed and analyzed.
 struct PendingRead {
     file: MountedFile,
@@ -474,18 +483,52 @@ struct PendingRead {
 /// disk, parsed and analyzed with no shared state. Ordering is restored by the
 /// caller, which folds these results back in step order, so the index does not
 /// depend on how the work was scheduled.
+///
+/// Decode time and memory grow with file size, and a few huge packages sit next
+/// to each other in scan order. Work is started largest first, one item per
+/// task, so rayon never leaves a run of heavy files to a single worker, and the
+/// large ones run on a small dedicated pool so only a couple are in memory at
+/// once without occupying the global workers the small files need.
 fn read_pending_assets(steps: &[ScanStep]) -> Vec<ReadOutcome> {
-    let pending: Vec<&PendingRead> = steps
+    let mut pending: Vec<(usize, &PendingRead)> = steps
         .iter()
         .filter_map(|step| match step {
             ScanStep::Pending(pending) => Some(pending),
             ScanStep::Settled(_) => None,
         })
+        .enumerate()
         .collect();
-    pending
-        .into_par_iter()
-        .map(|pending| read_asset(&pending.file.path))
-        .collect()
+    pending.sort_by_key(|&(index, pending)| (std::cmp::Reverse(pending.size), index));
+    let split = pending.partition_point(|(_, pending)| pending.size >= LARGE_PACKAGE_FILE_BYTES);
+    let (large, small) = pending.split_at(split);
+    let read_all = |items: &[(usize, &PendingRead)]| -> Vec<(usize, ReadOutcome)> {
+        items
+            .par_iter()
+            .with_max_len(1)
+            .map(|&(index, pending)| (index, read_asset(&pending.file.path)))
+            .collect()
+    };
+    let mut outcomes = match rayon::ThreadPoolBuilder::new()
+        .num_threads(LARGE_PACKAGE_CONCURRENCY)
+        .build()
+    {
+        Ok(large_pool) => std::thread::scope(|scope| {
+            let large_outcomes = scope.spawn(|| large_pool.install(|| read_all(large)));
+            let mut outcomes = read_all(small);
+            match large_outcomes.join() {
+                Ok(large_outcomes) => outcomes.extend(large_outcomes),
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+            outcomes
+        }),
+        Err(_) => {
+            let mut outcomes = read_all(small);
+            outcomes.extend(read_all(large));
+            outcomes
+        }
+    };
+    outcomes.sort_unstable_by_key(|&(index, _)| index);
+    outcomes.into_iter().map(|(_, outcome)| outcome).collect()
 }
 
 #[derive(Debug)]
