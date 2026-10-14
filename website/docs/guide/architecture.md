@@ -13,8 +13,10 @@ cc-uax/
 │   ├── cc-uax-core/       # byte-bound package parsing, typed values, graphs, coverage
 │   ├── cc-uax-project/    # project discovery, inventory, adjacency, ownership, cache
 │   └── cc-uax-cli/        # asset/project commands and JSON rendering
-└── skills/
-    └── cc-uax/            # full Claude Code / Codex skill package
+├── skills/
+│   └── cc-uax/            # full Claude Code / Codex skill package
+├── tools/                 # UE version/opcode/native-struct table generator and corpus harness
+└── website/               # VitePress documentation site
 ```
 
 Dependency direction is one-way:
@@ -35,6 +37,7 @@ The public site in `website/` is not a Cargo workspace member. It is built by Gi
 ```bash
 bun install --cwd website
 bun run --cwd website dev
+bun run --cwd website build
 ```
 
 Contributor-level parsing rules live in [`CLAUDE.md`](https://github.com/cyber-tao/cc-uax/blob/master/CLAUDE.md).

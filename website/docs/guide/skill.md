@@ -13,10 +13,10 @@ Copy the entire [`skills/cc-uax/`](https://github.com/cyber-tao/cc-uax/tree/mast
 | Codex | `~/.codex/skills/cc-uax/` | `<repo>/.codex/skills/cc-uax/` |
 | Agents-compatible clients | `~/.agents/skills/cc-uax/` | `<repo>/.agents/skills/cc-uax/` |
 
-Prebuilt installers already place this directory next to the binary. From a source checkout, `./dev-install.sh` or `.\dev-install.ps1` links the working-tree skill into those user-level locations.
+Prebuilt installers copy the skill into those three user-level locations automatically (and release archives also bundle `skills/cc-uax/` next to the binary). From a source checkout, `./dev-install.sh` or `.\dev-install.ps1` links the working-tree skill into those user-level locations; see [Install](./install.md).
 
 Ask the agent to:
 
-1. Scan the project first (`cc-uax project`).
+1. Scan the project first (`cc-uax project`; see [Tutorials](./tutorials.md)).
 2. Cite `graphs[].edges`, canonical package paths, and `coverage` / `diagnostics`.
 3. Keep `partial`, `unsupported`, and `known_opaque` in the conclusion instead of inventing missing edges.

@@ -5,7 +5,7 @@ description: Install prebuilt cc-uax releases or build the workspace from source
 
 # Install
 
-Prebuilt releases install the binary and the complete agent-skill directory.
+Prebuilt releases verify the archive's SHA-256 checksum, install the `cc-uax` binary (`~/.local/bin` on Linux/macOS, `~\AppData\Local\Programs\cc-uax` on Windows), and copy the complete [agent-skill](./skill.md) directory into `~/.claude/skills/cc-uax`, `~/.codex/skills/cc-uax`, and `~/.agents/skills/cc-uax`.
 
 ## Linux / macOS
 
@@ -19,7 +19,17 @@ curl -fsSL https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.sh 
 irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
 ```
 
-<InstallTabs />
+Set `INSTALL_DIR` to change the binary directory, `VERSION` to pin a release tag, or `NO_SKILL=1` to skip copying the agent skill.
+
+To uninstall a prebuilt release (binary, user `PATH` entry on Windows, and installed skills):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.sh | bash -s -- uninstall
+```
+
+```powershell
+$env:UNINSTALL='1'; irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+```
 
 ## Build from source
 
@@ -68,4 +78,5 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
+python -m unittest discover -s tools
 ```

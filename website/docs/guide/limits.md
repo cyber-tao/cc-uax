@@ -23,9 +23,9 @@ Rejected rather than guessed at:
 - above `FileVersionUE4` 522 or `FileVersionUE5` 1018 (a layout this parser has not seen)
 - cooked packages, including anything flagged `PKG_Cooked` or `PKG_UnversionedProperties`
 - unversioned packages
-- UE3, big-endian, and package-level compression
+- big-endian and package-level compression
 
-`cc-uax asset` exits `1` with an error document for an out-of-scope package. `cc-uax project` indexes it as `unsupported` evidence and still exits `0`.
+`cc-uax asset` exits `1` with an error document for an out-of-scope package. `cc-uax project` indexes it as `unsupported` evidence and still exits `0` (see [CLI](./cli.md) and [Reports](./reports.md)).
 
 A UE4-format package (`FileVersionUE5` = 0, `FileVersionUE4` 214–522) is not unsupported: it is accepted and analysed by the same decoders as a UE5-format one, and carries `file_version_ue4` instead of `file_version_ue5`.
 
@@ -36,7 +36,7 @@ A UE4-format package (`FileVersionUE5` = 0, `FileVersionUE4` 214–522) is not u
 - set and map element structs in legacy (below 1012) property tags, which record no struct name and so stay opaque unless the property's declaration is known: from the package's own generated class (a Blueprint variable of an instance whose class is in the same package) or from the engine declarations cc-uax carries, scoped to the type that declares them. An instance whose class lives in another package, a struct declared by a `UserDefinedStruct` (its fields are not decoded), and native owners cc-uax does not list stay opaque
 - payloads whose layout depends on UE's reflection or class registry
 - runtime behavior not evidenced by serialized graphs, properties, configuration, or references
-- plugin-native formats without a verified UE4.0–5.8 serialization contract
+- engine or plugin structs with custom native serializers (`TStructOpsTypeTraits` `WithSerializer` / `WithStructuredSerializer`, or flagged native in a ≥1012 tag) that do not have a `cc-uax` native decoder yet; their payloads are reported as `@opaque: "native_serializer_undecoded"` with `type` naming the struct and a `native_struct_undecoded` warning, so a project report's opaque groups list exactly which native structs are missing
 - memory for a single very large asset: a package with hundreds of megabytes of tagged data (Chaos caches, long animation sequences) decodes into a value tree several times its size. A project scan keeps at most two such packages in memory at once, but `cc-uax asset --view full` on one, especially with `--max-output-bytes`, can need several gigabytes
 
 Compiled Blueprint script is no longer on that list: `UStruct`, `UFunction` and `UClass` are decoded as structured fields and the Kismet stream is disassembled, so a Blueprint's functions, variables and the targets its compiled code reaches are reported evidence. What the linker tables still cannot hold is an asset path typed into a graph pin as a string, and `reference_evidence` measures that residue per asset instead of leaving it as an open-ended caveat.

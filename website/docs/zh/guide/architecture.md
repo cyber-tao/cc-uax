@@ -13,8 +13,10 @@ cc-uax/
 │   ├── cc-uax-core/       # 绑定字节的包解析、强类型值、图和 coverage
 │   ├── cc-uax-project/    # 项目发现、清单、邻接、归属和缓存策略
 │   └── cc-uax-cli/        # asset/project 命令与 JSON 渲染
-└── skills/
-    └── cc-uax/            # 完整 Claude Code / Codex skill 包
+├── skills/
+│   └── cc-uax/            # 完整 Claude Code / Codex skill 包
+├── tools/                 # UE 版本/字节码/原生结构体表生成脚本与语料验收 harness
+└── website/               # VitePress 文档站点
 ```
 
 依赖方向保持单向：
@@ -35,6 +37,7 @@ cc-uax-cli ──> cc-uax-project ──> cc-uax-core
 ```bash
 bun install --cwd website
 bun run --cwd website dev
+bun run --cwd website build
 ```
 
 贡献者应同时阅读 [`CLAUDE.md`](https://github.com/cyber-tao/cc-uax/blob/master/CLAUDE.md) 中的解析约束。

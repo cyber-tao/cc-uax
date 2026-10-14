@@ -23,9 +23,9 @@ description: cc-uax 的支持范围、拒绝策略和当前具名缺口。
 - 高于 `FileVersionUE4` 522 或 `FileVersionUE5` 1018（本解析器未见过的布局）
 - cooked 包，包括带 `PKG_Cooked` 或 `PKG_UnversionedProperties` 标志的包
 - 无版本包
-- UE3、大端，以及包级压缩
+- 大端以及包级压缩
 
-`cc-uax asset` 对超范围包以退出码 `1` 输出 error 文档。`cc-uax project` 把它记为 `unsupported` 证据，进程仍以 `0` 退出。
+`cc-uax asset` 对超范围包以退出码 `1` 输出 error 文档。`cc-uax project` 把它记为 `unsupported` 证据，进程仍以 `0` 退出（见 [CLI](./cli.md) 与[报告](./reports.md)）。
 
 UE4 格式的包（`FileVersionUE5` = 0，`FileVersionUE4` 为 214–522）不是 unsupported：它与 UE5 格式的包由同一批解码器接受并分析，并带有 `file_version_ue4` 而不是 `file_version_ue5`。
 
@@ -36,7 +36,7 @@ UE4 格式的包（`FileVersionUE5` = 0，`FileVersionUE4` 为 214–522）不�
 - 旧版（低于 1012）属性 tag 中的 set/map 元素 struct：tag 不记录 struct 名，除非该属性的声明已知：来自包自身的生成类（其类在同一个包内的实例上的 Blueprint 变量），或来自 cc-uax 携带的引擎声明（限定在声明它们的类型内）。类位于其他包的实例、由 `UserDefinedStruct` 声明的 struct（其字段不会被解码），以及 cc-uax 未列出的原生所有者，仍保持 opaque
 - 布局依赖 UE 反射或类注册表的 payload
 - 无法由序列化图、属性、配置或引用证明的运行时行为
-- 尚未核对 UE4.0–5.8 序列化契约的插件原生格式
+- 尚未内置 `cc-uax` 专用解码器的引擎或插件原生序列化 struct（`TStructOpsTypeTraits` 声明 `WithSerializer` / `WithStructuredSerializer`，或在 `≥1012` tag 上带原生标志）；其 payload 会报告为 `@opaque: "native_serializer_undecoded"`（`type` 指明 struct 名）并附带 `native_struct_undecoded` 警告，因此项目报告的 opaque 分组会直接列出缺少哪些原生 struct
 - 单个超大资产的内存：tagged 数据达到数百 MB 的包（Chaos 缓存、长动画序列）会解码成数倍于其大小的值树。项目扫描同一时间最多只在内存中保留两个这样的包，但对这类资产执行 `cc-uax asset --view full`（尤其是加 `--max-output-bytes` 时）可能需要数 GB 内存
 
 编译后的 Blueprint 字节码已经不在这个清单里：`UStruct`、`UFunction` 和 `UClass` 按结构化字段解码，Kismet 指令流也会反汇编，因此 Blueprint 的函数、变量以及编译代码触及的目标都是可报告的证据。linker 表仍然装不下的，是以字符串形式填进图 pin 的资源路径，`reference_evidence` 会按资产逐个度量这部分残差，而不是留一句没有边界的免责声明。

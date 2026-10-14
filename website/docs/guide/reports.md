@@ -17,7 +17,9 @@ The field-level contract is [`report-contract.md`](https://github.com/cyber-tao/
 | `partial` | The report is usable, but at least one requested region failed, remained opaque, or could not be linked. |
 | `unsupported` | The requested capability cannot be derived from this package/version. |
 
-`known_opaque` is a deliberate capability result, not success. Examples include compiled RigVM bytecode and compressed RigHierarchy payloads. A report with such a requested gap must not be promoted to `complete`.
+`known_opaque` is a deliberate capability result, not success. Examples include compiled RigVM bytecode and compressed RigHierarchy payloads (see [Scope and limits](./limits.md)). A report with such a requested gap must not be promoted to `complete`.
+
+For a project report, top-level `status` is `partial` when any `failures` entry exists, any `--focus` issue exists, or any `diagnostics` entry outside the `cache` stage exists (such as a skipped symbolic link, a `Content` tree shared by several `.uproject` files, or an unlistable directory). Aggregate `analysis.status` is computed from the assets alone, so a report can carry `status=partial` alongside `analysis.status=complete` — read `diagnostics` to see why.
 
 An empty diagnostics array alone does not prove completeness. Check `status`, `coverage`, exact byte consumption, and `capabilities` together.
 
@@ -26,15 +28,20 @@ An empty diagnostics array alone does not prove completeness. Check `status`, `c
 ```jsonc
 {
   "schema_version": /* see report-contract.md */,
-  "status": "complete",
   "view": "full",
+  "status": "complete",
   "summary": { /* package name, file/custom versions, engine version, table counts */ },
+  "references": { /* assets, scripts, soft, editor_only */ },
+  "reference_evidence": { /* present in full view: cross-check of decoded values against tables */ },
+  "imports": [ /* … */ ],
+  "exports": [ /* tagged properties, metadata, source_files, member, script, serialization */ ],
+  "graphs": [ /* K2/EdGraph; also rigvm_graphs, pcg_graphs, state_tree_graphs */ ],
   "coverage": {
     /* non-zero requested/decoded/opaque/failed counters */
   },
+  "diagnostics": [ /* … */ ],
   "capabilities": [ /* capability-specific evidence and limitations */ ],
-  "exports": [ /* … */ ],
-  "graphs": [ /* … */ ]
+  "known_opaque": [ /* per-region byte ranges and reasons */ ]
 }
 ```
 
@@ -50,9 +57,16 @@ Sparse output: empty or default fields (`null`, `[]`, `false`, `""`, `"None"`, `
   "mounts": [],
   "entry_points": {},
   "reachability": { /* configured roots, reachable packages, closure members, gaps */ },
-  "stats": { /* every filesystem/index/cache counter, including zeros */ },
   "analysis": { /* aggregate status, asset counts, summed coverage, capability histogram, FileVersionUE5, FileVersionUE4 and engine-release distributions */ },
+  "stats": { /* every filesystem/index/cache counter, including zeros */ },
   "inventory": [ /* one compact per-asset analysis summary per package */ ],
+  "forward": { /* linker-table outbound adjacency */ },
+  "reverse": { /* linker-table inbound adjacency */ },
+  "value_references": { /* value-only edges from decoded properties, pins, and bytecode */ },
+  "editor_only_references": { /* forward edges UE recorded as not used in game */ },
+  "ownership_closure": { /* World Partition and decoded Level Instance / PLA ownership */ },
+  "failures": [ /* … */ ],
+  "diagnostics": [ /* … */ ],
   "focused": { /* full AssetAnalysis for packages matching --focus */ }
 }
 ```
@@ -61,7 +75,8 @@ Sparse output: empty or default fields (`null`, `[]`, `false`, `""`, `"None"`, `
 
 Use package path plus adapter and graph/model identity as the namespace. Display names are labels.
 
-- K2/EdGraph edges have `kind=exec|data`. Intra-graph connectivity is carried by `edges`. A pin's `linked_to` retains only cross-graph and unresolved connections.
+- Every `path` naming an export in `diagnostics[]` and `known_opaque[]` is `/exports/<index>/...` where `<index>` is the 1-based package index (`exports[].index`), not a 0-based array position.
+- K2/EdGraph edges have `kind=exec|data`. Intra-graph connectivity is carried by `edges`. A pin's `linked_to` retains only cross-graph and unresolved connections. A pin stored as a separate `UEdGraphPin_Deprecated` object (UE4.0–4.12, before `EdGraphPinOptimized`) has no GUID and is identified as `export:<N>` in `pin_id` and edges.
 - RigVM links store source and target pin paths. Do not double-count the editor mirror graph.
 - StateTree and PCG nodes carry distilled fields plus a stable `index`. Read full tagged properties from the matching `exports[]` entry.
 

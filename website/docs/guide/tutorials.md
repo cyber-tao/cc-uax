@@ -17,13 +17,13 @@ cc-uax project D:/Games/MyGame --output project-report.json
 
 Read these fields first, in this order:
 
-1. `status`, `stats`, and `failures` — did the scan hold together?
+1. `status`, `stats`, `failures`, and `diagnostics` — did the scan hold together, and did any non-cache scan diagnostic mark top-level `status` as `partial`?
 2. `entry_points` — `GameDefaultMap`, `GameInstanceClass`, `GlobalDefaultGameMode`, and the other config-derived roots.
 3. `reachability.configured_roots` and `reachability.reachable_runtime_packages` — what those roots actually reach.
-4. `analysis` — complete / partial / unsupported / failed counts.
-5. `forward` / `reverse` — cross-package adjacency for the whole scan.
+4. `analysis` — complete / partial / unsupported / failed counts, capability histogram, and file-version / engine-release distributions.
+5. `forward` / `reverse` (plus `value_references` and `editor_only_references`) — cross-package adjacency for the whole scan.
 
-A missing field is the default (empty / false / zero), not an unfinished scan. Field-level meaning lives in [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md).
+A missing field is the default (empty / false / zero), not an unfinished scan. Field-level meaning lives in [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md); see also [Reports](./reports.md).
 
 If several `.uproject` files share one Content tree, the scan still runs: entry points then come from the shared `Config/`, and a `config` diagnostic lists the candidates. Pass one file explicitly when you need that descriptor's own entry points:
 
@@ -54,7 +54,7 @@ Then:
 2. Treat each entry in `graphs` as a separate graph. Identity is `full_name` / the owning export, not the display `name`. Never join two `BeginPlay` nodes across EventGraph and a function graph because the labels match.
 3. Follow `edges` where `kind` is `exec` for control flow, and `kind` is `data` (or a pin `default_value` / `default_object`) for values, call targets, and spawn classes.
 4. Use `edges` for in-graph connectivity. A pin's `linked_to` is only for cross-graph or unresolved links.
-5. Read `nodes[].member` for the function, event, or variable the node calls. Read `user_defined_pins` on custom events and functions.
+5. Read `nodes[].member` for the function, event, or variable the node calls. Read `user_defined_pins` on custom events and functions. Read `exports[].script` on function and class exports for reflected parameter/local/variable declarations and disassembled Kismet `bytecode` (including per-function `bytecode.references`).
 6. For Control Rig, use `rigvm_graphs` and `links` (`source_pin_path` → `target_pin_path`). Do not also count the editor mirror in `graphs`. Compiled VM bytecode stays `known_opaque`.
 7. For StateTree / PCG, use `state_tree_graphs` / `pcg_graphs`. A node's full tagged properties live on the matching `exports[]` entry by `index`.
 
@@ -75,7 +75,7 @@ reverse["/Game/Blueprints/BP_Player"]  →  packages that reference it
 forward["/Game/Blueprints/BP_Player"] →  packages it references
 ```
 
-`reachability.isolated_project_assets` and `reachability.unreachable_project_assets` are graph facts under the scanned mounts, not proof that deletion is safe. Soft loads, primary asset rules, localization, and runtime-generated names sit outside that graph. `reachability.editor_only_reachable` lists the packages reachable from the configured roots only through dependencies UE recorded as editor-only.
+`reachability.isolated_project_assets` and `reachability.unreachable_project_assets` are graph facts under the scanned mounts, not proof that deletion is safe. Soft loads, primary asset rules, localization, and runtime-generated names sit outside that graph. `value_references` and `reachability.value_reference_only_reachable` measure paths named only in decoded values (such as string pin defaults) rather than linker tables, and `reachability.editor_only_reachable` lists the packages reachable from the configured roots only through dependencies UE recorded as editor-only.
 
 A UE4-format package that was never resaved in UE5 (`FileVersionUE5` = 0) is analysed like any other: its properties, graphs and linker reference tables all contribute, so what it references is reachable through it and is not reported as unreachable merely because only a UE4-format package points to it.
 

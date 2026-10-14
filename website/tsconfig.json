@@ -10,5 +10,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vitepress/client"]
   },
-  "include": [".vitepress/**/*.ts", "docs/.vitepress/**/*.ts", "docs/.vitepress/**/*.vue"]
+  "include": ["docs/.vitepress/**/*.ts", "docs/.vitepress/**/*.vue"]
 }

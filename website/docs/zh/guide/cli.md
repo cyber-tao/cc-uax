@@ -9,7 +9,7 @@ CLI 使用两个明确的工作流。两个命令共用的全局参数：`--comp
 
 当调用方上下文窗口有限时，用 `--max-output-bytes <N>` 把渲染出的 JSON 限制在 N 个 UTF-8 字节内。输出仍是合法 JSON，保留顶层证据骨架，并在顶层 `output` 块记录 `truncated` 及每个被省略的区段。`output.truncated=true` 只表示渲染预算，不表示证据不完整。
 
-字段级含义、两条已知预算限制以及退出码契约见 [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)。
+字段级含义、两条已知预算限制以及退出码契约见 [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)；另见[报告](./reports.md)与[教程](./tutorials.md)。
 
 ## 分析单个资产
 
@@ -22,10 +22,10 @@ cc-uax asset <FILE> [--view summary|logic|properties|references|full]
 | View | 适用场景 | 主要区段 |
 |---|---|---|
 | `summary` | 身份、版本、coverage、capabilities | `summary`、`coverage`、`capabilities`、`diagnostics` |
-| `logic` | 蓝图 / Niagara / RigVM / StateTree / PCG 图 | `graphs`、`rigvm_graphs`、`state_tree_graphs`、`pcg_graphs` |
-| `properties` | 带标签属性和类默认值 | `exports[].properties` |
+| `logic` | 蓝图 / Niagara / RigVM / StateTree / PCG 图与编译脚本 | `graphs`、`rigvm_graphs`、`state_tree_graphs`、`pcg_graphs`、`exports[].script` |
+| `properties` | 带标签属性、类默认值与元数据 | `exports[].properties`、`exports[].metadata`、`exports[].source_files`、`package_metadata` |
 | `references` | 该文件的 import 与 soft path | `references`、`imports` |
-| `full` | 单个体积可控的资产，含 export `serialization` | 以上全部 |
+| `full` | 单个体积可控的资产，含 export `serialization` 与 `reference_evidence` | 以上全部 + `exports[].serialization`、`reference_evidence` |
 
 ```powershell
 # 资产身份、状态、coverage 和 capabilities
@@ -81,7 +81,7 @@ Configured root 同时来自 `GameMapsSettings` 和 `ProjectPackagingSettings` �
 
 ### Strict 模式与缓存
 
-项目分析默认采用 **strict** 模式。任何已映射资产读取、索引或解析失败都会生成结构化 failure 并以退出码 `2` 结束。本工具按设计不处理的包——UE3、cooked、unversioned、`FileVersionUE4` 低于 214、大端或包级压缩——会作为 `unsupported` 证据进入 inventory，进程仍以 `0` 退出。UE4 格式的包（`FileVersionUE5` = 0）与其他包一样被分析，并带有 `file_version_ue4`。
+项目分析默认采用 **strict** 模式。任何已映射资产读取、索引或解析失败，扫描过程中的 mount 或 cache 错误，或 `--focus` 模式未匹配到任何已索引包，都会生成结构化 failure 并以退出码 `2` 结束。本工具按设计不处理的包——UE3、cooked、unversioned、`FileVersionUE4` 低于 214、高于 `FileVersionUE4` 522 或 `FileVersionUE5` 1018、大端或包级压缩——会作为 `unsupported` 证据进入 inventory，进程仍以 `0` 退出（见[范围与限制](./limits.md)）。UE4 格式的包（`FileVersionUE5` = 0，`FileVersionUE4` 214–522）与其他包一样被分析，并带有 `file_version_ue4`。
 
 `--allow-partial` 只是把 hard scan failure 降级为零退出，不会改写 `status`、`failures` 或 coverage。退出码 `1` 表示根本没能产出报告（资产不可读、项目无法发现、`--mount` 语法错误、写出失败）。
 

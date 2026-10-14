@@ -8,9 +8,9 @@ const guideEn = [
   { text: 'CLI', link: '/guide/cli' },
   { text: 'Tutorials', link: '/guide/tutorials' },
   { text: 'Reports', link: '/guide/reports' },
+  { text: 'Scope and limits', link: '/guide/limits' },
   { text: 'Architecture', link: '/guide/architecture' },
   { text: 'Agent skill', link: '/guide/skill' },
-  { text: 'Scope and limits', link: '/guide/limits' },
 ]
 
 const guideZh = [
@@ -18,9 +18,9 @@ const guideZh = [
   { text: 'CLI', link: '/zh/guide/cli' },
   { text: '教程', link: '/zh/guide/tutorials' },
   { text: '报告', link: '/zh/guide/reports' },
+  { text: '范围与限制', link: '/zh/guide/limits' },
   { text: '架构', link: '/zh/guide/architecture' },
   { text: 'Agent Skill', link: '/zh/guide/skill' },
-  { text: '范围与限制', link: '/zh/guide/limits' },
 ]
 
 export default defineConfig({
@@ -141,19 +141,6 @@ export default defineConfig({
         footer: {
           message: '以 MIT 许可证发布。',
           copyright: 'UE4.0–5.8 编辑器包 · 证据，而不是猜测',
-        },
-      },
-      markdown: {
-        container: {
-          tipLabel: '提示',
-          warningLabel: '注意',
-          dangerLabel: '警告',
-          infoLabel: '说明',
-          detailsLabel: '详情',
-        },
-        codeCopyButton: {
-          tooltipText: '复制代码',
-          copiedText: '已复制',
         },
       },
     },

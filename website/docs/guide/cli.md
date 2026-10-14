@@ -9,7 +9,7 @@ The CLI has two explicit workflows. Global options apply to both: `--compact`, `
 
 When a consumer's context window is limited, pass `--max-output-bytes <N>` to cap rendered JSON at N UTF-8 bytes. Output stays valid JSON with the top-level evidence skeleton intact and a top-level `output` block recording `truncated` and every elided section. `output.truncated=true` is a render budget, not incomplete evidence.
 
-Field-level meaning, the two documented budget limits, and the exit-code contract live in [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md).
+Field-level meaning, the two documented budget limits, and the exit-code contract live in [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md); see also [Reports](./reports.md) and [Tutorials](./tutorials.md).
 
 ## Analyze one asset
 
@@ -22,10 +22,10 @@ cc-uax asset <FILE> [--view summary|logic|properties|references|full]
 | View | Use when you need | Typical sections |
 |---|---|---|
 | `summary` | Identity, versions, coverage, capabilities | `summary`, `coverage`, `capabilities`, `diagnostics` |
-| `logic` | Blueprint / Niagara / RigVM / StateTree / PCG graphs | `graphs`, `rigvm_graphs`, `state_tree_graphs`, `pcg_graphs` |
-| `properties` | Tagged properties and class defaults | `exports[].properties` |
+| `logic` | Blueprint / Niagara / RigVM / StateTree / PCG graphs and compiled script | `graphs`, `rigvm_graphs`, `state_tree_graphs`, `pcg_graphs`, `exports[].script` |
+| `properties` | Tagged properties, class defaults, and metadata | `exports[].properties`, `exports[].metadata`, `exports[].source_files`, `package_metadata` |
 | `references` | This file's imports and soft paths | `references`, `imports` |
-| `full` | One bounded asset, including export `serialization` | all of the above |
+| `full` | One bounded asset, including export `serialization` and `reference_evidence` | all of the above + `exports[].serialization`, `reference_evidence` |
 
 ```powershell
 # High-level identity, status, coverage, and capabilities
@@ -81,7 +81,7 @@ Configured roots come from `GameMapsSettings` and from the `ProjectPackagingSett
 
 ### Strict mode and cache
 
-Project analysis is **strict by default**. A mapped asset that cannot be read, indexed, or parsed produces a structured failure and exit code `2`. A package this tool deliberately does not target — UE3, cooked, unversioned, a `FileVersionUE4` below 214, big-endian, or package-compressed — is indexed as `unsupported` evidence and the run still exits `0`. A UE4-format package (`FileVersionUE5` = 0) is analysed like any other and carries `file_version_ue4`.
+Project analysis is **strict by default**. A mapped asset that cannot be read, indexed, or parsed, an in-scan mount or cache error, or a `--focus` pattern that matches nothing produces a structured failure and exit code `2`. A package this tool deliberately does not target — UE3, cooked, unversioned, a `FileVersionUE4` below 214, anything above `FileVersionUE4` 522 or `FileVersionUE5` 1018, big-endian, or package-compressed — is indexed as `unsupported` evidence and the run still exits `0` (see [Scope and limits](./limits.md)). A UE4-format package (`FileVersionUE5` = 0, `FileVersionUE4` 214–522) is analysed like any other and carries `file_version_ue4`.
 
 `--allow-partial` downgrades a hard scan failure to a zero exit. It does not rewrite `status`, `failures`, or coverage. Exit `1` means no report could be produced at all (unreadable asset, undiscoverable project, malformed `--mount`, failed write).
 

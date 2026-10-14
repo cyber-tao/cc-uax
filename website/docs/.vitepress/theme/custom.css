@@ -1,16 +1,14 @@
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap');
 
 :root {
-  --vp-font-family-base: 'Outfit', 'Segoe UI', sans-serif;
+  --vp-font-family-base: 'Outfit', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   --vp-font-family-mono: 'IBM Plex Mono', 'Cascadia Code', ui-monospace, monospace;
   --uax-mint: #3ee0b2;
   --uax-mint-dim: #1fa87f;
   --uax-blue: #7aa2ff;
   --uax-gold: #f0b429;
   --uax-ink: #07090f;
-}
-
-:root {
   --vp-c-brand-1: #1fa87f;
   --vp-c-brand-2: #178c6a;
   --vp-c-brand-3: #127258;

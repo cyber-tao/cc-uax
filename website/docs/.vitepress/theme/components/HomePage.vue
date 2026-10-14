@@ -46,7 +46,7 @@ const t = computed(() =>
           {
             k: '04',
             title: '项目级索引',
-            body: '一次扫描建立资产清单、前向/反向邻接，以及 World Partition 外部包归属闭包。',
+            body: '一次扫描建立资产清单、前向/反向邻接、可达性，以及 World Partition 外部包归属闭包。',
           },
           {
             k: '05',
@@ -66,8 +66,13 @@ const t = computed(() =>
         projectBody: '一次扫描，再按 --focus 下钻。默认挂载 /Game 和每个插件 Content。',
         archTitle: '单向依赖',
         archBody: '三个 crate，职责分开。core 从不依赖项目扫描或 CLI 呈现。',
+        archMore: '查看架构',
+        archCliDesc: '命令、view / focus、JSON 渲染',
+        archProjectDesc: '发现、清单、邻接、归属、缓存',
+        archCoreDesc: '绑定字节的解析、图、coverage',
         ctaTitle: '先扫项目，再下钻资产',
         ctaBody: '需要引用或可达性时，不要对每个蓝图单独跑一遍 asset。',
+        tutorials: '使用教程',
         visualFile: 'BP_Player.uasset',
         visualMeta: 'UE 5.4 · FileVersionUE5 1012',
         visualStatus: 'complete',
@@ -106,7 +111,7 @@ const t = computed(() =>
           {
             k: '04',
             title: 'Project indexing',
-            body: 'One scan builds inventory, forward/reverse adjacency, and World Partition ownership closure.',
+            body: 'One scan builds inventory, forward/reverse adjacency, reachability, and World Partition ownership closure.',
           },
           {
             k: '05',
@@ -126,8 +131,13 @@ const t = computed(() =>
         projectBody: 'Scan once, then drill in with --focus. Default mounts are /Game plus every plugin Content root.',
         archTitle: 'One-way dependencies',
         archBody: 'Three crates, separated on purpose. Core never owns filesystem scanning or JSON presentation.',
+        archMore: 'See architecture',
+        archCliDesc: 'Commands, views / focus, JSON rendering',
+        archProjectDesc: 'Discovery, inventory, adjacency, ownership, cache',
+        archCoreDesc: 'Byte-bound parsing, graphs, coverage',
         ctaTitle: 'Scan the project first, then drill in',
         ctaBody: 'Do not run asset once per Blueprint when you need references or reachability.',
+        tutorials: 'Tutorials',
         visualFile: 'BP_Player.uasset',
         visualMeta: 'UE 5.4 · FileVersionUE5 1012',
         visualStatus: 'complete',
@@ -241,20 +251,20 @@ const t = computed(() =>
       <div>
         <h2>{{ t.archTitle }}</h2>
         <p>{{ t.archBody }}</p>
-        <a class="more" :href="href('/guide/architecture')">{{ zh ? '查看架构' : 'See architecture' }}</a>
+        <a class="more" :href="href('/guide/architecture')">{{ t.archMore }}</a>
       </div>
       <ol>
         <li>
           <strong>cc-uax-cli</strong>
-          <span>{{ zh ? '命令、view / focus、JSON 渲染' : 'Commands, views / focus, JSON rendering' }}</span>
+          <span>{{ t.archCliDesc }}</span>
         </li>
         <li>
           <strong>cc-uax-project</strong>
-          <span>{{ zh ? '发现、清单、邻接、归属、缓存' : 'Discovery, inventory, adjacency, ownership, cache' }}</span>
+          <span>{{ t.archProjectDesc }}</span>
         </li>
         <li>
           <strong>cc-uax-core</strong>
-          <span>{{ zh ? '绑定字节的解析、图、coverage' : 'Byte-bound parsing, graphs, coverage' }}</span>
+          <span>{{ t.archCoreDesc }}</span>
         </li>
       </ol>
     </section>
@@ -264,7 +274,7 @@ const t = computed(() =>
       <p>{{ t.ctaBody }}</p>
       <div class="actions">
         <a class="btn primary" :href="href('/guide/install')">{{ t.install }}</a>
-        <a class="btn ghost" :href="href('/guide/tutorials')">{{ zh ? '使用教程' : 'Tutorials' }}</a>
+        <a class="btn ghost" :href="href('/guide/tutorials')">{{ t.tutorials }}</a>
       </div>
     </section>
   </div>
@@ -310,7 +320,7 @@ h2 {
 
 .eyebrow {
   margin: 0 0 14px;
-  color: var(--uax-mint);
+  color: var(--vp-c-brand-1);
   font-family: var(--vp-font-family-mono);
   font-size: 12px;
   letter-spacing: 0.08em;
@@ -362,6 +372,10 @@ h1 {
 .btn.primary {
   background: var(--vp-c-brand-1);
   color: #062018;
+}
+
+.btn.primary:hover {
+  background: var(--vp-c-brand-2);
 }
 
 .btn.ghost {
@@ -517,7 +531,7 @@ dd.ok {
 }
 
 .grid span {
-  color: var(--uax-mint);
+  color: var(--vp-c-brand-1);
   font-family: var(--vp-font-family-mono);
   font-size: 12px;
 }
@@ -556,7 +570,7 @@ dd.ok {
 }
 
 .flow code {
-  color: var(--uax-mint);
+  color: var(--vp-c-brand-1);
   font-size: 13px;
 }
 

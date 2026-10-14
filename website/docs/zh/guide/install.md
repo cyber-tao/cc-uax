@@ -5,7 +5,7 @@ description: 安装预编译的 cc-uax，或从源码构建 workspace。
 
 # 安装
 
-预编译 Release 会安装二进制和完整的 Agent Skill 目录。
+预编译 Release 会校验归档包的 SHA-256 校验和，安装 `cc-uax` 二进制（Linux / macOS 默认在 `~/.local/bin`，Windows 默认在 `~\AppData\Local\Programs\cc-uax`），并把完整的 [Agent Skill](./skill.md) 目录复制到 `~/.claude/skills/cc-uax`、`~/.codex/skills/cc-uax` 和 `~/.agents/skills/cc-uax`。
 
 ## Linux / macOS
 
@@ -19,7 +19,17 @@ curl -fsSL https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.sh 
 irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
 ```
 
-<InstallTabs />
+可通过环境变量 `INSTALL_DIR` 指定二进制安装目录、`VERSION` 指定发行版标签，或设置 `NO_SKILL=1` 跳过安装 Agent Skill。
+
+卸载预编译版本（移除二进制、Windows 用户 `PATH` 条目及已安装的 skill）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.sh | bash -s -- uninstall
+```
+
+```powershell
+$env:UNINSTALL='1'; irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+```
 
 ## 从源码构建
 
@@ -68,4 +78,5 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
+python -m unittest discover -s tools
 ```

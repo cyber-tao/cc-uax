@@ -24,6 +24,11 @@ const labels = computed(() =>
     : { win: 'Windows', unix: 'macOS / Linux', src: 'From source', copy: 'Copy', copied: 'Copied' },
 )
 
+function selectTab(key: 'win' | 'unix' | 'src') {
+  tab.value = key
+  copied.value = false
+}
+
 async function copy() {
   try {
     await navigator.clipboard.writeText(commands[tab.value])
@@ -47,7 +52,7 @@ async function copy() {
         role="tab"
         :aria-selected="tab === key"
         :class="{ active: tab === key }"
-        @click="tab = key"
+        @click="selectTab(key)"
       >
         {{ labels[key] }}
       </button>
@@ -107,7 +112,7 @@ async function copy() {
   font-family: var(--vp-font-family-mono);
   font-size: 13px;
   line-height: 1.45;
-  color: var(--uax-mint);
+  color: var(--vp-c-brand-1);
   overflow-x: auto;
   white-space: nowrap;
 }

@@ -17,13 +17,13 @@ cc-uax project D:/Games/MyGame --output project-report.json
 
 按这个顺序读字段：
 
-1. `status`、`stats`、`failures` — 这次扫描本身有没有撑住。
+1. `status`、`stats`、`failures` 和 `diagnostics` — 这次扫描本身有没有撑住，是否有非 `cache` 阶段的扫描诊断把顶层 `status` 标成了 `partial`。
 2. `entry_points` — `GameDefaultMap`、`GameInstanceClass`、`GlobalDefaultGameMode` 等配置根。
 3. `reachability.configured_roots` 和 `reachability.reachable_runtime_packages` — 这些根实际能到达什么。
-4. `analysis` — complete / partial / unsupported / failed 计数。
-5. `forward` / `reverse` — 整次扫描的跨包邻接。
+4. `analysis` — complete / partial / unsupported / failed 计数、capability 直方图，以及文件版本和引擎发行版分布。
+5. `forward` / `reverse`（以及 `value_references` 和 `editor_only_references`） — 整次扫描的跨包邻接。
 
-缺省字段表示默认值（空 / false / 零），不是扫描没做完。字段级含义见 [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)。
+缺省字段表示默认值（空 / false / 零），不是扫描没做完。字段级含义见 [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)；另见[报告](./reports.md)。
 
 同一 Content 树下有多个 `.uproject` 时，扫描照常进行：入口点取自共享的 `Config/`，并由一条 `config` 诊断列出候选文件。需要某个描述文件自己的入口点时，再显式传入该文件：
 
@@ -54,7 +54,7 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --output BP_Player
 2. 把 `graphs` 里的每一项当成独立的图。身份是 `full_name` / 所属 export，不是显示用的 `name`。不要因为 EventGraph 和某个函数图都有 `BeginPlay` 就把它们接在一起。
 3. `edges` 里 `kind=exec` 是控制流；`kind=data`（或 pin 的 `default_value` / `default_object`）是数值、调用目标和 spawn class。
 4. 图内连通性看 `edges`。pin 的 `linked_to` 只表示跨图或未解析的连接。
-5. `nodes[].member` 是节点调用的函数、事件或变量。自定义事件/函数看 `user_defined_pins`。
+5. `nodes[].member` 是节点调用的函数、事件或变量。自定义事件/函数看 `user_defined_pins`。函数和类 export 上的 `exports[].script` 给出反射的参数/局部变量/类变量声明，以及反汇编后的 Kismet `bytecode`（含按函数归因的 `bytecode.references`）。
 6. Control Rig 以 `rigvm_graphs` 和 `links`（`source_pin_path` → `target_pin_path`）为准，不要再把 `graphs` 里的编辑器镜像算一遍。编译后的 VM 字节码保持 `known_opaque`。
 7. StateTree / PCG 用 `state_tree_graphs` / `pcg_graphs`。节点的完整带标签属性在对应 `exports[]` 项上，按 `index` 对齐。
 
@@ -75,7 +75,7 @@ reverse["/Game/Blueprints/BP_Player"]  →  引用它的包
 forward["/Game/Blueprints/BP_Player"] →  它引用的包
 ```
 
-`reachability.isolated_project_assets` 和 `reachability.unreachable_project_assets` 只是已扫描 mount 下的图事实，不能当成可以安全删除的证明。软加载、Primary Asset 规则、本地化和运行时拼出来的名字都不在这张图里。`reachability.editor_only_reachable` 列出只经由 UE 记录为 editor-only 的依赖、才能从配置根到达的包。
+`reachability.isolated_project_assets` 和 `reachability.unreachable_project_assets` 只是已扫描 mount 下的图事实，不能当成可以安全删除的证明。软加载、Primary Asset 规则、本地化和运行时拼出来的名字都不在这张图里。`value_references` 和 `reachability.value_reference_only_reachable` 度量只在解码值（如字符串 pin 默认值）里出现、而不在 linker 表中的包路径；`reachability.editor_only_reachable` 列出只经由 UE 记录为 editor-only 的依赖、才能从配置根到达的包。
 
 从未在 UE5 中重新保存的 UE4 格式包（`FileVersionUE5` = 0）与其他包一样被分析：它的属性、图和 linker 引用表都会提供证据，所以它引用的内容可以通过它到达，不会仅仅因为只有 UE4 格式的包指向它就被报告为不可达。
 
