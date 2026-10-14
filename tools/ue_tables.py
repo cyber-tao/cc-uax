@@ -11,9 +11,14 @@ Extracts, from origin/4.0 .. origin/5.8:
   * the tracked custom versions (enum values plus GUID)
   * EExprToken (Script.h)
 
-and writes crates/cc-uax-core/src/version/generated.rs and
-crates/cc-uax-core/src/script/expr_token.rs under their UE names. A constant whose
-value an older release named differently carries a `Declared as` doc comment.
+  * the structs UE serializes with their own serializer: every `F` struct whose
+    `TStructOpsTypeTraits` specialization declares `WithSerializer = true` or
+    `WithStructuredSerializer = true` in some release
+
+and writes crates/cc-uax-core/src/version/generated.rs,
+crates/cc-uax-core/src/script/expr_token.rs and
+crates/cc-uax-core/src/property/native_structs.rs under their UE names. A constant
+whose value an older release named differently carries a `Declared as` doc comment.
 
     python tools/ue_tables.py --ue <UE_GIT_REPO>           # write
     python tools/ue_tables.py --ue <UE_GIT_REPO> --check   # drift check
@@ -40,6 +45,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CORE_SRC = REPO_ROOT / "crates" / "cc-uax-core" / "src"
 VERSION_OUTPUT = CORE_SRC / "version" / "generated.rs"
 EXPR_TOKEN_OUTPUT = CORE_SRC / "script" / "expr_token.rs"
+NATIVE_STRUCTS_OUTPUT = CORE_SRC / "property" / "native_structs.rs"
 UE_SOURCE_ENV = "CC_UAX_UE_SOURCE"
 RUST_EDITION = "2024"
 GENERATOR_PATH = "tools/ue_tables.py"
@@ -131,6 +137,35 @@ class EnumNotFound(ExtractError):
 # --------------------------------------------------------------------------
 
 
+def decode_source(data: bytes) -> str:
+    return data.decode("utf-8-sig", "replace").replace("\r\n", "\n")
+
+
+def parse_cat_file_batch(data: bytes, requests: Sequence[str]) -> Dict[str, bytes]:
+    """Parse a `git cat-file --batch` response: per request a `<sha> <type> <size>`
+    header, `size` bytes of content and a newline. A `missing` answer is an error."""
+    blobs: Dict[str, bytes] = {}
+    position = 0
+    for request in requests:
+        end = data.find(b"\n", position)
+        if end == -1:
+            raise ExtractError("git cat-file response ended before %s" % request)
+        header = data[position:end].decode("utf-8", "replace").split()
+        position = end + 1
+        if len(header) == 2 and header[1] == "missing":
+            raise ExtractError("%s is missing from the repository" % request)
+        if len(header) != 3 or not header[2].isdigit():
+            raise ExtractError("unexpected git cat-file header %r for %s" % (" ".join(header), request))
+        size = int(header[2])
+        if position + size > len(data):
+            raise ExtractError("git cat-file response truncated inside %s" % request)
+        blobs[request] = data[position : position + size]
+        position += size + 1
+    if position < len(data):
+        raise ExtractError("git cat-file returned more objects than requested")
+    return blobs
+
+
 class SourceTree:
     """Read-only view of one ref of a UE git repository."""
 
@@ -158,11 +193,34 @@ class SourceTree:
         if path not in self._cache:
             completed = self._run("show", "%s:%s" % (self.ref, path))
             self._cache[path] = (
-                completed.stdout.decode("utf-8-sig", "replace").replace("\r\n", "\n")
-                if completed.returncode == 0
-                else None
+                decode_source(completed.stdout) if completed.returncode == 0 else None
             )
         return self._cache[path]
+
+    def read_many(self, paths: Sequence[str]) -> None:
+        """Fill the cache for `paths` with one `git cat-file --batch` process; a
+        thousand `git show` processes per release are far slower. A path the ref
+        does not contain is an error: callers pass paths `git grep` just found."""
+        wanted = [path for path in paths if path not in self._cache]
+        if not wanted:
+            return
+        requests = ["%s:%s" % (self.ref, path) for path in wanted]
+        try:
+            completed = subprocess.run(
+                ["git", "-C", str(self.ue_root), "cat-file", "--batch"],
+                input="".join(request + "\n" for request in requests).encode("utf-8"),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+        except OSError as error:
+            raise ExtractError("cannot run git: %s" % error)
+        if completed.returncode != 0:
+            stderr = completed.stderr.decode("utf-8", "replace").strip()
+            raise ExtractError("git cat-file failed: %s" % stderr)
+        blobs = parse_cat_file_batch(completed.stdout, requests)
+        for path, request in zip(wanted, requests):
+            self._cache[path] = decode_source(blobs[request])
 
     def grep_files(self, pattern: str) -> List[str]:
         # git grep exits 1 when nothing matches, which is a valid answer here.
@@ -502,6 +560,7 @@ def extract_custom_versions(tree, config: Config) -> Dict[str, CustomVersionRele
         r"(struct|namespace)[[:space:]]+([A-Za-z0-9_]+[[:space:]]+)?%s([^A-Za-z0-9_]|$)" % names_alt
     )
     guid_files = tree.grep_files(r"%s::GUID[[:space:]]*\(" % names_alt)
+    tree.read_many(sorted(set(decl_files) | set(guid_files)))
     result: Dict[str, CustomVersionRelease] = {}
     for cpp_name in config.custom_versions:
         declarations = []
@@ -537,6 +596,48 @@ def extract_custom_versions(tree, config: Config) -> Dict[str, CustomVersionRele
             )
         result[cpp_name] = CustomVersionRelease(guid=guids.pop(), parsed=parsed, path=path)
     return result
+
+
+# --------------------------------------------------------------------------
+# Natively serialized structs
+# --------------------------------------------------------------------------
+
+STRUCT_OPS_RE = re.compile(r"\bstruct\s+TStructOpsTypeTraits\s*<\s*F(%s)\s*>[^;{]*\{" % IDENT)
+ANONYMOUS_ENUM_RE = re.compile(r"\benum\b[^;{]*\{")
+SERIALIZER_ENTRY_RE = re.compile(
+    r"\b(WithSerializer|WithStructuredSerializer)\s*=\s*([^,}]*?)\s*(?=[,}])", re.S
+)
+
+
+def extract_native_serializer_structs(tree) -> Tuple[set, List[str]]:
+    """Struct names (without the leading `F`) whose `TStructOpsTypeTraits`
+    specialization declares `WithSerializer` or `WithStructuredSerializer` as the
+    literal `true`. Any other value is not counted; a value that is neither `true`
+    nor `false` is warned about, since it may be a macro that is true somewhere."""
+    files = tree.grep_files(r"TStructOpsTypeTraits<F")
+    tree.read_many(files)
+    names: set = set()
+    warnings: List[str] = []
+    for path in files:
+        raw = tree.read(path)
+        if raw is None:
+            raise ExtractError("%s: %s vanished" % (tree.ref, path))
+        text = strip_comments(raw)
+        for match in STRUCT_OPS_RE.finditer(text):
+            open_index = match.end() - 1
+            body_end = matching_brace(text, open_index)
+            for enum_match in ANONYMOUS_ENUM_RE.finditer(text, open_index, body_end):
+                enum_end = matching_brace(text, enum_match.end() - 1)
+                for entry in SERIALIZER_ENTRY_RE.finditer(text, enum_match.end(), enum_end + 1):
+                    value = " ".join(entry.group(2).split())
+                    if value == "true":
+                        names.add(match.group(1))
+                    elif value != "false":
+                        warnings.append(
+                            "%s: F%s declares %s = %s in %s, which is not a literal; not counted"
+                            % (tree.ref, match.group(1), entry.group(1), value, path)
+                        )
+    return names, warnings
 
 
 # --------------------------------------------------------------------------
@@ -803,6 +904,21 @@ def render_expr_tokens(config: Config, merged: MergedEnum) -> str:
     return "\n".join(lines)
 
 
+def render_native_structs(config: Config, names: Sequence[str]) -> str:
+    last = release_ref(config.releases[-1], config)
+    lines = generated_header(config) + [
+        "//! Structs Unreal serializes with their own serializer: the `F` struct has a",
+        "//! `TStructOpsTypeTraits` specialization declaring `WithSerializer = true` or",
+        "//! `WithStructuredSerializer = true` in at least one release up to %s." % last,
+        "//! Names carry no leading `F` and are sorted for binary search.",
+        "",
+        "pub(crate) const NATIVE_SERIALIZER_STRUCTS: &[&str] = &[",
+    ]
+    lines += ['    "%s",' % name for name in sorted(names)]
+    lines += ["];", ""]
+    return "\n".join(lines)
+
+
 def rustfmt(source: str) -> str:
     try:
         completed = subprocess.run(
@@ -878,7 +994,19 @@ def extract_tables(trees: Sequence, config: Config) -> Tuple[str, str, List[str]
     )
 
 
-def generate(ue_root: Path, config: Config = DEFAULT_CONFIG) -> Tuple[str, str, List[str]]:
+def extract_native_structs(trees: Sequence, config: Config) -> Tuple[str, List[str]]:
+    names: set = set()
+    warnings: List[str] = []
+    for tree in trees:
+        found, tree_warnings = extract_native_serializer_structs(tree)
+        names |= found
+        warnings += tree_warnings
+    return render_native_structs(config, sorted(names)), warnings
+
+
+def generate(
+    ue_root: Path, config: Config = DEFAULT_CONFIG
+) -> Tuple[str, str, str, List[str]]:
     trees = []
     for release in config.releases:
         tree = SourceTree(ue_root, release_ref(release, config))
@@ -886,7 +1014,13 @@ def generate(ue_root: Path, config: Config = DEFAULT_CONFIG) -> Tuple[str, str, 
             raise ExtractError("ref %s not found in %s" % (tree.ref, ue_root))
         trees.append(tree)
     version_source, token_source, warnings = extract_tables(trees, config)
-    return rustfmt(version_source), rustfmt(token_source), warnings
+    native_source, native_warnings = extract_native_structs(trees, config)
+    return (
+        rustfmt(version_source),
+        rustfmt(token_source),
+        rustfmt(native_source),
+        warnings + native_warnings,
+    )
 
 
 def display_path(path: Path) -> str:
@@ -916,14 +1050,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error("--ue or $%s is required" % UE_SOURCE_ENV)
 
     try:
-        version_source, token_source, warnings = generate(Path(args.ue))
+        version_source, token_source, native_source, warnings = generate(Path(args.ue))
     except ExtractError as error:
         print("error: %s" % error, file=sys.stderr)
         return 2
     for warning in warnings:
         print("warning: %s" % warning, file=sys.stderr)
 
-    outputs = [(VERSION_OUTPUT, version_source), (EXPR_TOKEN_OUTPUT, token_source)]
+    outputs = [
+        (VERSION_OUTPUT, version_source),
+        (EXPR_TOKEN_OUTPUT, token_source),
+        (NATIVE_STRUCTS_OUTPUT, native_source),
+    ]
     if args.check:
         drifted = False
         for path, generated in outputs:

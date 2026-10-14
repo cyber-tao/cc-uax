@@ -1,4 +1,5 @@
 mod native;
+mod native_structs;
 mod tag;
 mod text;
 mod value;

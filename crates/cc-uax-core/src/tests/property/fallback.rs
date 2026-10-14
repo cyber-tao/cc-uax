@@ -668,7 +668,7 @@ fn a_failed_native_decode_keeps_its_own_error_when_the_payload_is_not_tagged() {
 }
 
 #[test]
-fn a_flagged_struct_that_is_not_a_tagged_block_is_an_unknown_native_struct() {
+fn a_flagged_native_serializer_struct_that_is_not_a_tagged_block_is_named_as_undecoded() {
     let names = font_outline_names();
     let d = build_struct_property(2, 5, &[0xDE, 0xAD, 0xBE, 0xEF]);
     let ctx = complete_name_ctx(&names);
@@ -676,13 +676,20 @@ fn a_flagged_struct_that_is_not_a_tagged_block_is_an_unknown_native_struct() {
 
     let report = parse_properties_report(&mut r, &ctx, d.len() as u64, "/properties");
 
+    // `FontOutlineSettings` has `WithSerializer = true` in UE and no decoder here.
     let opaque = report.entries[0].value.as_opaque().expect("falls back");
+    assert_eq!(opaque.reason, OpaqueReason::NativeSerializerUndecoded);
+    assert_eq!(opaque.type_name.as_deref(), Some("FontOutlineSettings"));
     assert!(
-        opaque.message.contains("unknown native struct"),
+        opaque.message.contains("has its own serializer"),
         "{}",
         opaque.message
     );
     assert_eq!(report.diagnostics.len(), 1, "{:#?}", report.diagnostics);
+    assert_eq!(
+        report.diagnostics[0].code.as_str(),
+        "native_struct_undecoded"
+    );
 }
 
 #[test]

@@ -4,6 +4,10 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 14 when a struct Unreal serializes natively that has no decoder here
+/// started producing the `native_struct_undecoded` diagnostic and a
+/// `native_serializer_undecoded` opaque value naming the struct, where it used to
+/// produce `property_value_fallback` and `undecoded_value`.
 /// Bumped to 13 when `references` gained `editor_only`, the packages UE recorded as
 /// not used in game, and a package whose dependency flags cannot be read gained
 /// the `asset_registry_dependency_data_invalid` diagnostic.
@@ -27,7 +31,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 13;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 14;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.
@@ -635,10 +639,11 @@ pub enum OpaqueReason {
     MetadataUndecoded,
     AmbiguousLegacyByteWidth,
     ValueUnderconsumed,
+    NativeSerializerUndecoded,
 }
 
 impl OpaqueReason {
-    const ALL: [OpaqueReason; 7] = [
+    const ALL: [OpaqueReason; 8] = [
         Self::UndecodedValue,
         Self::MissingInnerStructName,
         Self::RegistryDependentPayload,
@@ -646,6 +651,7 @@ impl OpaqueReason {
         Self::MetadataUndecoded,
         Self::AmbiguousLegacyByteWidth,
         Self::ValueUnderconsumed,
+        Self::NativeSerializerUndecoded,
     ];
 
     /// The snake_case name rendered as the `@opaque` value.
@@ -658,6 +664,7 @@ impl OpaqueReason {
             Self::MetadataUndecoded => "metadata_undecoded",
             Self::AmbiguousLegacyByteWidth => "ambiguous_legacy_byte_width",
             Self::ValueUnderconsumed => "value_underconsumed",
+            Self::NativeSerializerUndecoded => "native_serializer_undecoded",
         }
     }
 
@@ -684,6 +691,9 @@ impl OpaqueReason {
             Self::MetadataUndecoded => "the package metadata payload could not be decoded",
             Self::ValueUnderconsumed => {
                 "a container of fixed-width elements did not fill its declared value window, so its decoded elements are not trustworthy"
+            }
+            Self::NativeSerializerUndecoded => {
+                "the struct has its own serializer in Unreal (TStructOpsTypeTraits WithSerializer, or the property tag's native flag), which cc-uax does not decode, so its bytes are retained opaque"
             }
             Self::AmbiguousLegacyByteWidth => {
                 "the legacy container tag does not say whether its ByteProperty elements are bytes or enum names, and more than one layout fills the value"

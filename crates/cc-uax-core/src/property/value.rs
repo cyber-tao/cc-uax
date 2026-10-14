@@ -1,6 +1,8 @@
 use super::native::{
-    ensure_complete_tagged_payload, ensure_tagged_payload_parsed, parse_native_struct,
+    ensure_complete_tagged_payload, ensure_tagged_payload_parsed, has_native_decoder,
+    parse_native_struct,
 };
+use super::native_structs::NATIVE_SERIALIZER_STRUCTS;
 use super::tag::read_inner_array_struct_name;
 use super::text::parse_text;
 use super::{
@@ -566,13 +568,68 @@ fn parse_struct(
             PropertyParseStatus::NonTaggedPayload | PropertyParseStatus::FailedAfterEntries
         ) {
             ctx.nested_diagnostics.borrow_mut().truncate(mark);
-            bail!(
-                "unknown native struct: {struct_name}; its payload is not a tagged-property block either"
-            );
+            return Err(native_struct_failure(
+                struct_name,
+                true,
+                anyhow::anyhow!(
+                    "unknown native struct: {struct_name}; its payload is not a tagged-property block either"
+                ),
+            ));
         }
         return Ok(tagged_struct_value(struct_name, nested.entries));
     }
     parse_tagged_struct(r, struct_name, ctx, value_end)
+        .map_err(|error| native_struct_failure(struct_name, false, error))
+}
+
+/// A struct Unreal serializes with its own serializer (`TStructOpsTypeTraits`
+/// `WithSerializer`, or the property tag's native flag) that has no decoder here,
+/// and whose payload is not a tagged block either. The tag loop turns it into a
+/// `native_struct_undecoded` diagnostic and a `native_serializer_undecoded` opaque
+/// value naming the struct, so a scan can list exactly which native structs it is
+/// missing.
+#[derive(Debug)]
+pub(crate) struct NativeStructUndecoded {
+    pub(crate) struct_name: String,
+}
+
+impl std::fmt::Display for NativeStructUndecoded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} has its own serializer in Unreal, which cc-uax does not decode; its payload is not a tagged-property block either",
+            self.struct_name
+        )
+    }
+}
+
+impl std::error::Error for NativeStructUndecoded {}
+
+/// `failure` unless the struct is one Unreal serializes natively that no decoder
+/// handles. A decoder that declined this version (`parse_native_struct` returned
+/// `Ok(None)`) is not a missing decoder, hence the `has_native_decoder` check.
+///
+/// `flagged_native` is true where the property tag's native flag already proves UE
+/// wrote the struct natively; otherwise only membership in the generated
+/// `WithSerializer` inventory does.
+fn native_struct_failure(
+    struct_name: &str,
+    flagged_native: bool,
+    failure: anyhow::Error,
+) -> anyhow::Error {
+    if !has_native_decoder(struct_name)
+        && (flagged_native
+            || NATIVE_SERIALIZER_STRUCTS
+                .binary_search(&struct_name)
+                .is_ok())
+    {
+        NativeStructUndecoded {
+            struct_name: struct_name.to_owned(),
+        }
+        .into()
+    } else {
+        failure
+    }
 }
 
 /// The tagged-property block of a struct with no native layout.

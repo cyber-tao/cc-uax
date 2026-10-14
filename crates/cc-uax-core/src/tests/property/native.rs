@@ -349,7 +349,9 @@ fn native_struct_array_falls_back_to_hex() {
 
     assert_eq!(entries.len(), 1);
     let opaque = entries[0].value.as_opaque().expect("the value falls back");
-    assert_eq!(opaque.reason, OpaqueReason::UndecodedValue);
+    // The tag's native flag proves `UnknownNative` has its own serializer.
+    assert_eq!(opaque.reason, OpaqueReason::NativeSerializerUndecoded);
+    assert_eq!(opaque.type_name.as_deref(), Some("UnknownNative"));
     assert_eq!(opaque.byte_range.preview, "01000000aabbccdd");
     assert_eq!(opaque.byte_range.size, 8);
 }
@@ -4411,4 +4413,103 @@ fn groom_rest_collection_truncated_after_its_version_falls_back() {
     let parse = parse_groom_settings(&4i32.to_le_bytes());
 
     assert!(parse.entries[0].value.is_opaque());
+}
+
+// ---- Structs Unreal serializes natively that have no decoder ------------------
+
+/// `ConcertByteArray` has `WithSerializer = true` in UE and no decoder here.
+const UNDECODED_NATIVE_STRUCT: &str = "ConcertByteArray";
+
+fn native_gap_names(struct_name: &str) -> NameMap {
+    NameMap {
+        names: ["Prop", "StructProperty", struct_name, "None"]
+            .map(str::to_string)
+            .to_vec(),
+    }
+}
+
+fn fallback_codes(parse: &PropertyParse) -> Vec<&str> {
+    parse
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code.as_str())
+        .collect()
+}
+
+#[test]
+fn an_undecoded_native_struct_is_named_before_and_after_tag_version_1012() {
+    let names = native_gap_names(UNDECODED_NATIVE_STRUCT);
+    let payload = [0xFFu8; 16];
+    let legacy = parse_native_struct_at(&names, 2, 3, &payload, 1004);
+    let flagged = parse_test_native_struct(&names, 2, 3, &payload, SerializationPolicy::default());
+
+    for (label, parse) in [("legacy", legacy), ("flagged", flagged)] {
+        assert_eq!(
+            fallback_codes(&parse),
+            ["native_struct_undecoded"],
+            "{label}: {:#?}",
+            parse.diagnostics
+        );
+        let opaque = parse.entries[0].value.as_opaque().expect(label);
+        assert_eq!(
+            opaque.reason,
+            OpaqueReason::NativeSerializerUndecoded,
+            "{label}"
+        );
+        assert_eq!(
+            opaque.type_name.as_deref(),
+            Some(UNDECODED_NATIVE_STRUCT),
+            "{label}"
+        );
+        assert_eq!(opaque.byte_range.size, 16, "{label}");
+    }
+}
+
+#[test]
+fn a_struct_outside_the_inventory_falls_back_generically_unless_the_tag_flags_it_native() {
+    let names = native_gap_names("NoSuchStruct");
+    let payload = [0xFFu8; 16];
+    let legacy = parse_native_struct_at(&names, 2, 3, &payload, 1004);
+    let flagged = parse_test_native_struct(&names, 2, 3, &payload, SerializationPolicy::default());
+
+    assert_eq!(fallback_codes(&legacy), ["property_value_fallback"]);
+    let opaque = legacy.entries[0].value.as_opaque().expect("legacy");
+    assert_eq!(opaque.reason, OpaqueReason::UndecodedValue);
+
+    // The native flag in the tag proves UE wrote the struct with its own serializer,
+    // whether or not the generated inventory lists it.
+    assert_eq!(fallback_codes(&flagged), ["native_struct_undecoded"]);
+    let opaque = flagged.entries[0].value.as_opaque().expect("flagged");
+    assert_eq!(opaque.reason, OpaqueReason::NativeSerializerUndecoded);
+    assert_eq!(opaque.type_name.as_deref(), Some("NoSuchStruct"));
+}
+
+#[test]
+fn a_decoder_that_declines_this_version_is_not_a_missing_decoder() {
+    // `FontData` is decoded from `FEditorObjectVersion::AddedFontFaceAssets`; below
+    // it UE writes it tagged, the decoder declines, and a payload that is not a
+    // tagged block is a failed decode, not an undecoded native struct.
+    let names = native_gap_names("FontData");
+    let parse = parse_native_struct_at(&names, 2, 3, &[0xFFu8; 16], 1004);
+
+    assert_eq!(fallback_codes(&parse), ["property_value_fallback"]);
+    assert_eq!(
+        parse.entries[0].value.as_opaque().unwrap().reason,
+        OpaqueReason::UndecodedValue
+    );
+}
+
+#[test]
+fn a_native_struct_whose_decoder_fails_still_falls_back_generically() {
+    // `Guid` is in the native inventory and cc-uax decodes it; a truncated value is
+    // a decoder failure, not a missing decoder.
+    let names = native_gap_names("Guid");
+    let parse =
+        parse_test_native_struct(&names, 2, 3, &[1, 2, 3, 4], SerializationPolicy::default());
+
+    assert_eq!(fallback_codes(&parse), ["property_value_fallback"]);
+    assert_eq!(
+        parse.entries[0].value.as_opaque().unwrap().reason,
+        OpaqueReason::UndecodedValue
+    );
 }

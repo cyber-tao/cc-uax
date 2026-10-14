@@ -17,6 +17,9 @@ class FakeTree:
     def grep_files(self, pattern):
         return sorted(path for path in self.files if path.endswith(g.SOURCE_SUFFIXES))
 
+    def read_many(self, paths):
+        pass
+
 
 def parse(header, files=None, path="A/Public/X.h", name=None):
     tree = FakeTree(dict({path: header}, **(files or {})))
@@ -194,6 +197,85 @@ class DeclarationAndGuidTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(g.ExtractError, "expected one GUID for FX, found 2"):
             g.extract_custom_versions(tree, config)
+
+
+def native_structs(text):
+    tree = FakeTree({"A/Public/X.h": text})
+    return g.extract_native_serializer_structs(tree)
+
+
+def traits(name, entries, template="template<>"):
+    return (
+        "%s struct TStructOpsTypeTraits<%s> : public TStructOpsTypeTraitsBase2<%s>\n"
+        "{\n    enum\n    {\n%s\n    };\n};\n" % (template, name, name, entries)
+    )
+
+
+class NativeStructTests(unittest.TestCase):
+    def test_literal_true_is_counted(self):
+        names, warnings = native_structs(traits("FFontCharacter", "WithSerializer = true,"))
+        self.assertEqual((names, warnings), ({"FontCharacter"}, []))
+
+    def test_structured_serializer_is_counted(self):
+        names, _ = native_structs(traits("FThing", "WithStructuredSerializer = true,"))
+        self.assertEqual(names, {"Thing"})
+
+    def test_false_is_not_counted_and_does_not_warn(self):
+        names, warnings = native_structs(
+            traits("FThing", "WithSerializer = false,\n WithCopy = true")
+        )
+        self.assertEqual((names, warnings), (set(), []))
+
+    def test_last_entry_without_a_comma_is_read(self):
+        names, _ = native_structs(traits("FThing", "WithCopy = false, WithSerializer = true"))
+        self.assertEqual(names, {"Thing"})
+
+    def test_non_literal_value_warns_and_is_not_counted(self):
+        names, warnings = native_structs(traits("FThing", "WithSerializer = WITH_EDITOR,"))
+        self.assertEqual(names, set())
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("FThing", warnings[0])
+        self.assertIn("origin/5.8", warnings[0])
+        self.assertIn("WITH_EDITOR", warnings[0])
+
+    def test_commented_out_entry_is_not_counted(self):
+        text = traits("FThing", "// WithSerializer = true,\n /* WithStructuredSerializer = true, */")
+        self.assertEqual(native_structs(text), (set(), []))
+
+    def test_specialization_for_a_non_f_type_is_ignored(self):
+        names, warnings = native_structs(traits("UObjectThing", "WithSerializer = true,"))
+        self.assertEqual((names, warnings), (set(), []))
+
+    def test_forward_declaration_is_not_a_specialization(self):
+        text = "template<> struct TStructOpsTypeTraits<FThing>;\n" + traits(
+            "FOther", "WithSerializer = true,"
+        )
+        self.assertEqual(native_structs(text)[0], {"Other"})
+
+    def test_rendered_list_is_sorted_and_unique(self):
+        rendered = g.render_native_structs(g.DEFAULT_CONFIG, ["Zed", "Alpha", "Mid"])
+        entries = [line.strip() for line in rendered.splitlines() if line.strip().startswith('"')]
+        self.assertEqual(entries, ['"Alpha",', '"Mid",', '"Zed",'])
+
+
+class BatchReaderTests(unittest.TestCase):
+    def test_two_blobs_are_parsed(self):
+        data = (
+            b"1111 blob 5\nhello\n"
+            b"2222 blob 6\nwor\nld\n"
+        )
+        blobs = g.parse_cat_file_batch(data, ["r:a", "r:b"])
+        self.assertEqual(blobs, {"r:a": b"hello", "r:b": b"wor\nld"})
+
+    def test_missing_object_is_an_error(self):
+        with self.assertRaises(g.ExtractError):
+            g.parse_cat_file_batch(b"r:a missing\n", ["r:a"])
+
+    def test_truncated_or_extra_output_is_an_error(self):
+        with self.assertRaises(g.ExtractError):
+            g.parse_cat_file_batch(b"1111 blob 9\nshort\n", ["r:a"])
+        with self.assertRaises(g.ExtractError):
+            g.parse_cat_file_batch(b"1111 blob 1\nx\n2222 blob 1\ny\n", ["r:a"])
 
 
 class MergeTests(unittest.TestCase):

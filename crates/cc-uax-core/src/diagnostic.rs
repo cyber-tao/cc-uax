@@ -65,6 +65,7 @@ diagnostic_codes! {
     PropertyTagMissingInnerStructName => "property_tag_missing_inner_struct_name",
     PropertyTagParseFailed => "property_tag_parse_failed",
     PropertyTagTerminatorMissing => "property_tag_terminator_missing",
+    NativeStructUndecoded => "native_struct_undecoded",
     PropertyValueFallback => "property_value_fallback",
     PropertyValueIncomplete => "property_value_incomplete",
     PropertyValueOverrunsWindow => "property_value_overruns_window",

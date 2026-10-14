@@ -14,6 +14,10 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 22: natively serialized structs without a decoder are reported as
+/// `native_serializer_undecoded` opaque values, so cached opaque groups, diagnostic
+/// codes and summaries for assets that hold them differ.
+///
 /// 21: cache rows carry the editor-only subset of each package's references
 /// (`AssetRecord::editor_only_references`), so older rows replay without it.
 ///
@@ -73,7 +77,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 21;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 22;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,

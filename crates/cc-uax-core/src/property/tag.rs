@@ -1,4 +1,4 @@
-use super::value::parse_property_value;
+use super::value::{NativeStructUndecoded, parse_property_value};
 use super::{
     BlockOwner, OVERRIDABLE_SERIALIZATION_BIT, PREVIEW_MAX, ParseCtx, PropertyEntry, PropertyParse,
     PropertyParseStatus, property_path_segment, to_hex,
@@ -84,8 +84,12 @@ pub(super) fn read_inner_array_struct_name(
 }
 
 /// The `FProperty` class names a tag's type may carry (`FPropertyTag::Type`,
-/// UE5.0–5.8). Kept in one list so the tag loop can tell a real tag from bytes
-/// that merely resolved to a name.
+/// UE5.0–5.8): the `IMPLEMENT_FIELD` registrations of the property classes in
+/// CoreUObject (`Class.cpp`, `UnrealType.cpp` and the property headers). The
+/// `V*`/`Verse*` classes exist in 5.5–5.8 and `LargeWorldCoordinatesRealProperty`
+/// from 5.0; no release declares `FVerseFunctionProperty`. Kept in one hand-written
+/// list so the tag loop can tell a real tag from bytes that merely resolved to a
+/// name.
 const PROPERTY_TYPE_NAMES: &[&str] = &[
     "BoolProperty",
     "Int8Property",
@@ -127,8 +131,12 @@ const PROPERTY_TYPE_NAMES: &[&str] = &[
     "MapProperty",
     "VerseValueProperty",
     "VerseStringProperty",
-    "VerseFunctionProperty",
     "VerseDynamicProperty",
+    "VValueProperty",
+    "VRestValueProperty",
+    "VCellProperty",
+    "VerseClassProperty",
+    "LargeWorldCoordinatesRealProperty",
 ];
 
 pub(crate) fn is_property_type_name(name: &str) -> bool {
@@ -559,6 +567,9 @@ pub(crate) fn parse_properties_report(
                     let preview = r.read_bytes(n).unwrap_or_default();
                     let unnamed_struct =
                         has_unnamed_inner_struct(&tag.type_name, ctx.file_version_ue4);
+                    let native_undecoded = err
+                        .downcast_ref::<NativeStructUndecoded>()
+                        .map(|undecoded| undecoded.struct_name.clone());
                     let message = format!(
                         "failed to decode property '{}' as {}: {err:#}",
                         tag.name,
@@ -566,7 +577,11 @@ pub(crate) fn parse_properties_report(
                     );
                     diagnostics.push(
                         Diagnostic::warning(
-                            fallback_code(unnamed_struct),
+                            if native_undecoded.is_some() {
+                                DiagnosticCode::NativeStructUndecoded
+                            } else {
+                                fallback_code(unnamed_struct)
+                            },
                             prop_path.clone(),
                             message.clone(),
                         )
@@ -578,14 +593,27 @@ pub(crate) fn parse_properties_report(
                             "preview": to_hex(&preview),
                         })),
                     );
-                    fallback_value(
-                        unnamed_struct,
-                        &tag,
-                        message,
-                        value_start,
-                        aligned,
-                        &preview,
-                    )
+                    match native_undecoded {
+                        Some(struct_name) => Value::opaque(OpaqueValue {
+                            reason: OpaqueReason::NativeSerializerUndecoded,
+                            message,
+                            type_name: Some(struct_name),
+                            byte_range: OpaqueByteRange {
+                                start: value_start,
+                                end: aligned,
+                                size: tag.size.max(0) as u64,
+                                preview: to_hex(&preview),
+                            },
+                        }),
+                        None => fallback_value(
+                            unnamed_struct,
+                            &tag,
+                            message,
+                            value_start,
+                            aligned,
+                            &preview,
+                        ),
+                    }
                 }
             }
         };
