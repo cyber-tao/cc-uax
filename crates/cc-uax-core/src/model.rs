@@ -756,6 +756,52 @@ pub struct AssetSummary {
     pub custom_versions: Vec<CustomVersionInfo>,
 }
 
+impl AssetSummary {
+    /// The engine release that saved the package, read from
+    /// `saved_by_engine_version`. `None` for a source or unversioned build, which
+    /// writes 0.0.0, and for a string that is not `major.minor.…`.
+    pub fn saved_by_release(&self) -> Option<EngineRelease> {
+        let mut parts = self.saved_by_engine_version.split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        (major != 0).then_some(EngineRelease { major, minor })
+    }
+}
+
+/// An engine release (`5.7`). `FileVersionUE5` cannot name it: 5.7 and 5.8 both
+/// write 1018 yet diverge in layout, and 5.2 and 5.3 both write 1009. Rendered as
+/// the string `"M.m"` so it also works as a JSON map key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EngineRelease {
+    pub major: u16,
+    pub minor: u16,
+}
+
+impl std::fmt::Display for EngineRelease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+impl Serialize for EngineRelease {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for EngineRelease {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let parsed = text.split_once('.').and_then(|(major, minor)| {
+            Some(Self {
+                major: major.parse().ok()?,
+                minor: minor.parse().ok()?,
+            })
+        });
+        parsed.ok_or_else(|| serde::de::Error::custom(format!("invalid engine release `{text}`")))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomVersionInfo {
     pub guid: String,

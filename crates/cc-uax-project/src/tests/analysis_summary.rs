@@ -317,3 +317,28 @@ fn known_opaque_bytes_split_between_export_level_and_value_level_regions() {
         aggregate.coverage.opaque_value_bytes
     );
 }
+
+#[test]
+fn engine_releases_are_counted_for_analysed_packages_only() {
+    use cc_uax_core::EngineRelease;
+    let release = |major, minor| EngineRelease { major, minor };
+    let with = |release| AssetAnalysisSummary {
+        engine_release: release,
+        ..complete_summary()
+    };
+    let summaries = [
+        with(Some(release(5, 7))),
+        with(Some(release(5, 7))),
+        with(Some(release(4, 27))),
+        with(None),
+        AssetAnalysisSummary::unsupported("out of scope"),
+    ];
+
+    let aggregate = ProjectAnalysisSummary::aggregate(summaries.iter(), 0);
+
+    assert_eq!(
+        aggregate.engine_releases,
+        std::collections::BTreeMap::from([(release(4, 27), 1), (release(5, 7), 2)])
+    );
+    assert_eq!(aggregate.engine_release_unknown, 1);
+}

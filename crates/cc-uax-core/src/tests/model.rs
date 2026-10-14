@@ -161,3 +161,69 @@ fn diagnostic_codes_are_unique_snake_case_and_serialize_as_their_string() {
         assert_eq!(parsed, code);
     }
 }
+
+fn summary_saved_by(version: &str) -> crate::model::AssetSummary {
+    crate::model::AssetSummary {
+        package_name: String::new(),
+        tag: 0,
+        legacy_file_version: 0,
+        file_version_ue4: 0,
+        file_version_ue5: 0,
+        file_version_licensee: 0,
+        package_flags: 0,
+        filter_editor_only: false,
+        total_header_size: 0,
+        bulk_data_start_offset: 0,
+        name_count: 0,
+        import_count: 0,
+        export_count: 0,
+        saved_by_engine_version: version.to_string(),
+        compatible_engine_version: String::new(),
+        custom_versions: Vec::new(),
+    }
+}
+
+#[test]
+fn the_saving_release_is_read_from_the_engine_version_string() {
+    use crate::model::EngineRelease;
+    let release = |major, minor| Some(EngineRelease { major, minor });
+
+    assert_eq!(
+        summary_saved_by("5.7.4-40574608+++UE5+Release-5.7").saved_by_release(),
+        release(5, 7)
+    );
+    assert_eq!(
+        summary_saved_by("4.27.2-18319896+++UE4+Release-4.27").saved_by_release(),
+        release(4, 27)
+    );
+    assert_eq!(summary_saved_by("0.0.0-0+").saved_by_release(), None);
+    assert_eq!(summary_saved_by("garbage").saved_by_release(), None);
+    assert_eq!(summary_saved_by("5.x.0-1+b").saved_by_release(), None);
+}
+
+#[test]
+fn engine_releases_order_numerically_and_round_trip_as_strings() {
+    use crate::model::EngineRelease;
+    let parse = |text: &str| serde_json_crate::from_str::<EngineRelease>(&format!("\"{text}\""));
+
+    let mut releases = ["5.0", "4.12", "4.5"].map(|text| parse(text).unwrap());
+    releases.sort();
+    assert_eq!(
+        releases.map(|release| release.to_string()),
+        ["4.5", "4.12", "5.0"]
+    );
+    assert_eq!(
+        serde_json_crate::to_string(&releases[1]).unwrap(),
+        "\"4.12\""
+    );
+    assert!(parse("5").is_err());
+    assert!(parse("five.one").is_err());
+    let counts = std::collections::BTreeMap::from([(releases[1], 3usize)]);
+    assert_eq!(
+        serde_json_crate::to_string(&counts).unwrap(),
+        r#"{"4.12":3}"#
+    );
+    let back: std::collections::BTreeMap<EngineRelease, usize> =
+        serde_json_crate::from_str(r#"{"4.12":3}"#).unwrap();
+    assert_eq!(back, counts);
+}

@@ -16,6 +16,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Bumped to 14: `analysis` gained `engine_releases` and `engine_release_unknown`
+/// and each inventory entry `engine_release`, because `FileVersionUE5` cannot tell
+/// 5.7 from 5.8 (both 1018) or 5.2 from 5.3 (both 1009).
+///
 /// Bumped to 13: `reachability.isolated_project_assets` ignores edges to
 /// `/Script` modules and unscanned packages, so it is no longer always empty on
 /// real projects and is not comparable with earlier reports.
@@ -37,7 +41,7 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 13;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 14;
 
 pub fn run(cli: Cli) -> ExitCode {
     match execute(&cli) {

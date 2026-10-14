@@ -1,7 +1,7 @@
 use cc_uax_core::{
     AnalysisCapability, AnalysisDiagnostic, AnalysisStatus, AssetAnalysis, CapabilityKind,
-    DiagnosticSeverity, KnownOpaque, KnownOpaqueKind, LogicGraph, ParseCoverage, PcgGraph,
-    ReferenceEvidence, RigVmGraph, StateTreeGraph,
+    DiagnosticSeverity, EngineRelease, KnownOpaque, KnownOpaqueKind, LogicGraph, ParseCoverage,
+    PcgGraph, ReferenceEvidence, RigVmGraph, StateTreeGraph,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -193,6 +193,12 @@ pub struct AssetAnalysisSummary {
     /// package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_version_ue4: Option<i32>,
+    /// The engine release that saved an analysed package. The file versions
+    /// cannot say: 5.7 and 5.8 both write `FileVersionUE5` 1018 yet diverge in
+    /// layout, and 5.2 and 5.3 both write 1009. Absent for a package never
+    /// analysed and for a source build, which writes no release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_release: Option<EngineRelease>,
     /// Why this mapped package carries no decoded evidence at all: it is a real
     /// package that the parser deliberately does not target (see
     /// `cc_uax_core::PackageRejection::OutOfScope`). Absent for parsed packages,
@@ -230,6 +236,7 @@ impl AssetAnalysisSummary {
             // Nothing was parsed, so there is no version to report.
             file_version_ue5: None,
             file_version_ue4: None,
+            engine_release: None,
             unsupported_reason: Some(reason.into()),
             coverage: ParseCoverage::default(),
             capabilities: Vec::new(),
@@ -295,6 +302,7 @@ impl AssetAnalysisSummary {
             status: analysis.status,
             file_version_ue5: is_ue5_format.then_some(file_version_ue5),
             file_version_ue4: (!is_ue5_format).then_some(analysis.summary.file_version_ue4),
+            engine_release: analysis.summary.saved_by_release(),
             unsupported_reason: None,
             coverage: analysis.coverage.clone(),
             capabilities: analysis
@@ -598,6 +606,15 @@ pub struct ProjectAnalysisSummary {
     /// packages, so together they are the version spread of everything analysed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ue4_file_versions: BTreeMap<i32, usize>,
+    /// How many analysed packages were saved by each engine release. The file
+    /// versions alone cannot tell 5.7 from 5.8 (both 1018) or 5.2 from 5.3 (both
+    /// 1009), which decide how a package is laid out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub engine_releases: BTreeMap<EngineRelease, usize>,
+    /// Analysed packages that name no release (a source build writes 0.0.0), so
+    /// `engine_releases` plus this is every analysed package.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub engine_release_unknown: usize,
     pub coverage: ParseCoverage,
 }
 
@@ -622,6 +639,8 @@ impl ProjectAnalysisSummary {
             grouped_opaque_value_bytes: 0,
             file_versions: BTreeMap::new(),
             ue4_file_versions: BTreeMap::new(),
+            engine_releases: BTreeMap::new(),
+            engine_release_unknown: 0,
             coverage: ParseCoverage::default(),
         };
         let mut capability_counts: BTreeMap<CapabilityKind, ProjectCapabilityCount> =
@@ -668,6 +687,15 @@ impl ProjectAnalysisSummary {
             }
             if let Some(version) = summary.file_version_ue4 {
                 *aggregate.ue4_file_versions.entry(version).or_default() += 1;
+            }
+            match summary.engine_release {
+                Some(release) => *aggregate.engine_releases.entry(release).or_default() += 1,
+                None if summary.file_version_ue5.is_some()
+                    || summary.file_version_ue4.is_some() =>
+                {
+                    aggregate.engine_release_unknown += 1;
+                }
+                None => {}
             }
             if let Some(evidence) = &summary.reference_evidence {
                 let totals = &mut aggregate.reference_evidence;
