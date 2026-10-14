@@ -4,10 +4,10 @@ use crate::model::OpaqueReason;
 use crate::property::{
     ParseCtx, ensure_within_value, entries_to_values, parse_properties_report, validate_count,
 };
-use crate::reader::Reader;
+use crate::reader::{RAW_NAME_BYTES, Reader};
 use crate::structured_value::{Map, Value, json};
 use crate::version::FPropertyBagCustomVersion;
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 // Mesh / cloth / property-bag structs (sampled or hex-tailed payloads).
 pub(super) fn parse_mesh_cloth_struct(
@@ -22,9 +22,7 @@ pub(super) fn parse_mesh_cloth_struct(
         }
         "ClothLODDataCommon" => parse_cloth_lod_data_common(r, ctx, value_end)?,
         "ClothTetherData" => parse_cloth_tether_data(r, ctx, value_end)?,
-        "GroomDataflowSettings" => {
-            parse_tagged_struct_with_payload(r, name, ctx, value_end, "rest_collection")?
-        }
+        "GroomDataflowSettings" => parse_groom_dataflow_settings(r, ctx, value_end)?,
         "InstancedPropertyBag" | "RigVMPropertyBag" => {
             parse_instanced_property_bag(r, ctx, value_end)?
         }
@@ -33,29 +31,78 @@ pub(super) fn parse_mesh_cloth_struct(
     Ok(Some(v))
 }
 
-fn parse_tagged_struct_with_payload(
-    r: &mut Reader,
-    name: &str,
-    ctx: &ParseCtx,
-    value_end: u64,
-    payload_key: &str,
-) -> Result<Value> {
+/// `FGroomDataflowSettings::Serialize` (GroomAssetDataflow.cpp; identical in
+/// UE5.6-5.8): the tagged block, then, when the struct holds a rest collection,
+/// `FManagedArrayCollection::Serialize`. A struct without one ends with the block.
+fn parse_groom_dataflow_settings(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
     let nested = parse_properties_report(r, ctx, value_end, "/properties");
-    ensure_tagged_payload_parsed(&nested.status, name)?;
+    ensure_tagged_payload_parsed(&nested.status, "GroomDataflowSettings")?;
     let mut o = Map::new();
-    o.insert("@struct".into(), json!(name));
+    o.insert("@struct".into(), json!("GroomDataflowSettings"));
     o.insert("properties".into(), entries_to_values(&nested.entries));
     if r.pos() < value_end {
-        let payload_start = r.pos();
-        let payload = opaque_range(
-            r,
-            payload_start,
-            value_end,
-            OpaqueReason::PayloadTail,
-            name,
-            format!("{name} has bytes after its decoded tagged properties"),
-        )?;
-        o.insert(payload_key.into(), payload);
+        o.insert(
+            "rest_collection".into(),
+            parse_managed_array_collection(r, ctx, value_end)?,
+        );
+    }
+    Ok(Value::Object(o))
+}
+
+/// `FManagedArrayCollection::Serialize(Chaos::FChaosArchive&)`
+/// (ManagedArrayCollection.cpp; identical in UE5.6-5.8): `int32 Version`, the
+/// `TMap<FName, FGroupInfo>` group table, then the attribute map. A group is its
+/// name, an `int32` constant 4 the loader ignores (`operator<<(FGroupInfo)`) and
+/// its `int32 Size`. The typed arrays of a non-empty attribute map are not
+/// decoded, so they stay an opaque tail.
+fn parse_managed_array_collection(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
+    // FName + the ignored constant + Size.
+    const GROUP_ENTRY_BYTES: u64 = RAW_NAME_BYTES + 4 + 4;
+    let version = r.read_i32_within(value_end, "ManagedArrayCollection Version")?;
+    let group_count = r.read_i32_within(value_end, "ManagedArrayCollection group count")?;
+    validate_count(
+        group_count,
+        value_end.saturating_sub(r.pos()),
+        GROUP_ENTRY_BYTES,
+        "ManagedArrayCollection groups",
+    )?;
+    let mut groups = Vec::with_capacity(group_count as usize);
+    for _ in 0..group_count {
+        let name = ctx
+            .names
+            .resolve_raw(r.read_raw_name_within(value_end, "ManagedArrayCollection group name")?);
+        r.read_i32_within(value_end, "ManagedArrayCollection group info version")?;
+        let size = r.read_i32_within(value_end, "ManagedArrayCollection group size")?;
+        groups.push(json!({ "name": name, "size": size }));
+    }
+    let attribute_count = r.read_i32_within(value_end, "ManagedArrayCollection attribute count")?;
+    let mut o = Map::new();
+    o.insert("version".into(), json!(version));
+    o.insert("groups".into(), Value::Array(groups));
+    o.insert("attribute_count".into(), json!(attribute_count));
+    if attribute_count < 0 {
+        bail!("ManagedArrayCollection attribute count {attribute_count} is negative");
+    }
+    if attribute_count == 0 {
+        if r.pos() != value_end {
+            bail!(
+                "ManagedArrayCollection ended at byte {}, expected {value_end}",
+                r.pos()
+            );
+        }
+    } else {
+        let start = r.pos();
+        o.insert(
+            "attributes".into(),
+            opaque_range(
+                r,
+                start,
+                value_end,
+                OpaqueReason::PayloadTail,
+                "ManagedArrayCollection",
+                "ManagedArrayCollection attribute arrays are not decoded".to_owned(),
+            )?,
+        );
     }
     Ok(Value::Object(o))
 }

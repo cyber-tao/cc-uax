@@ -2565,7 +2565,11 @@ fn groom_dataflow_settings_keeps_named_tail_payload() {
     value.push(0); // flags
     push_i32(&mut value, 3);
     push_raw_name(&mut value, 5); // None
-    value.extend_from_slice(&[0xaa, 0xbb, 0xcc]); // FManagedArrayCollection tail preview
+    // An FManagedArrayCollection with one attribute, whose arrays stay opaque.
+    push_i32(&mut value, 4);
+    push_i32(&mut value, 0);
+    push_i32(&mut value, 1);
+    value.extend_from_slice(&[0xaa, 0xbb, 0xcc]);
     let d = build_struct_property(2, 5, &value);
 
     let ctx = ParseCtx {
@@ -2587,9 +2591,11 @@ fn groom_dataflow_settings_keeps_named_tail_payload() {
     assert_eq!(r.pos(), d.len() as u64);
     let v = &entries[0].value;
     assert!(!v.is_opaque());
-    let tail = v["rest_collection"].as_opaque().expect("tail stays opaque");
+    let tail = v["rest_collection"]["attributes"]
+        .as_opaque()
+        .expect("tail stays opaque");
     assert_eq!(tail.reason, OpaqueReason::PayloadTail);
-    assert_eq!(tail.type_name.as_deref(), Some("GroomDataflowSettings"));
+    assert_eq!(tail.type_name.as_deref(), Some("ManagedArrayCollection"));
     assert_eq!(tail.byte_range.size, 3);
     assert_eq!(tail.byte_range.preview, "aabbcc");
 }
@@ -4005,4 +4011,404 @@ fn material_input_name_is_an_fstring_below_pins_store_fname() {
         &as_string,
     );
     assert_eq!(parse.entries[0].value["input_name"].as_str(), Some("R"));
+}
+
+// ---- FontCharacter, CacheEventTrack and the Groom rest collection ----------------
+
+fn push_font_character(v: &mut Vec<u8>, start_u: i32) {
+    for value in [start_u, 2, 3, 4] {
+        push_i32(v, value);
+    }
+    v.push(5); // TextureIndex
+    push_i32(v, -6); // VerticalOffset
+}
+
+#[test]
+fn font_character_array_decodes_in_a_legacy_package() {
+    let names = NameMap {
+        names: [
+            "Characters",
+            "ArrayProperty",
+            "StructProperty",
+            "FontCharacter",
+            "None",
+        ]
+        .map(str::to_string)
+        .to_vec(),
+    };
+    let ue5 = crate::version::ue5::LARGE_WORLD_COORDINATES;
+    let mut elements = Vec::new();
+    push_font_character(&mut elements, 1);
+    push_font_character(&mut elements, 7);
+    let mut payload = Vec::new();
+    push_i32(&mut payload, 2);
+    push_legacy_tag_header(&mut payload, 0, 2, elements.len() as i32);
+    push_raw_name(&mut payload, 3); // struct name
+    push_guid(&mut payload, 0, 0, 0, 0);
+    push_legacy_tag_tail(&mut payload, ue5);
+    payload.extend_from_slice(&elements);
+    let mut d = Vec::new();
+    push_legacy_tag_header(&mut d, 0, 1, payload.len() as i32);
+    push_raw_name(&mut d, 2); // inner type StructProperty
+    push_legacy_tag_tail(&mut d, ue5);
+    d.extend_from_slice(&payload);
+    push_raw_name(&mut d, 4);
+    let ctx = ParseCtx {
+        names: &names,
+        resolve_object: &|_idx: i32| crate::DecodedValue::Null,
+        pins: PinSerCtx::default(),
+        soft_object_paths: &[],
+        soft_object_paths_unavailable: false,
+        serialization: SerializationPolicy::default(),
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
+        file_version_ue5: ue5,
+        nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
+    };
+    let mut r = Reader::new(&d);
+
+    let parse = parse_properties_report(&mut r, &ctx, d.len() as u64, "/test");
+
+    assert!(parse.diagnostics.is_empty(), "{:#?}", parse.diagnostics);
+    let items = parse.entries[0].value.as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[1]["@struct"].as_str(), Some("FontCharacter"));
+    assert_eq!(items[1]["start_u"].as_i64(), Some(7));
+    assert_eq!(items[1]["u_size"].as_i64(), Some(3));
+    assert_eq!(items[1]["texture_index"].as_u64(), Some(5));
+    assert_eq!(items[1]["vertical_offset"].as_i64(), Some(-6));
+}
+
+#[test]
+fn font_character_decodes_as_a_flagged_struct_and_truncation_falls_back() {
+    let names = NameMap {
+        names: ["Prop", "StructProperty", "FontCharacter", "None"]
+            .map(str::to_string)
+            .to_vec(),
+    };
+    let mut value = Vec::new();
+    push_font_character(&mut value, 9);
+    let parse = parse_test_native_struct(&names, 2, 3, &value, SerializationPolicy::default());
+    assert!(parse.diagnostics.is_empty(), "{:#?}", parse.diagnostics);
+    assert_eq!(parse.entries[0].value["start_u"].as_i64(), Some(9));
+    assert_eq!(parse.entries[0].value["v_size"].as_i64(), Some(4));
+
+    let parse = parse_test_native_struct(
+        &names,
+        2,
+        3,
+        &value[..value.len() - 1],
+        SerializationPolicy::default(),
+    );
+    assert!(parse.entries[0].value.is_opaque());
+}
+
+fn chaos_names() -> NameMap {
+    NameMap {
+        names: [
+            "Prop",            // 0
+            "StructProperty",  // 1
+            "CacheEventTrack", // 2
+            "None",            // 3
+            "Name",            // 4
+            "NameProperty",    // 5
+            "Struct",          // 6
+            "ObjectProperty",  // 7
+            "TimeStamps",      // 8
+            "ArrayProperty",   // 9
+            "FloatProperty",   // 10
+            "Flag",            // 11
+            "IntProperty",     // 12
+            "Track",           // 13
+        ]
+        .map(str::to_string)
+        .to_vec(),
+    }
+}
+
+/// A track's tagged block (`Struct` is object index -1, named by the resolver),
+/// followed by one `Flag` event block per entry of `events`.
+fn cache_event_track(timestamps: Option<&[f32]>, with_struct: bool, events: &[i32]) -> Vec<u8> {
+    let mut v = Vec::new();
+    push_raw_name(&mut v, 4);
+    push_raw_name(&mut v, 5);
+    push_i32(&mut v, 0);
+    push_i32(&mut v, 8);
+    v.push(0);
+    push_raw_name(&mut v, 13);
+    if with_struct {
+        push_raw_name(&mut v, 6);
+        push_raw_name(&mut v, 7);
+        push_i32(&mut v, 0);
+        push_i32(&mut v, 4);
+        v.push(0);
+        push_i32(&mut v, -1);
+    }
+    if let Some(stamps) = timestamps {
+        push_raw_name(&mut v, 8);
+        push_raw_name(&mut v, 9);
+        push_i32(&mut v, 1);
+        push_raw_name(&mut v, 10);
+        push_i32(&mut v, 0);
+        push_i32(&mut v, 4 + 4 * stamps.len() as i32);
+        v.push(0);
+        push_i32(&mut v, stamps.len() as i32);
+        for stamp in stamps {
+            push_f32(&mut v, *stamp);
+        }
+    }
+    push_raw_name(&mut v, 3);
+    for event in events {
+        push_raw_name(&mut v, 11);
+        push_raw_name(&mut v, 12);
+        push_i32(&mut v, 0);
+        push_i32(&mut v, 4);
+        v.push(0);
+        push_i32(&mut v, *event);
+        push_raw_name(&mut v, 3);
+    }
+    v
+}
+
+fn parse_cache_event_track(value: &[u8]) -> PropertyParse {
+    let names = chaos_names();
+    let data = build_struct_property(2, 3, value);
+    let ctx = ParseCtx {
+        names: &names,
+        resolve_object: &|idx: i32| match idx {
+            0 => crate::DecodedValue::Null,
+            _ => crate::structured_value::json!({
+                "ref": "/Script/ChaosCaching.EnableStateEvent",
+                "index": idx,
+            }),
+        },
+        pins: PinSerCtx::default(),
+        soft_object_paths: &[],
+        soft_object_paths_unavailable: false,
+        serialization: SerializationPolicy::default(),
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
+        file_version_ue5: crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
+        nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
+    };
+    let mut reader = Reader::new(&data);
+    parse_properties_report(&mut reader, &ctx, data.len() as u64, "/test")
+}
+
+#[test]
+fn cache_event_track_reads_one_tagged_event_per_timestamp() {
+    let parse = parse_cache_event_track(&cache_event_track(Some(&[0.5, 1.5]), true, &[7, 8]));
+
+    assert!(parse.diagnostics.is_empty(), "{:#?}", parse.diagnostics);
+    let v = &parse.entries[0].value;
+    assert_eq!(v["@struct"].as_str(), Some("CacheEventTrack"));
+    let events = v["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["@struct"].as_str(), Some("EnableStateEvent"));
+    assert_eq!(events[0]["properties"][0]["value"].as_i64(), Some(7));
+    assert_eq!(events[1]["properties"][0]["value"].as_i64(), Some(8));
+}
+
+#[test]
+fn cache_event_track_without_timestamps_has_no_events() {
+    let parse = parse_cache_event_track(&cache_event_track(None, true, &[]));
+
+    assert!(parse.diagnostics.is_empty(), "{:#?}", parse.diagnostics);
+    assert_eq!(
+        parse.entries[0].value["events"].as_array().unwrap().len(),
+        0
+    );
+}
+
+#[test]
+fn cache_event_track_without_a_struct_reads_cache_event_base_events() {
+    let parse = parse_cache_event_track(&cache_event_track(Some(&[0.5]), false, &[3]));
+
+    assert!(parse.diagnostics.is_empty(), "{:#?}", parse.diagnostics);
+    assert_eq!(
+        parse.entries[0].value["events"][0]["@struct"].as_str(),
+        Some("CacheEventBase")
+    );
+}
+
+#[test]
+fn cache_event_track_with_a_truncated_event_falls_back() {
+    let mut payload = cache_event_track(Some(&[0.5, 1.5]), true, &[7, 8]);
+    payload.truncate(payload.len() - 3);
+
+    assert!(
+        parse_cache_event_track(&payload).entries[0]
+            .value
+            .is_opaque()
+    );
+}
+
+#[test]
+fn legacy_event_tracks_decode_only_under_the_chaos_cache_class() {
+    let names = NameMap {
+        names: [
+            "EventTracks",
+            "MapProperty",
+            "NameProperty",
+            "StructProperty",
+            "None",
+            "Track",
+            "TimeStamps",
+            "ArrayProperty",
+            "FloatProperty",
+            "Flag",
+            "IntProperty",
+        ]
+        .map(str::to_string)
+        .to_vec(),
+    };
+    let ue5 = crate::version::ue5::LARGE_WORLD_COORDINATES;
+    let mut payload = Vec::new();
+    push_i32(&mut payload, 0); // NumToRemove
+    push_i32(&mut payload, 1);
+    push_raw_name(&mut payload, 5); // key
+    // value: a track with one timestamp, then its one event block
+    push_legacy_tag_header(&mut payload, 6, 7, 8);
+    push_raw_name(&mut payload, 8); // inner type FloatProperty
+    push_legacy_tag_tail(&mut payload, ue5);
+    push_i32(&mut payload, 1);
+    push_f32(&mut payload, 0.5);
+    push_raw_name(&mut payload, 4);
+    push_legacy_tag_header(&mut payload, 9, 10, 4);
+    push_legacy_tag_tail(&mut payload, ue5);
+    push_i32(&mut payload, 3);
+    push_raw_name(&mut payload, 4);
+    let mut d = Vec::new();
+    push_legacy_tag_header(&mut d, 0, 1, payload.len() as i32);
+    push_raw_name(&mut d, 2); // key type NameProperty
+    push_raw_name(&mut d, 3); // value type StructProperty, no struct name
+    d.push(0); // HasPropertyGuid
+    d.extend_from_slice(&payload);
+    push_raw_name(&mut d, 4);
+    let ctx = ParseCtx {
+        names: &names,
+        resolve_object: &|_idx: i32| crate::DecodedValue::Null,
+        pins: PinSerCtx::default(),
+        soft_object_paths: &[],
+        soft_object_paths_unavailable: false,
+        serialization: SerializationPolicy::default(),
+        file_version_ue4: crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
+        file_version_ue5: crate::version::ue5::LARGE_WORLD_COORDINATES,
+        nested_diagnostics: Default::default(),
+        nesting_depth: Default::default(),
+    };
+    let end = d.len() as u64;
+
+    let mut r = Reader::new(&d);
+    let owned = crate::property::parse_object_properties_report(
+        &mut r,
+        &ctx,
+        end,
+        "/properties",
+        crate::property::BlockOwner::Class {
+            name: "/Script/ChaosCaching.ChaosCache",
+            reflected: None,
+        },
+    );
+    assert!(owned.diagnostics.is_empty(), "{:#?}", owned.diagnostics);
+    assert_eq!(
+        owned.entries[0].value[0]["value"]["@struct"].as_str(),
+        Some("CacheEventTrack")
+    );
+
+    let mut r = Reader::new(&d);
+    let other = crate::property::parse_object_properties_report(
+        &mut r,
+        &ctx,
+        end,
+        "/properties",
+        crate::property::BlockOwner::Class {
+            name: "/Game/BP.BP_C",
+            reflected: None,
+        },
+    );
+    // Without the owner the value is an unnamed tagged struct that stops at the
+    // track's own block, so the events are left undecoded.
+    assert_ne!(
+        other.entries[0].value[0]["value"]["@struct"].as_str(),
+        Some("CacheEventTrack")
+    );
+    assert!(
+        other
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "property_value_incomplete"),
+        "{:#?}",
+        other.diagnostics
+    );
+}
+
+fn parse_groom_settings(collection: &[u8]) -> PropertyParse {
+    let mut value = Vec::new();
+    push_raw_name(&mut value, 3); // an empty tagged block
+    value.extend_from_slice(collection);
+    parse_flagged_struct(
+        "GroomDataflowSettings",
+        SerializationPolicy::default(),
+        &value,
+    )
+}
+
+#[test]
+fn groom_rest_collection_without_groups_or_attributes_decodes_fully() {
+    let mut collection = Vec::new();
+    push_i32(&mut collection, 4); // Version
+    push_i32(&mut collection, 0); // groups
+    push_i32(&mut collection, 0); // attributes
+    let parse = parse_groom_settings(&collection);
+
+    assert!(parse.diagnostics.is_empty(), "{:#?}", parse.diagnostics);
+    let rest = &parse.entries[0].value["rest_collection"];
+    assert_eq!(rest["version"].as_i64(), Some(4));
+    assert_eq!(rest["attribute_count"].as_i64(), Some(0));
+    assert!(rest.get("attributes").is_none());
+}
+
+#[test]
+fn groom_rest_collection_reads_its_groups() {
+    let mut collection = Vec::new();
+    push_i32(&mut collection, 4);
+    push_i32(&mut collection, 1);
+    push_raw_name(&mut collection, 4); // Idle
+    push_i32(&mut collection, 4); // ignored constant
+    push_i32(&mut collection, 12); // Size
+    push_i32(&mut collection, 0);
+    let parse = parse_groom_settings(&collection);
+
+    assert!(parse.diagnostics.is_empty(), "{:#?}", parse.diagnostics);
+    let group = &parse.entries[0].value["rest_collection"]["groups"][0];
+    assert_eq!(group["name"].as_str(), Some("Idle"));
+    assert_eq!(group["size"].as_i64(), Some(12));
+}
+
+#[test]
+fn groom_rest_collection_attributes_stay_an_opaque_payload_tail() {
+    let mut collection = Vec::new();
+    push_i32(&mut collection, 4);
+    push_i32(&mut collection, 0);
+    push_i32(&mut collection, 1); // attributes
+    collection.extend_from_slice(&[0xAB; 10]);
+    let parse = parse_groom_settings(&collection);
+
+    let attributes = parse.entries[0].value["rest_collection"]["attributes"]
+        .as_opaque()
+        .expect("opaque attributes");
+    assert_eq!(attributes.reason, OpaqueReason::PayloadTail);
+    assert_eq!(attributes.byte_range.size, 10);
+    assert_eq!(
+        parse.entries[0].value["rest_collection"]["attribute_count"].as_i64(),
+        Some(1)
+    );
+}
+
+#[test]
+fn groom_rest_collection_truncated_after_its_version_falls_back() {
+    let parse = parse_groom_settings(&4i32.to_le_bytes());
+
+    assert!(parse.entries[0].value.is_opaque());
 }

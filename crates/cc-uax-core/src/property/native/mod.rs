@@ -1,4 +1,5 @@
 mod anim;
+mod chaos;
 mod gameplay;
 mod graph;
 mod material;
@@ -97,6 +98,9 @@ pub(crate) fn parse_native_struct(
         return Ok(Some(v));
     }
     if let Some(v) = pcg::parse_pcg_struct(r, name, ctx, value_end)? {
+        return Ok(Some(v));
+    }
+    if let Some(v) = chaos::parse_chaos_struct(r, name, ctx, value_end)? {
         return Ok(Some(v));
     }
     niagara::parse_niagara_struct(r, name, ctx, value_end)

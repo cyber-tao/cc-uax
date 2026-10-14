@@ -18,9 +18,25 @@ pub(super) fn parse_slate_struct(
             Some(v) => v,
             None => return Ok(None),
         },
+        "FontCharacter" => parse_font_character(r, value_end)?,
         _ => return Ok(None),
     };
     Ok(Some(v))
+}
+
+/// `operator<<(FArchive&, FFontCharacter&)` (Font.h; identical in UE4.0-5.8): the
+/// atlas rectangle as four `int32`, the `uint8` texture index and the `int32`
+/// vertical offset, with no version gate.
+fn parse_font_character(r: &mut Reader, value_end: u64) -> Result<Value> {
+    Ok(json!({
+        "@struct": "FontCharacter",
+        "start_u": r.read_i32_within(value_end, "FontCharacter StartU")?,
+        "start_v": r.read_i32_within(value_end, "FontCharacter StartV")?,
+        "u_size": r.read_i32_within(value_end, "FontCharacter USize")?,
+        "v_size": r.read_i32_within(value_end, "FontCharacter VSize")?,
+        "texture_index": r.read_u8_within(value_end, "FontCharacter TextureIndex")?,
+        "vertical_offset": r.read_i32_within(value_end, "FontCharacter VerticalOffset")?,
+    }))
 }
 
 /// `FFontData::Serialize` (SlateCore CompositeFont.cpp; identical in UE5.0-5.8).

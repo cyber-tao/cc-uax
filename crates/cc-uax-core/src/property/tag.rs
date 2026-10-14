@@ -814,6 +814,8 @@ const fn pr(name: &'static str) -> Option<Slot> {
 ///   `TargetRetargetPoses` (5.1 on) are `TMap<FName, FIKRetargetPose>`, and the
 ///   tagged struct `FIKRetargetPose` declares `TMap<FName, FQuat>
 ///   BoneRotationOffsets`.
+/// - `Engine/Plugins/Experimental/ChaosCaching/Source/ChaosCaching/Public/Chaos/ChaosCache.h`
+///   (4.26–5.8): `UChaosCache::EventTracks` is `TMap<FName, FCacheEventTrack>`.
 ///
 /// The last group names the element type of struct arrays below
 /// `VER_UE4_INNER_ARRAY_TAG_INFO`, whose payload carries no inner tag:
@@ -947,6 +949,12 @@ const LEGACY_CONTAINER_TYPES: &[LegacyContainerDeclaration] = &[
         "BoneRotationOffsets",
         pr("NameProperty"),
         st("Quat"),
+    ),
+    declaration(
+        &["ChaosCache"],
+        "EventTracks",
+        pr("NameProperty"),
+        st("CacheEventTrack"),
     ),
     declaration(&[], "ReferencedTextureGuids", st("Guid"), None),
     declaration(&["KConvexElem"], "VertexData", st("Vector"), None),
