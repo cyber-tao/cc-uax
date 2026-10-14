@@ -102,6 +102,64 @@ fn self_reference_is_excluded_from_adjacency_so_the_asset_can_be_isolated() {
 }
 
 #[test]
+fn edges_to_script_and_unscanned_packages_do_not_prevent_isolation() {
+    let root = temp_project("isolation");
+    let layout = ProjectLayout::discover(&root).unwrap();
+    let bytes = minimal_package();
+    let analysis = AssetAnalysisSummary::from_analysis(
+        &PackageView::parse(&bytes).unwrap().analyze(AssetView::Full),
+    );
+    let record = |package: &str, references: &[&str]| AssetRecord {
+        package_path: package.to_string(),
+        mount_root: "/Game".to_string(),
+        file_path: root.join(format!(
+            "Content/{}.uasset",
+            package.trim_start_matches("/Game/")
+        )),
+        relative_path: format!("{}.uasset", package.trim_start_matches("/Game/")),
+        asset_kind: AssetKind::Asset,
+        ownership: AssetOwnership::ProjectAsset,
+        forward_references: references.iter().map(|value| value.to_string()).collect(),
+        value_references: BTreeSet::new(),
+        owned_sublevels: BTreeSet::new(),
+        analysis: analysis.clone(),
+    };
+    let index = build_project_index(
+        layout.clone(),
+        MountTable::default_for(&layout),
+        ProjectEntryPoints::default(),
+        vec![
+            record(
+                "/Game/Loner",
+                &[
+                    "/Script/CoreUObject",
+                    "/Script/Engine",
+                    "/Engine/EngineMaterials/Grid",
+                ],
+            ),
+            record("/Game/A", &["/Script/CoreUObject", "/Game/B"]),
+            record("/Game/B", &["/Script/CoreUObject"]),
+        ],
+        Vec::new(),
+        Vec::new(),
+        3,
+    );
+
+    assert_eq!(
+        index.reachability.unreachable_project_assets.len(),
+        3,
+        "no configured roots, so every asset is unreachable"
+    );
+    // A has a forward edge to an indexed asset and B a reverse one.
+    assert_eq!(
+        index.reachability.isolated_project_assets,
+        BTreeSet::from(["/Game/Loner".to_string()])
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn repeated_external_references_normalize_to_a_single_case() {
     let root = temp_project("extref");
     let layout = ProjectLayout::discover(&root).unwrap();

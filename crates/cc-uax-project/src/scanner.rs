@@ -792,8 +792,16 @@ fn build_project_reachability(
             && !reachable_runtime_packages.contains(package)
         {
             unreachable_project_assets.insert(package.clone());
-            let no_forward = forward.get(package).is_none_or(BTreeSet::is_empty)
-                && value_references.get(package).is_none_or(BTreeSet::is_empty);
+            // `/Script` modules and packages outside every mount are not indexed
+            // assets, and every real package imports some of them, so only an edge
+            // to an indexed package counts. `value_references` targets are indexed
+            // by construction.
+            let no_forward = forward.get(package).is_none_or(|targets| {
+                targets
+                    .iter()
+                    .all(|target| target == package || !assets.contains_key(target))
+            }) && value_references.get(package).is_none_or(BTreeSet::is_empty);
+            // `reverse` and `value_referenced` only hold indexed referencers.
             let no_reverse = reverse.get(package).is_none_or(BTreeSet::is_empty)
                 && !value_referenced.contains(package);
             if no_forward && no_reverse {

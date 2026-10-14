@@ -16,6 +16,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Bumped to 13: `reachability.isolated_project_assets` ignores edges to
+/// `/Script` modules and unscanned packages, so it is no longer always empty on
+/// real projects and is not comparable with earlier reports.
+///
 /// Bumped to 12: UE4-format packages are analysed, so `file_version_ue4` and
 /// `analysis.ue4_file_versions` describe analysed packages, which are no longer
 /// counted as unsupported.
@@ -33,7 +37,7 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 12;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 13;
 
 pub fn run(cli: Cli) -> ExitCode {
     match execute(&cli) {

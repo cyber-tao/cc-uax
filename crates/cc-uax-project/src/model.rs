@@ -68,6 +68,9 @@ pub struct ProjectReachability {
     pub value_reference_only_reachable: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub unreachable_project_assets: BTreeSet<String>,
+    /// Unreachable project assets with no linker-table or value-level edge to or
+    /// from any other indexed package. Edges to `/Script` modules and to packages
+    /// outside the scanned mounts do not count.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub isolated_project_assets: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
