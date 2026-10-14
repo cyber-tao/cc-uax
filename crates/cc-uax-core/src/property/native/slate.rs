@@ -56,6 +56,6 @@ fn parse_font_data(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Opt
     ensure_tagged_payload_parsed(&nested.status, "FontData")?;
     Ok(Some(json!({
         "@struct": "FontData",
-        "properties": entries_to_values(&nested.entries),
+        "properties": entries_to_values(nested.entries),
     })))
 }

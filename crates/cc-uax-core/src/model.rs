@@ -1,5 +1,6 @@
 use crate::graph_models::{LogicGraph, PcgGraph, RigVmGraph, StateTreeGraph};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
@@ -425,7 +426,181 @@ pub enum DecodedValue {
     /// it would make every `DecodedValue` (there are tens of millions on a large
     /// asset) as big as the rarest variant.
     Opaque(Box<OpaqueValue>),
-    Object(BTreeMap<String, DecodedValue>),
+    Object(ValueMap),
+}
+
+/// The fields of a decoded object, kept sorted by key.
+///
+/// A large asset decodes into tens of millions of tiny fixed-key objects (vectors,
+/// curve keys). As a `BTreeMap<String, _>` each cost a ~630-byte leaf node plus a
+/// heap `String` per key, which made the value tree several times the size of the
+/// file's payload. A sorted `Vec` with borrowed literal keys costs the entries
+/// alone. Keys are ordered byte-wise like `BTreeMap<String, _>`, so rendered JSON
+/// is identical.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ValueMap {
+    entries: Vec<(Cow<'static, str>, DecodedValue)>,
+}
+
+impl ValueMap {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn position(&self, key: &str) -> Result<usize, usize> {
+        self.entries
+            .binary_search_by(|(entry_key, _)| entry_key.as_ref().cmp(key))
+    }
+
+    pub fn get(&self, key: &str) -> Option<&DecodedValue> {
+        self.position(key).ok().map(|index| &self.entries[index].1)
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut DecodedValue> {
+        self.position(key)
+            .ok()
+            .map(|index| &mut self.entries[index].1)
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.position(key).is_ok()
+    }
+
+    /// Sets `key`, returning the value it replaced; an existing key keeps its place.
+    pub fn insert(
+        &mut self,
+        key: impl Into<Cow<'static, str>>,
+        value: DecodedValue,
+    ) -> Option<DecodedValue> {
+        let key = key.into();
+        match self.position(&key) {
+            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
+            Err(index) => {
+                self.entries.insert(index, (key, value));
+                None
+            }
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<DecodedValue> {
+        self.position(key)
+            .ok()
+            .map(|index| self.entries.remove(index).1)
+    }
+
+    pub fn iter(&self) -> ValueMapIter<'_> {
+        ValueMapIter(self.entries.iter())
+    }
+
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.entries.iter().map(|(key, _)| key.as_ref())
+    }
+
+    pub fn values(&self) -> impl ExactSizeIterator<Item = &DecodedValue> {
+        self.entries.iter().map(|(_, value)| value)
+    }
+
+    pub fn values_mut(&mut self) -> impl ExactSizeIterator<Item = &mut DecodedValue> {
+        self.entries.iter_mut().map(|(_, value)| value)
+    }
+}
+
+/// Entries of a [`ValueMap`] in key order.
+pub struct ValueMapIter<'a>(std::slice::Iter<'a, (Cow<'static, str>, DecodedValue)>);
+
+impl<'a> Iterator for ValueMapIter<'a> {
+    type Item = (&'a str, &'a DecodedValue);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next().map(|(key, value)| (key.as_ref(), value))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl ExactSizeIterator for ValueMapIter<'_> {}
+
+impl<'a> IntoIterator for &'a ValueMap {
+    type Item = (&'a str, &'a DecodedValue);
+    type IntoIter = ValueMapIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl IntoIterator for ValueMap {
+    type Item = (Cow<'static, str>, DecodedValue);
+    type IntoIter = std::vec::IntoIter<(Cow<'static, str>, DecodedValue)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<K: Into<Cow<'static, str>>> Extend<(K, DecodedValue)> for ValueMap {
+    fn extend<I: IntoIterator<Item = (K, DecodedValue)>>(&mut self, iter: I) {
+        for (key, value) in iter {
+            self.insert(key, value);
+        }
+    }
+}
+
+impl<K: Into<Cow<'static, str>>> FromIterator<(K, DecodedValue)> for ValueMap {
+    fn from_iter<I: IntoIterator<Item = (K, DecodedValue)>>(iter: I) -> Self {
+        let mut map = Self::new();
+        map.extend(iter);
+        map
+    }
+}
+
+impl Serialize for ValueMap {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.iter())
+    }
+}
+
+impl<'de> Deserialize<'de> for ValueMap {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MapVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for MapVisitor {
+            type Value = ValueMap;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a map of decoded values")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut access: A,
+            ) -> Result<ValueMap, A::Error> {
+                let mut map = ValueMap::with_capacity(access.size_hint().unwrap_or(0).min(4096));
+                while let Some((key, value)) = access.next_entry::<String, DecodedValue>()? {
+                    map.insert(key, value);
+                }
+                Ok(map)
+            }
+        }
+
+        deserializer.deserialize_map(MapVisitor)
+    }
 }
 
 impl DecodedValue {

@@ -145,19 +145,21 @@ impl PropertyParseStatus {
     }
 }
 
-pub fn entries_to_values(props: &[PropertyEntry]) -> Value {
+/// Renders `props` as the `properties` array of a decoded struct, moving each
+/// entry's strings and value instead of copying them.
+pub fn entries_to_values(props: Vec<PropertyEntry>) -> Value {
     let arr: Vec<Value> = props
-        .iter()
+        .into_iter()
         .map(|e| {
-            let mut o = Map::new();
-            o.insert("name".into(), json!(e.name));
-            o.insert("type".into(), json!(e.type_str));
+            let mut o = Map::with_capacity(5);
+            o.insert("name", Value::String(e.name));
+            o.insert("type", Value::String(e.type_str));
             if e.array_index != 0 {
-                o.insert("array_index".into(), json!(e.array_index));
+                o.insert("array_index", json!(e.array_index));
             }
-            o.insert("value".into(), e.value.clone());
-            if let Some(g) = &e.guid {
-                o.insert("guid".into(), json!(g));
+            o.insert("value", e.value);
+            if let Some(g) = e.guid {
+                o.insert("guid", Value::String(g));
             }
             Value::Object(o)
         })

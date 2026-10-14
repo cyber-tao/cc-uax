@@ -1,7 +1,7 @@
 use crate::model::{
-    AssetExport, AssetProperty, DecodedValue, KnownOpaque, KnownOpaqueKind, OpaqueValue,
+    AssetExport, AssetProperty, DecodedValue, KnownOpaque, KnownOpaqueKind, OpaqueValue, ValueMap,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 const PROPERTY_BAG_TYPE: &str = "InstancedPropertyBag";
 
@@ -13,7 +13,7 @@ pub(super) fn property<'a>(export: &'a AssetExport, name: &str) -> Option<&'a De
         .map(|property| &property.value)
 }
 
-pub(super) fn object(value: &DecodedValue) -> Option<&BTreeMap<String, DecodedValue>> {
+pub(super) fn object(value: &DecodedValue) -> Option<&ValueMap> {
     value.as_object()
 }
 
@@ -75,7 +75,7 @@ pub(super) fn nested_property<'a>(value: &'a DecodedValue, name: &str) -> Option
 pub(super) fn nested_property_entry<'a>(
     value: &'a DecodedValue,
     name: &str,
-) -> Option<&'a BTreeMap<String, DecodedValue>> {
+) -> Option<&'a ValueMap> {
     object(value)
         .and_then(|value| value.get("properties"))
         .and_then(array)

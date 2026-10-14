@@ -116,14 +116,14 @@ fn parse_movie_scene_channel(
     let tick_numerator = r.read_i32()?;
     let tick_denominator = r.read_i32()?;
     let mut out = Map::new();
-    out.insert("pre_infinity_extrap".into(), json!(pre_infinity));
-    out.insert("post_infinity_extrap".into(), json!(post_infinity));
-    out.insert("times".into(), Value::Array(times));
-    out.insert("values".into(), Value::Array(values));
-    out.insert("default_value".into(), default_value);
-    out.insert("has_default_value".into(), json!(has_default_value));
+    out.insert("pre_infinity_extrap", json!(pre_infinity));
+    out.insert("post_infinity_extrap", json!(post_infinity));
+    out.insert("times", Value::Array(times));
+    out.insert("values", Value::Array(values));
+    out.insert("default_value", default_value);
+    out.insert("has_default_value", json!(has_default_value));
     out.insert(
-        "tick_resolution".into(),
+        "tick_resolution",
         json!({ "numerator": tick_numerator, "denominator": tick_denominator }),
     );
     // bShowCurve is gated on FFortniteMainBranchObjectVersion; a position-based
@@ -132,7 +132,7 @@ fn parse_movie_scene_channel(
     if ctx.serialization.fortnite_main_version
         >= crate::version::FFortniteMainBranchObjectVersion::SerializeFloatChannelShowCurve
     {
-        out.insert("show_curve".into(), json!(r.read_bool32()?));
+        out.insert("show_curve", json!(r.read_bool32()?));
     }
     Ok(Value::Object(out))
 }

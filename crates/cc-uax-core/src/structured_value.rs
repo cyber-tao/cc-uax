@@ -1,15 +1,17 @@
-use crate::model::{DecodedValue, OPAQUE_VALUE_MARKER, OpaqueByteRange, OpaqueReason, OpaqueValue};
+use crate::model::{
+    DecodedValue, OPAQUE_VALUE_MARKER, OpaqueByteRange, OpaqueReason, OpaqueValue, ValueMap,
+};
 use serde::Serialize;
 use serde::ser::{
     self, Impossible, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant,
     SerializeTuple, SerializeTupleStruct, SerializeTupleVariant,
 };
-use std::collections::BTreeMap;
+use std::borrow::Cow;
 use std::fmt::{self, Display};
 use std::ops::Index;
 
 pub(crate) type Value = DecodedValue;
-pub(crate) type Map = BTreeMap<String, Value>;
+pub(crate) type Map = ValueMap;
 
 impl DecodedValue {
     pub fn as_str(&self) -> Option<&str> {
@@ -58,7 +60,7 @@ impl DecodedValue {
         }
     }
 
-    pub fn as_object(&self) -> Option<&BTreeMap<String, DecodedValue>> {
+    pub fn as_object(&self) -> Option<&ValueMap> {
         match self {
             Self::Object(value) => Some(value),
             _ => None,
@@ -174,6 +176,29 @@ impl ser::Error for ValueError {
     }
 }
 
+/// An already decoded value is moved into a `json!` tree instead of being
+/// serialized into a copy of itself. Method resolution tries this by-value impl
+/// before the by-reference [`SerializeToDecodedValue`] one, which handles every
+/// other expression.
+pub(crate) trait MoveDecodedValue {
+    fn build_value(self) -> Value;
+}
+
+impl MoveDecodedValue for Value {
+    fn build_value(self) -> Value {
+        self
+    }
+}
+
+pub(crate) trait SerializeToDecodedValue {
+    fn build_value(&self) -> Value;
+}
+
+impl<T: Serialize + ?Sized> SerializeToDecodedValue for T {
+    fn build_value(&self) -> Value {
+        to_value(self).expect("value must serialize to DecodedValue")
+    }
+}
 pub(crate) fn to_value<T>(value: &T) -> Result<Value, ValueError>
 where
     T: Serialize + ?Sized,
@@ -321,7 +346,7 @@ impl ser::Serializer for ValueSerializer {
         T: Serialize + ?Sized,
     {
         let mut object = Map::new();
-        object.insert(variant.to_owned(), to_value(value)?);
+        object.insert(Cow::Borrowed(variant), to_value(value)?);
         Ok(Value::Object(object))
     }
 
@@ -499,7 +524,7 @@ impl SerializeTupleVariant for TupleVariantSerializer {
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
         let mut object = Map::new();
-        object.insert(self.variant.to_owned(), Value::Array(self.values));
+        object.insert(Cow::Borrowed(self.variant), Value::Array(self.values));
         Ok(Value::Object(object))
     }
 }
@@ -538,7 +563,7 @@ impl SerializeMap for MapSerializer {
             .next_key
             .take()
             .ok_or_else(|| ValueError("map value serialized before its key".into()))?;
-        self.values.insert(key, to_value(value)?);
+        self.values.insert(Cow::Owned(key), to_value(value)?);
         Ok(())
     }
 
@@ -558,7 +583,7 @@ impl SerializeStruct for MapSerializer {
     where
         T: Serialize + ?Sized,
     {
-        self.values.insert(key.to_owned(), to_value(value)?);
+        self.values.insert(Cow::Borrowed(key), to_value(value)?);
         Ok(())
     }
 
@@ -580,13 +605,13 @@ impl SerializeStructVariant for StructVariantSerializer {
     where
         T: Serialize + ?Sized,
     {
-        self.values.insert(key.to_owned(), to_value(value)?);
+        self.values.insert(Cow::Borrowed(key), to_value(value)?);
         Ok(())
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
         let mut object = Map::new();
-        object.insert(self.variant.to_owned(), Value::Object(self.values));
+        object.insert(Cow::Borrowed(self.variant), Value::Object(self.values));
         Ok(Value::Object(object))
     }
 }
@@ -813,14 +838,14 @@ macro_rules! decoded_value_internal {
 
     (@object $object:ident () () ()) => {};
     (@object $object:ident [$($key:tt)+] ($value:expr) , $($rest:tt)*) => {
-        let _ = $object.insert(($($key)+).into(), $value);
+        let _ = $object.insert($($key)+, $value);
         $crate::structured_value::decoded_value_internal!(@object $object () ($($rest)*) ($($rest)*));
     };
     (@object $object:ident [$($key:tt)+] ($value:expr) $unexpected:tt $($rest:tt)*) => {
         $crate::structured_value::decoded_value_unexpected!($unexpected);
     };
     (@object $object:ident [$($key:tt)+] ($value:expr)) => {
-        let _ = $object.insert(($($key)+).into(), $value);
+        let _ = $object.insert($($key)+, $value);
     };
     (@object $object:ident ($($key:tt)+) (: null $($rest:tt)*) $copy:tt) => {
         $crate::structured_value::decoded_value_internal!(@object $object [$($key)+] ($crate::structured_value::decoded_value_internal!(null)) $($rest)*);
@@ -880,9 +905,11 @@ macro_rules! decoded_value_internal {
             object
         })
     };
-    ($other:expr) => {
-        $crate::structured_value::to_value(&$other).expect("value must serialize to DecodedValue")
-    };
+    ($other:expr) => {{
+        #[allow(unused_imports)]
+        use $crate::structured_value::{MoveDecodedValue as _, SerializeToDecodedValue as _};
+        ($other).build_value()
+    }};
 }
 
 #[allow(unused_macros)]

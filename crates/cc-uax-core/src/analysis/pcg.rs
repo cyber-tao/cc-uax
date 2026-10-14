@@ -261,6 +261,7 @@ fn build_pin(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ValueMap;
     use crate::model::{AssetProperty, OpaqueByteRange, OpaqueReason, OpaqueValue};
 
     #[test]
@@ -429,9 +430,9 @@ mod tests {
     }
 
     fn object_ref(index: i32, path: &str) -> DecodedValue {
-        DecodedValue::Object(BTreeMap::from([
-            ("index".into(), DecodedValue::Integer(index.into())),
-            ("ref".into(), text_value(path)),
+        DecodedValue::Object(ValueMap::from_iter([
+            ("index", DecodedValue::Integer(index.into())),
+            ("ref", text_value(path)),
         ]))
     }
 
@@ -472,28 +473,28 @@ mod tests {
     }
 
     fn struct_value(name: &str, properties: Vec<AssetProperty>) -> DecodedValue {
-        DecodedValue::Object(BTreeMap::from([
-            ("@struct".into(), text_value(name)),
+        DecodedValue::Object(ValueMap::from_iter([
+            ("@struct", text_value(name)),
             (
-                "properties".into(),
+                "properties",
                 DecodedValue::Array(properties.into_iter().map(property_entry).collect()),
             ),
         ]))
     }
 
     fn property_entry(property: AssetProperty) -> DecodedValue {
-        DecodedValue::Object(BTreeMap::from([
-            ("name".into(), text_value(&property.name)),
-            ("type".into(), text_value(&property.type_name)),
-            ("value".into(), property.value),
+        DecodedValue::Object(ValueMap::from_iter([
+            ("name", text_value(&property.name)),
+            ("type", text_value(&property.type_name)),
+            ("value", property.value),
         ]))
     }
 
     fn property_bag(size: i64) -> DecodedValue {
-        DecodedValue::Object(BTreeMap::from([
-            ("has_data".into(), DecodedValue::Bool(true)),
+        DecodedValue::Object(ValueMap::from_iter([
+            ("has_data", DecodedValue::Bool(true)),
             (
-                "serialized_data".into(),
+                "serialized_data",
                 DecodedValue::opaque(OpaqueValue {
                     reason: OpaqueReason::RegistryDependentPayload,
                     message: "test property bag".into(),

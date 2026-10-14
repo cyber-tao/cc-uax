@@ -172,16 +172,16 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
             let time_zone = r.read_fstring_within(end, "FText time zone")?;
             let culture = r.read_fstring_within(end, "FText culture")?;
             let mut o = Map::new();
-            o.insert("history".into(), json!("AsDateTime"));
-            o.insert("datetime".into(), json!(datetime));
-            o.insert("date_style".into(), json!(date_style));
-            o.insert("time_style".into(), json!(time_style));
+            o.insert("history", json!("AsDateTime"));
+            o.insert("datetime", json!(datetime));
+            o.insert("date_style", json!(date_style));
+            o.insert("time_style", json!(time_style));
             if let Some(p) = custom_pattern {
-                o.insert("custom_pattern".into(), json!(p));
+                o.insert("custom_pattern", json!(p));
             }
-            o.insert("time_zone".into(), json!(time_zone));
-            o.insert("culture".into(), json!(culture));
-            o.insert("flags".into(), json!(flags));
+            o.insert("time_zone", json!(time_zone));
+            o.insert("culture", json!(culture));
+            o.insert("flags", json!(flags));
             Ok(Value::Object(o))
         }
         10 => {
@@ -209,8 +209,8 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
                 .names
                 .resolve_raw(r.read_raw_name_within(end, "FText generator type id")?);
             let mut o = Map::new();
-            o.insert("history".into(), json!("TextGenerator"));
-            o.insert("generator_type_id".into(), json!(type_id.clone()));
+            o.insert("history", json!("TextGenerator"));
+            o.insert("generator_type_id", json!(type_id.clone()));
             if type_id != "None" && !type_id.is_empty() {
                 let count = r.read_i32_within(end, "FText generator contents count")?;
                 validate_count(
@@ -220,13 +220,13 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
                     "FText generator contents",
                 )?;
                 let bytes = r.read_bytes(count as usize)?;
-                o.insert("contents_size".into(), json!(count));
+                o.insert("contents_size", json!(count));
                 if !bytes.is_empty() {
                     let n = bytes.len().min(PREVIEW_MAX);
-                    o.insert("contents".into(), json!(to_hex(&bytes[..n])));
+                    o.insert("contents", json!(to_hex(&bytes[..n])));
                 }
             }
-            o.insert("flags".into(), json!(flags));
+            o.insert("flags", json!(flags));
             Ok(Value::Object(o))
         }
         other => bail!("unsupported FText history type: {other}"),
@@ -276,16 +276,16 @@ fn parse_number_format_history(
     };
     let culture = r.read_fstring_within(end, "FText culture")?;
     let mut o = Map::new();
-    o.insert("history".into(), json!(kind));
+    o.insert("history", json!(kind));
     if let Some(code) = currency_code {
-        o.insert("currency_code".into(), json!(code));
+        o.insert("currency_code", json!(code));
     }
-    o.insert("source_value".into(), source_value);
+    o.insert("source_value", source_value);
     if let Some(opts) = format_options {
-        o.insert("format_options".into(), opts);
+        o.insert("format_options", opts);
     }
-    o.insert("culture".into(), json!(culture));
-    o.insert("flags".into(), json!(flags));
+    o.insert("culture", json!(culture));
+    o.insert("flags", json!(flags));
     Ok(Value::Object(o))
 }
 

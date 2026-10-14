@@ -23,7 +23,7 @@ pub(super) fn parse_niagara_struct(
         "NiagaraTypeDefinition" if niagara_modern(ctx) => {
             let nested = parse_properties_report(r, ctx, value_end, "/niagara_type_definition");
             ensure_tagged_payload_parsed(&nested.status, "NiagaraTypeDefinition")?;
-            json!({ "@struct": "NiagaraTypeDefinition", "properties": entries_to_values(&nested.entries) })
+            json!({ "@struct": "NiagaraTypeDefinition", "properties": entries_to_values(nested.entries) })
         }
         "NiagaraVariableBase" | "NiagaraDataChannelVariable" if niagara_modern(ctx) => {
             Value::Object(parse_niagara_variable_base(r, ctx, value_end)?)
@@ -35,16 +35,16 @@ pub(super) fn parse_niagara_struct(
             let remaining = value_end.saturating_sub(r.pos());
             validate_count(count, remaining, 1, "NiagaraVariable data")?;
             let bytes = r.read_bytes(count as usize)?;
-            o.insert("data_size".into(), json!(count));
+            o.insert("data_size", json!(count));
             if !bytes.is_empty() {
                 let n = bytes.len().min(PREVIEW_MAX);
-                o.insert("data".into(), json!(to_hex(&bytes[..n])));
+                o.insert("data", json!(to_hex(&bytes[..n])));
             }
             Value::Object(o)
         }
         "NiagaraVariableWithOffset" if niagara_modern(ctx) => {
             let mut o = parse_niagara_variable_base(r, ctx, value_end)?;
-            o.insert("offset".into(), json!(r.read_i32()?));
+            o.insert("offset", json!(r.read_i32()?));
             Value::Object(o)
         }
         _ => return Ok(None),
@@ -66,16 +66,13 @@ fn read_name(r: &mut Reader, names: &NameMap) -> Result<String> {
 
 fn parse_niagara_gpu_param_info(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
     let mut o = Map::new();
-    o.insert(
-        "data_interface_hlsl_symbol".into(),
-        json!(r.read_fstring()?),
-    );
-    o.insert("di_class_name".into(), json!(r.read_fstring()?));
+    o.insert("data_interface_hlsl_symbol", json!(r.read_fstring()?));
+    o.insert("di_class_name", json!(r.read_fstring()?));
     if ctx.serialization.niagara_version
         >= crate::version::FNiagaraCustomVersion::AddGeneratedFunctionsToGPUParamInfo
     {
         o.insert(
-            "generated_functions".into(),
+            "generated_functions",
             parse_niagara_generated_functions(r, ctx, value_end)?,
         );
     }
@@ -104,28 +101,28 @@ fn parse_niagara_generated_function(
     value_end: u64,
 ) -> Result<Value> {
     let mut o = Map::new();
-    o.insert("definition_name".into(), json!(read_name(r, ctx.names)?));
-    o.insert("instance_name".into(), json!(r.read_fstring()?));
+    o.insert("definition_name", json!(read_name(r, ctx.names)?));
+    o.insert("instance_name", json!(r.read_fstring()?));
     o.insert(
-        "specifiers".into(),
+        "specifiers",
         parse_name_pair_array(r, ctx.names, value_end, "Niagara function specifier")?,
     );
     if ctx.serialization.niagara_version
         >= crate::version::FNiagaraCustomVersion::AddVariadicParametersToGPUFunctionInfo
     {
         o.insert(
-            "variadic_inputs".into(),
+            "variadic_inputs",
             parse_niagara_variable_references(r, ctx, value_end, "Niagara variadic input")?,
         );
         o.insert(
-            "variadic_outputs".into(),
+            "variadic_outputs",
             parse_niagara_variable_references(r, ctx, value_end, "Niagara variadic output")?,
         );
     }
     if ctx.serialization.niagara_version
         >= crate::version::FNiagaraCustomVersion::SerializeUsageBitMaskToGPUFunctionInfo
     {
-        o.insert("misc_usage_bitmask".into(), json!(r.read_u16()?));
+        o.insert("misc_usage_bitmask", json!(r.read_u16()?));
     }
     Ok(Value::Object(o))
 }
@@ -182,10 +179,10 @@ fn parse_niagara_variable_base(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -
     let type_def = parse_properties_report(r, ctx, value_end, "/niagara_type_definition");
     ensure_tagged_payload_parsed(&type_def.status, "NiagaraTypeDefinition")?;
     let mut o = Map::new();
-    o.insert("name".into(), json!(name));
+    o.insert("name", json!(name));
     o.insert(
-        "type".into(),
-        json!({ "@struct": "NiagaraTypeDefinition", "properties": entries_to_values(&type_def.entries) }),
+        "type",
+        json!({ "@struct": "NiagaraTypeDefinition", "properties": entries_to_values(type_def.entries) }),
     );
     Ok(o)
 }

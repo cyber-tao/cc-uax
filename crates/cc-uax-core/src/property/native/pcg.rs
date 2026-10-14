@@ -54,7 +54,7 @@ fn parse_pcg_point_array(r: &mut Reader, value_end: u64) -> Result<Value> {
     }
 
     let mut o = Map::new();
-    o.insert("num_points".into(), json!(num_points));
+    o.insert("num_points", json!(num_points));
 
     let fields = [
         ("transform", PcgValueKind::Transform),
@@ -69,7 +69,7 @@ fn parse_pcg_point_array(r: &mut Reader, value_end: u64) -> Result<Value> {
 
     for (name, kind) in fields {
         o.insert(
-            name.into(),
+            name,
             parse_pcg_point_array_property(r, value_end, num_points, kind, name)?,
         );
     }
@@ -140,11 +140,11 @@ fn parse_pcg_point(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Val
         let parsed = parse_properties_report(r, ctx, value_end, "/pcg_point");
         ensure_complete_tagged_payload(r, value_end, &parsed.status, "PCGPoint")?;
         let mut o = Map::new();
-        o.insert("@struct".into(), json!("PCGPoint"));
-        o.insert("serialization".into(), json!("legacy_tagged"));
-        o.insert("properties".into(), entries_to_values(&parsed.entries));
+        o.insert("@struct", json!("PCGPoint"));
+        o.insert("serialization", json!("legacy_tagged"));
+        o.insert("properties", entries_to_values(parsed.entries));
         if parsed.status.is_output_relevant() {
-            o.insert("property_status".into(), json!(parsed.status.as_str()));
+            o.insert("property_status", json!(parsed.status.as_str()));
         }
         return Ok(Value::Object(o));
     }
@@ -157,56 +157,38 @@ fn parse_pcg_point(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Val
     }
 
     let mut o = Map::new();
-    o.insert("serialize_mask".into(), json!(mask));
-    o.insert(
-        "transform".into(),
-        read_pcg_value(r, PcgValueKind::Transform)?,
-    );
+    o.insert("serialize_mask", json!(mask));
+    o.insert("transform", read_pcg_value(r, PcgValueKind::Transform)?);
     // FPCGPoint's structured format omits fields equal to the C++ defaults.
     // Materialize those defaults so downstream consumers see one canonical
     // shape regardless of the serialize mask.
-    o.insert("density".into(), json!(1.0));
-    o.insert(
-        "bounds_min".into(),
-        json!({ "x": -1.0, "y": -1.0, "z": -1.0 }),
-    );
-    o.insert("bounds_max".into(), json!({ "x": 1.0, "y": 1.0, "z": 1.0 }));
-    o.insert(
-        "color".into(),
-        json!({ "x": 1.0, "y": 1.0, "z": 1.0, "w": 1.0 }),
-    );
-    o.insert("steepness".into(), json!(0.5));
-    o.insert("seed".into(), json!(0));
-    o.insert("metadata_entry".into(), json!(-1));
+    o.insert("density", json!(1.0));
+    o.insert("bounds_min", json!({ "x": -1.0, "y": -1.0, "z": -1.0 }));
+    o.insert("bounds_max", json!({ "x": 1.0, "y": 1.0, "z": 1.0 }));
+    o.insert("color", json!({ "x": 1.0, "y": 1.0, "z": 1.0, "w": 1.0 }));
+    o.insert("steepness", json!(0.5));
+    o.insert("seed", json!(0));
+    o.insert("metadata_entry", json!(-1));
     if mask & (1 << 0) != 0 {
-        o.insert("density".into(), read_pcg_value(r, PcgValueKind::Float)?);
+        o.insert("density", read_pcg_value(r, PcgValueKind::Float)?);
     }
     if mask & (1 << 1) != 0 {
-        o.insert(
-            "bounds_min".into(),
-            read_pcg_value(r, PcgValueKind::Vector)?,
-        );
+        o.insert("bounds_min", read_pcg_value(r, PcgValueKind::Vector)?);
     }
     if mask & (1 << 2) != 0 {
-        o.insert(
-            "bounds_max".into(),
-            read_pcg_value(r, PcgValueKind::Vector)?,
-        );
+        o.insert("bounds_max", read_pcg_value(r, PcgValueKind::Vector)?);
     }
     if mask & (1 << 3) != 0 {
-        o.insert("color".into(), read_pcg_value(r, PcgValueKind::Vector4)?);
+        o.insert("color", read_pcg_value(r, PcgValueKind::Vector4)?);
     }
     if mask & (1 << 4) != 0 {
-        o.insert("steepness".into(), read_pcg_value(r, PcgValueKind::Float)?);
+        o.insert("steepness", read_pcg_value(r, PcgValueKind::Float)?);
     }
     if mask & (1 << 5) != 0 {
-        o.insert("seed".into(), read_pcg_value(r, PcgValueKind::Int32)?);
+        o.insert("seed", read_pcg_value(r, PcgValueKind::Int32)?);
     }
     if mask & (1 << 6) != 0 {
-        o.insert(
-            "metadata_entry".into(),
-            read_pcg_value(r, PcgValueKind::Int64)?,
-        );
+        o.insert("metadata_entry", read_pcg_value(r, PcgValueKind::Int64)?);
     }
 
     if r.pos() != value_end {

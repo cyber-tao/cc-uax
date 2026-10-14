@@ -135,14 +135,11 @@ fn parse_smart_name(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Va
         .names
         .resolve_raw(r.read_raw_name_within(value_end, "SmartName display name")?);
     let mut out = crate::structured_value::Map::new();
-    out.insert("@struct".into(), json!("SmartName"));
-    out.insert("display_name".into(), json!(display_name));
+    out.insert("@struct", json!("SmartName"));
+    out.insert("display_name", json!(display_name));
     if ctx.serialization.anim_phys_version < FAnimPhysObjectVersion::RemoveUIDFromSmartNameSerialize
     {
-        out.insert(
-            "uid".into(),
-            json!(r.read_u16_within(value_end, "SmartName UID")?),
-        );
+        out.insert("uid", json!(r.read_u16_within(value_end, "SmartName UID")?));
     }
     if ctx.serialization.anim_phys_version
         < FAnimPhysObjectVersion::SmartNameRefactorForDeterministicCooking
@@ -192,7 +189,7 @@ fn parse_attribute_curve(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Resu
             ensure_tagged_payload_parsed(&nested.status, "AttributeCurve key value")?;
             json!({
                 "@struct": struct_name,
-                "properties": entries_to_values(&nested.entries),
+                "properties": entries_to_values(nested.entries),
             })
         };
         keys.push(json!({ "time": time, "value": value }));

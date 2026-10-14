@@ -536,7 +536,7 @@ fn parse_struct(
             let tagged =
                 parse_struct_properties_report(r, ctx, value_end, "/properties", struct_name);
             if ensure_complete_tagged_payload(r, value_end, &tagged.status, struct_name).is_ok() {
-                return Ok(tagged_struct_value(struct_name, &tagged.entries));
+                return Ok(tagged_struct_value(struct_name, tagged.entries));
             }
             ctx.nested_diagnostics.borrow_mut().truncate(mark);
             return match native {
@@ -570,7 +570,7 @@ fn parse_struct(
                 "unknown native struct: {struct_name}; its payload is not a tagged-property block either"
             );
         }
-        return Ok(tagged_struct_value(struct_name, &nested.entries));
+        return Ok(tagged_struct_value(struct_name, nested.entries));
     }
     parse_tagged_struct(r, struct_name, ctx, value_end)
 }
@@ -594,10 +594,10 @@ fn parse_tagged_struct(
 ) -> Result<Value> {
     let nested = parse_struct_properties_report(r, ctx, value_end, "/properties", struct_name);
     ensure_tagged_payload_parsed(&nested.status, struct_name)?;
-    Ok(tagged_struct_value(struct_name, &nested.entries))
+    Ok(tagged_struct_value(struct_name, nested.entries))
 }
 
-fn tagged_struct_value(struct_name: &str, entries: &[PropertyEntry]) -> Value {
+fn tagged_struct_value(struct_name: &str, entries: Vec<PropertyEntry>) -> Value {
     json!({ "@struct": struct_name, "properties": entries_to_values(entries) })
 }
 

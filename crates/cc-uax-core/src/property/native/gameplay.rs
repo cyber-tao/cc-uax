@@ -93,7 +93,7 @@ fn parse_locator_fragment(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Res
     Ok(json!({
         "@struct": "UniversalObjectLocatorFragment",
         "fragment_type": fragment_type,
-        "payload": { "properties": entries_to_values(&parsed.entries) },
+        "payload": { "properties": entries_to_values(parsed.entries) },
     }))
 }
 
@@ -118,13 +118,13 @@ fn parse_instanced_struct(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Res
             false
         };
         let legacy_version = r.read_u8()?;
-        o.insert("legacy_version".into(), json!(legacy_version));
-        o.insert("legacy_editor_header".into(), json!(has_editor_header));
+        o.insert("legacy_version", json!(legacy_version));
+        o.insert("legacy_editor_header", json!(has_editor_header));
     }
 
     let script_struct = r.read_i32()?;
     let script_struct = (ctx.resolve_object)(script_struct);
-    o.insert("script_struct".into(), script_struct.clone());
+    o.insert("script_struct", script_struct.clone());
     append_serialized_struct_payload(r, ctx, value_end, &script_struct, &mut o)?;
     if r.pos() != value_end {
         bail!(
@@ -158,9 +158,9 @@ fn parse_instanced_struct_container(
     let mut items = Vec::with_capacity(count as usize);
     for (index, script_struct) in script_structs.into_iter().enumerate() {
         let mut item = Map::new();
-        item.insert("index".into(), json!(index));
+        item.insert("index", json!(index));
         let script_struct = (ctx.resolve_object)(script_struct);
-        item.insert("script_struct".into(), script_struct.clone());
+        item.insert("script_struct", script_struct.clone());
         append_serialized_struct_payload(r, ctx, value_end, &script_struct, &mut item)?;
         items.push(Value::Object(item));
     }
@@ -189,7 +189,7 @@ pub(super) fn append_serialized_struct_payload(
     if serial_size < 0 {
         bail!("serialized struct size out of range: {serial_size}");
     }
-    out.insert("serial_size".into(), json!(serial_size));
+    out.insert("serial_size", json!(serial_size));
 
     let struct_type = script_struct
         .get("ref")
@@ -207,16 +207,17 @@ pub(super) fn append_serialized_struct_payload(
     let parsed = r.with_limit(payload_end, |r| {
         parse_properties_report(r, ctx, payload_end, "/serialized_struct/properties")
     });
-    if !parsed.entries.is_empty() {
-        out.insert("properties".into(), entries_to_values(&parsed.entries));
+    let no_entries = parsed.entries.is_empty();
+    if !no_entries {
+        out.insert("properties", entries_to_values(parsed.entries));
     }
     // The diagnostics themselves reach the report through the enclosing tag loop
     // (`ParseCtx::nested_diagnostics`); only the status is worth repeating here.
     if parsed.status.is_output_relevant() || !parsed.diagnostics.is_empty() {
-        out.insert("property_status".into(), json!(parsed.status.as_str()));
+        out.insert("property_status", json!(parsed.status.as_str()));
     }
 
-    if parsed.entries.is_empty() && parsed.status == PropertyParseStatus::NonTaggedPayload {
+    if no_entries && parsed.status == PropertyParseStatus::NonTaggedPayload {
         let payload = opaque_range(
             r,
             payload_start,
@@ -227,7 +228,7 @@ pub(super) fn append_serialized_struct_payload(
                 "{struct_type} payload is not a tagged-property block, so its layout comes from the struct's native serializer"
             ),
         )?;
-        out.insert("payload".into(), payload);
+        out.insert("payload", payload);
         return Ok(());
     }
 
@@ -241,7 +242,7 @@ pub(super) fn append_serialized_struct_payload(
             struct_type,
             format!("{struct_type} payload has bytes after its decoded tagged properties"),
         )?;
-        out.insert("payload_tail".into(), payload);
+        out.insert("payload_tail", payload);
     } else {
         r.seek(payload_end)?;
     }

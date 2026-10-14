@@ -37,14 +37,15 @@ fn parse_cache_event_track(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Re
         Some(_) => bail!("CacheEventTrack TimeStamps is not a decoded array"),
     };
     let event_struct = match property(&track.entries, "Struct") {
-        None => FALLBACK_EVENT_STRUCT,
-        Some(value) if value.is_null() => FALLBACK_EVENT_STRUCT,
+        None => FALLBACK_EVENT_STRUCT.to_owned(),
+        Some(value) if value.is_null() => FALLBACK_EVENT_STRUCT.to_owned(),
         Some(value) => value
             .get("ref")
             .and_then(Value::as_str)
             .and_then(|path| path.rsplit(['.', '/']).next())
             .filter(|name| !name.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("CacheEventTrack Struct is not an object reference"))?,
+            .ok_or_else(|| anyhow::anyhow!("CacheEventTrack Struct is not an object reference"))?
+            .to_owned(),
     };
     // An empty tagged block is the `None` terminator alone.
     validate_count(
@@ -55,17 +56,17 @@ fn parse_cache_event_track(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Re
     )?;
     let mut events = Vec::with_capacity(event_count);
     for _ in 0..event_count {
-        let event = parse_struct_properties_report(r, ctx, value_end, "/properties", event_struct);
-        ensure_tagged_payload_parsed(&event.status, event_struct)?;
+        let event = parse_struct_properties_report(r, ctx, value_end, "/properties", &event_struct);
+        ensure_tagged_payload_parsed(&event.status, &event_struct)?;
         ensure_within_value(r, value_end, "CacheEventTrack event")?;
         events.push(json!({
-            "@struct": event_struct,
-            "properties": entries_to_values(&event.entries),
+            "@struct": event_struct.as_str(),
+            "properties": entries_to_values(event.entries),
         }));
     }
     Ok(json!({
         "@struct": "CacheEventTrack",
-        "properties": entries_to_values(&track.entries),
+        "properties": entries_to_values(track.entries),
         "events": events,
     }))
 }

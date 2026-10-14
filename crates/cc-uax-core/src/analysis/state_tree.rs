@@ -381,7 +381,7 @@ fn non_null(value: Option<&DecodedValue>) -> Option<DecodedValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+    use crate::model::ValueMap;
 
     #[test]
     fn editor_hierarchy_builds_tasks_conditions_and_transitions() {
@@ -798,27 +798,27 @@ mod tests {
             vec![
                 prop(
                     "Node",
-                    DecodedValue::Object(BTreeMap::from([
-                        ("script_struct".into(), object_ref(-1, type_name)),
+                    DecodedValue::Object(ValueMap::from_iter([
+                        ("script_struct", object_ref(-1, type_name)),
                         (
-                            "properties".into(),
+                            "properties",
                             DecodedValue::Array(vec![
                                 property_entry(prop("Name", text_value(name))),
                                 property_entry(prop(enabled_name, DecodedValue::Bool(true))),
                             ]),
                         ),
-                        ("serial_size".into(), DecodedValue::Integer(1)),
+                        ("serial_size", DecodedValue::Integer(1)),
                     ])),
                 ),
                 prop(
                     "Instance",
-                    DecodedValue::Object(BTreeMap::from([
+                    DecodedValue::Object(ValueMap::from_iter([
                         (
-                            "script_struct".into(),
+                            "script_struct",
                             object_ref(-2, &format!("{type_name}InstanceData")),
                         ),
-                        ("properties".into(), DecodedValue::Array(Vec::new())),
-                        ("serial_size".into(), DecodedValue::Integer(1)),
+                        ("properties", DecodedValue::Array(Vec::new())),
+                        ("serial_size", DecodedValue::Integer(1)),
                     ])),
                 ),
                 prop("InstanceObject", DecodedValue::Null),
@@ -866,9 +866,9 @@ mod tests {
     }
 
     fn object_ref(index: i32, path: &str) -> DecodedValue {
-        DecodedValue::Object(BTreeMap::from([
-            ("index".into(), DecodedValue::Integer(index.into())),
-            ("ref".into(), text_value(path)),
+        DecodedValue::Object(ValueMap::from_iter([
+            ("index", DecodedValue::Integer(index.into())),
+            ("ref", text_value(path)),
         ]))
     }
 
@@ -882,20 +882,20 @@ mod tests {
     }
 
     fn struct_value(name: &str, properties: Vec<AssetProperty>) -> DecodedValue {
-        DecodedValue::Object(BTreeMap::from([
-            ("@struct".into(), text_value(name)),
+        DecodedValue::Object(ValueMap::from_iter([
+            ("@struct", text_value(name)),
             (
-                "properties".into(),
+                "properties",
                 DecodedValue::Array(properties.into_iter().map(property_entry).collect()),
             ),
         ]))
     }
 
     fn property_entry(property: AssetProperty) -> DecodedValue {
-        DecodedValue::Object(BTreeMap::from([
-            ("name".into(), text_value(&property.name)),
-            ("type".into(), text_value(&property.type_name)),
-            ("value".into(), property.value),
+        DecodedValue::Object(ValueMap::from_iter([
+            ("name", text_value(&property.name)),
+            ("type", text_value(&property.type_name)),
+            ("value", property.value),
         ]))
     }
 

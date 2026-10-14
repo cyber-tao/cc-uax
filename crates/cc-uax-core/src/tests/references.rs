@@ -8,7 +8,6 @@ use crate::name::NameMap;
 use crate::object::{ObjectImport, PackageIndex};
 use crate::package::Package;
 use crate::references::build_reference_evidence;
-use std::collections::BTreeMap;
 
 fn raw_name(index: i32) -> crate::reader::RawName {
     crate::reader::RawName { index, number: 0 }
@@ -104,7 +103,7 @@ fn tables(assets: &[&str], soft: &[&str]) -> AssetReferences {
 }
 
 fn soft_path(path: &str) -> DecodedValue {
-    DecodedValue::Object(BTreeMap::from([(
+    DecodedValue::Object(ValueMap::from_iter([(
         "asset_path".to_string(),
         DecodedValue::String(path.to_string()),
     )]))

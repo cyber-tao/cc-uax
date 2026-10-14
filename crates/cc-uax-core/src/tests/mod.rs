@@ -12,4 +12,5 @@ mod script;
 mod ue4_package;
 mod ue4_pins;
 mod ue4_script;
+mod value_map;
 mod version;

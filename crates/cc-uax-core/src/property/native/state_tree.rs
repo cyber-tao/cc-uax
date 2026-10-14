@@ -31,11 +31,11 @@ fn parse_state_tree_instance_data(r: &mut Reader, ctx: &ParseCtx, value_end: u64
         let parsed = parse_properties_report(r, ctx, value_end, "/state_tree_instance_data");
         ensure_complete_tagged_payload(r, value_end, &parsed.status, "StateTreeInstanceData")?;
         let mut o = Map::new();
-        o.insert("@struct".into(), json!("StateTreeInstanceData"));
-        o.insert("serialization".into(), json!("legacy_tagged"));
-        o.insert("properties".into(), entries_to_values(&parsed.entries));
+        o.insert("@struct", json!("StateTreeInstanceData"));
+        o.insert("serialization", json!("legacy_tagged"));
+        o.insert("properties", entries_to_values(parsed.entries));
         if parsed.status.is_output_relevant() {
-            o.insert("property_status".into(), json!(parsed.status.as_str()));
+            o.insert("property_status", json!(parsed.status.as_str()));
         }
         return Ok(Value::Object(o));
     }
@@ -54,10 +54,10 @@ fn parse_state_tree_instance_storage(
     let parsed = parse_properties_report(r, ctx, value_end, "/state_tree_instance_storage");
     ensure_complete_tagged_payload(r, value_end, &parsed.status, "StateTreeInstanceStorage")?;
     let mut o = Map::new();
-    o.insert("@struct".into(), json!("StateTreeInstanceStorage"));
-    o.insert("properties".into(), entries_to_values(&parsed.entries));
+    o.insert("@struct", json!("StateTreeInstanceStorage"));
+    o.insert("properties", entries_to_values(parsed.entries));
     if parsed.status.is_output_relevant() {
-        o.insert("property_status".into(), json!(parsed.status.as_str()));
+        o.insert("property_status", json!(parsed.status.as_str()));
     }
     Ok(Value::Object(o))
 }

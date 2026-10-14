@@ -38,11 +38,11 @@ fn parse_groom_dataflow_settings(r: &mut Reader, ctx: &ParseCtx, value_end: u64)
     let nested = parse_properties_report(r, ctx, value_end, "/properties");
     ensure_tagged_payload_parsed(&nested.status, "GroomDataflowSettings")?;
     let mut o = Map::new();
-    o.insert("@struct".into(), json!("GroomDataflowSettings"));
-    o.insert("properties".into(), entries_to_values(&nested.entries));
+    o.insert("@struct", json!("GroomDataflowSettings"));
+    o.insert("properties", entries_to_values(nested.entries));
     if r.pos() < value_end {
         o.insert(
-            "rest_collection".into(),
+            "rest_collection",
             parse_managed_array_collection(r, ctx, value_end)?,
         );
     }
@@ -77,9 +77,9 @@ fn parse_managed_array_collection(r: &mut Reader, ctx: &ParseCtx, value_end: u64
     }
     let attribute_count = r.read_i32_within(value_end, "ManagedArrayCollection attribute count")?;
     let mut o = Map::new();
-    o.insert("version".into(), json!(version));
-    o.insert("groups".into(), Value::Array(groups));
-    o.insert("attribute_count".into(), json!(attribute_count));
+    o.insert("version", json!(version));
+    o.insert("groups", Value::Array(groups));
+    o.insert("attribute_count", json!(attribute_count));
     if attribute_count < 0 {
         bail!("ManagedArrayCollection attribute count {attribute_count} is negative");
     }
@@ -93,7 +93,7 @@ fn parse_managed_array_collection(r: &mut Reader, ctx: &ParseCtx, value_end: u64
     } else {
         let start = r.pos();
         o.insert(
-            "attributes".into(),
+            "attributes",
             opaque_range(
                 r,
                 start,
@@ -150,14 +150,14 @@ fn parse_cloth_lod_data_common(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -
     let nested = parse_properties_report(r, ctx, value_end, "/properties");
     ensure_tagged_payload_parsed(&nested.status, "ClothLODDataCommon")?;
     let mut o = Map::new();
-    o.insert("@struct".into(), json!("ClothLODDataCommon"));
-    o.insert("properties".into(), entries_to_values(&nested.entries));
+    o.insert("@struct", json!("ClothLODDataCommon"));
+    o.insert("properties", entries_to_values(nested.entries));
     o.insert(
-        "transition_up_skin_data".into(),
+        "transition_up_skin_data",
         parse_mesh_to_mesh_vert_data_array(r, value_end, "TransitionUpSkinData")?,
     );
     o.insert(
-        "transition_down_skin_data".into(),
+        "transition_down_skin_data",
         parse_mesh_to_mesh_vert_data_array(r, value_end, "TransitionDownSkinData")?,
     );
     Ok(Value::Object(o))
@@ -207,7 +207,7 @@ fn parse_cloth_tether_data(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Re
     }
     Ok(json!({
         "@struct": "ClothTetherData",
-        "properties": entries_to_values(&nested.entries),
+        "properties": entries_to_values(nested.entries),
         "batch_count": batch_count,
         "tether_count": tether_total,
         "batch_sample": batch_sample,
@@ -234,7 +234,7 @@ fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
         let _inline_version = r.read_u8()?;
     }
     let has_data = r.read_bool32()?;
-    o.insert("has_data".into(), json!(has_data));
+    o.insert("has_data", json!(has_data));
     if !has_data {
         return Ok(Value::Object(o));
     }
@@ -249,8 +249,8 @@ fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
     if version <= FPropertyBagCustomVersion::LatestVersion
         && let Some((descs, properties)) = decode_property_bag_body(r, ctx, value_end, version)
     {
-        o.insert("property_descs".into(), descs);
-        o.insert("properties".into(), properties);
+        o.insert("property_descs", descs);
+        o.insert("properties", properties);
         return Ok(Value::Object(o));
     }
 
@@ -270,7 +270,7 @@ fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
         "InstancedPropertyBag",
         message,
     )?;
-    o.insert("serialized_data".into(), serialized);
+    o.insert("serialized_data", serialized);
     Ok(Value::Object(o))
 }
 
@@ -300,7 +300,7 @@ fn decode_property_bag_body(
     // caller falls back to the opaque preview.
     let parsed = parse_properties_report(r, ctx, value_end, "/property_bag");
     ensure_complete_tagged_payload(r, value_end, &parsed.status, "InstancedPropertyBag").ok()?;
-    Some((Value::Array(descs), entries_to_values(&parsed.entries)))
+    Some((Value::Array(descs), entries_to_values(parsed.entries)))
 }
 
 fn read_property_bag_descs(
@@ -390,17 +390,14 @@ fn read_property_bag_descs(
         };
 
         let mut desc = Map::new();
-        desc.insert("name".into(), json!(name));
-        desc.insert("id".into(), json!(id.to_hex()));
-        desc.insert("value_type".into(), json!(value_type));
-        desc.insert(
-            "value_type_object".into(),
-            (ctx.resolve_object)(value_type_object),
-        );
-        desc.insert("container_types".into(), Value::Array(container_types));
+        desc.insert("name", json!(name));
+        desc.insert("id", json!(id.to_hex()));
+        desc.insert("value_type", json!(value_type));
+        desc.insert("value_type_object", (ctx.resolve_object)(value_type_object));
+        desc.insert("container_types", Value::Array(container_types));
         if let Some((key_type, key_type_object)) = key_type {
-            desc.insert("key_type".into(), json!(key_type));
-            desc.insert("key_type_object".into(), key_type_object);
+            desc.insert("key_type", json!(key_type));
+            desc.insert("key_type_object", key_type_object);
         }
         descs.push(Value::Object(desc));
     }
