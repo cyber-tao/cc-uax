@@ -17,6 +17,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::io;
 
 /// Fallback headroom for the `output` block when it cannot be measured at all.
 ///
@@ -51,13 +52,17 @@ type ElisionTier = (&'static str, fn(&mut Value) -> usize);
 /// fit, heavy detail is elided in priority order until it fits or only the
 /// skeleton remains; the skeleton is always emitted as valid JSON even if it
 /// alone exceeds a very small budget.
+///
+/// Takes the report by value and drops it as soon as its JSON tree exists, so the
+/// typed report and the tree are never alive together.
 pub(crate) fn render_within_budget<T: Serialize>(
-    value: &T,
+    value: T,
     budget: usize,
     compact: bool,
 ) -> Result<String> {
-    let mut root =
-        serde_json::to_value(value).context("failed to serialize report for budgeting")?;
+    let converted = serde_json::to_value(&value);
+    drop(value);
+    let mut root = converted.context("failed to serialize report for budgeting")?;
     if !root.is_object() {
         // Our reports are always JSON objects; anything else is emitted as-is.
         return render(&root, compact);
@@ -207,8 +212,52 @@ fn render(value: &Value, compact: bool) -> Result<String> {
     .context("failed to render JSON")
 }
 
+/// An `io::Write` that only counts what it is given.
+struct CountingSink {
+    bytes: usize,
+    newlines: usize,
+}
+
+impl io::Write for CountingSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.bytes += buf.len();
+        self.newlines += buf.iter().filter(|byte| **byte == b'\n').count();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The byte length `render` would produce, without building the text.
 fn measure(value: &Value, compact: bool) -> usize {
-    render(value, compact).map_or(usize::MAX, |text| text.len())
+    measure_nested(value, compact, 0)
+}
+
+/// What `value` adds to a document when it sits `depth` levels below the root.
+///
+/// Compact JSON is position independent. Pretty JSON indents each line by two
+/// spaces per level and a line only starts after a newline, so a value rendered
+/// on its own grows by `2 * depth` bytes per newline it contains.
+fn measure_nested(value: &Value, compact: bool, depth: usize) -> usize {
+    let mut sink = CountingSink {
+        bytes: 0,
+        newlines: 0,
+    };
+    let rendered = if compact {
+        serde_json::to_writer(&mut sink, value)
+    } else {
+        serde_json::to_writer_pretty(&mut sink, value)
+    };
+    if rendered.is_err() {
+        return usize::MAX;
+    }
+    if compact {
+        sink.bytes
+    } else {
+        sink.bytes + sink.newlines * 2 * depth
+    }
 }
 
 fn is_elided(value: &Value) -> bool {
@@ -329,34 +378,36 @@ fn tier_sections(value: &mut Value) -> usize {
     elide_keyed_collections(value, &DETAIL_SECTION_KEYS, true)
 }
 
-/// Number of elements in a section, whether it is a JSON array or object.
-fn section_len(section: &Value) -> usize {
-    match section {
-        Value::Array(items) => items.len(),
-        Value::Object(entries) => entries.len(),
-        _ => 0,
+/// A truncatable section taken out of the report, as ordered elements that can be
+/// split and rejoined by moving them. An object section keeps its entries in the
+/// order the map iterates them (sorted by key), which is the order the truncated
+/// object is rebuilt in.
+enum SectionParts {
+    Array(Vec<Value>),
+    Object(Vec<(String, Value)>),
+}
+
+impl SectionParts {
+    fn len(&self) -> usize {
+        match self {
+            Self::Array(items) => items.len(),
+            Self::Object(entries) => entries.len(),
+        }
     }
 }
 
-/// Truncate a section to its first `cap` elements, appending an `{"@elided": n}`
-/// marker (a trailing array element, or an `@elided` key for an object) that
-/// records the dropped count. Returns `None` when the section already fits `cap`.
-fn truncate_section(section: &Value, cap: usize) -> Option<Value> {
-    match section {
-        Value::Array(items) if items.len() > cap => {
-            let mut kept: Vec<Value> = items.iter().take(cap).cloned().collect();
-            kept.push(json!({ "@elided": items.len() - cap }));
-            Some(Value::Array(kept))
+/// What a probe moved out of the section to leave only its first `cap` elements.
+enum SectionTail {
+    Array(Vec<Value>),
+    Object(Vec<(String, Value)>),
+}
+
+impl SectionTail {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Array(items) => items.is_empty(),
+            Self::Object(entries) => entries.is_empty(),
         }
-        Value::Object(entries) if entries.len() > cap => {
-            let mut kept = serde_json::Map::new();
-            for (key, child) in entries.iter().take(cap) {
-                kept.insert(key.clone(), child.clone());
-            }
-            kept.insert("@elided".to_string(), json!(entries.len() - cap));
-            Some(Value::Object(kept))
-        }
-        _ => None,
     }
 }
 
@@ -371,12 +422,12 @@ fn truncatable_paths() -> Vec<[&'static str; 2]> {
     paths
 }
 
-fn section_at<'a>(root: &'a Value, path: &[&str; 2]) -> Option<&'a Value> {
-    let top = root.as_object()?.get(path[0])?;
+fn section_slot<'a>(root: &'a mut Value, path: &[&str; 2]) -> Option<&'a mut Value> {
+    let top = root.as_object_mut()?.get_mut(path[0])?;
     if path[1].is_empty() {
         Some(top)
     } else {
-        top.as_object()?.get(path[1])
+        top.as_object_mut()?.get_mut(path[1])
     }
 }
 
@@ -391,13 +442,103 @@ fn set_section(root: &mut Value, path: &[&str; 2], value: Value) {
     }
 }
 
-/// Set the section at `path` to keep at most `cap` leading elements. A `cap` at
-/// or above the section length restores the original with no `@elided` marker.
-fn apply_section_cap(root: &mut Value, path: &[&str; 2], original: &Value, cap: usize) {
-    match truncate_section(original, cap) {
-        Some(truncated) => set_section(root, path, truncated),
-        None => set_section(root, path, original.clone()),
+/// Moves the section at `path` out of the report when it is worth truncating
+/// (more than one element and not already elided), leaving `Null` behind.
+fn take_section(root: &mut Value, path: &[&str; 2]) -> Option<SectionParts> {
+    let slot = section_slot(root, path)?;
+    let worth_truncating = match &*slot {
+        Value::Array(items) => items.len() > 1,
+        Value::Object(entries) => entries.len() > 1 && !is_elided(slot),
+        _ => false,
+    };
+    if !worth_truncating {
+        return None;
     }
+    match std::mem::take(slot) {
+        Value::Array(items) => Some(SectionParts::Array(items)),
+        Value::Object(entries) => Some(SectionParts::Object(entries.into_iter().collect())),
+        _ => None,
+    }
+}
+
+/// Splits `parts` to its first `cap` elements as a section value, plus an
+/// `{"@elided": n}` marker (a trailing array element, or an `@elided` key for an
+/// object) when anything was cut. The cut elements are returned for
+/// [`join_section`]; a `cap` at or above the length keeps the whole section with
+/// no marker.
+fn split_section(parts: &mut SectionParts, cap: usize) -> (Value, SectionTail) {
+    let len = parts.len();
+    match parts {
+        SectionParts::Array(items) => {
+            let tail = items.split_off(cap.min(len));
+            let mut kept = std::mem::take(items);
+            if !tail.is_empty() {
+                kept.push(json!({ "@elided": tail.len() }));
+            }
+            (Value::Array(kept), SectionTail::Array(tail))
+        }
+        SectionParts::Object(entries) => {
+            let tail = entries.split_off(cap.min(len));
+            let mut kept: serde_json::Map<String, Value> =
+                std::mem::take(entries).into_iter().collect();
+            if !tail.is_empty() {
+                kept.insert("@elided".to_string(), json!(tail.len()));
+            }
+            (Value::Object(kept), SectionTail::Object(tail))
+        }
+    }
+}
+
+/// Rejoins a value made by [`split_section`] with its cut elements, so `parts`
+/// holds the whole section again.
+fn join_section(parts: &mut SectionParts, installed: Value, tail: SectionTail) {
+    let cut = !tail.is_empty();
+    match (parts, installed, tail) {
+        (SectionParts::Array(items), Value::Array(mut kept), SectionTail::Array(mut tail)) => {
+            if cut {
+                kept.pop();
+            }
+            *items = kept;
+            items.append(&mut tail);
+        }
+        (SectionParts::Object(entries), Value::Object(mut kept), SectionTail::Object(mut tail)) => {
+            if cut {
+                kept.remove("@elided");
+            }
+            *entries = kept.into_iter().collect();
+            entries.append(&mut tail);
+        }
+        _ => unreachable!("a split section keeps its kind"),
+    }
+}
+
+/// Puts the section back in the report truncated to `cap` elements.
+fn install_section(
+    root: &mut Value,
+    path: &[&str; 2],
+    parts: &mut SectionParts,
+    cap: usize,
+) -> SectionTail {
+    let (value, tail) = split_section(parts, cap);
+    set_section(root, path, value);
+    tail
+}
+
+/// Moves the section installed by [`install_section`] back out of the report and
+/// rejoins its cut elements.
+fn restore_section(
+    root: &mut Value,
+    path: &[&str; 2],
+    parts: &mut SectionParts,
+    tail: SectionTail,
+) {
+    let installed = section_slot(root, path).map(std::mem::take);
+    join_section(parts, installed.unwrap_or_default(), tail);
+}
+
+/// How many levels below the report root the section at `path` sits.
+fn section_depth(path: &[&str; 2]) -> usize {
+    if path[1].is_empty() { 1 } else { 2 }
 }
 
 /// Budget-aware truncation tier: keep as many leading elements of the large
@@ -406,42 +547,54 @@ fn apply_section_cap(root: &mut Value, path: &[&str; 2], original: &Value, cap: 
 /// priority order by its own binary search, so sections whose element sizes
 /// differ by orders of magnitude fill the budget instead of a single uniform cap
 /// collapsing to nothing. Returns the number of dropped elements.
+///
+/// Sections are moved out of the report and probed by splitting and rejoining
+/// their elements, never by cloning them.
 fn tier_truncate_sections(root: &mut Value, target: usize, compact: bool) -> usize {
-    let sections: Vec<([&'static str; 2], Value, usize)> = truncatable_paths()
+    let mut sections: Vec<([&'static str; 2], SectionParts)> = truncatable_paths()
         .into_iter()
-        .filter_map(|path| {
-            let section = section_at(root, &path)?;
-            let len = section_len(section);
-            (len > 1 && !is_elided(section)).then(|| (path, section.clone(), len))
-        })
+        .filter_map(|path| Some((path, take_section(root, &path)?)))
         .collect();
     if sections.is_empty() {
         return 0;
     }
 
     // Floor: reduce every section to a single `@elided` marker.
-    for (path, original, _) in &sections {
-        apply_section_cap(root, path, original, 0);
-    }
+    let mut tails: Vec<SectionTail> = sections
+        .iter_mut()
+        .map(|(path, parts)| install_section(root, path, parts, 0))
+        .collect();
     if measure(root, compact) > target {
         // The markers alone overrun the budget (below the skeleton floor); leave
         // the wholesale `sections`/`reachability_sets` tiers to shed them.
-        for (path, original, _) in &sections {
-            set_section(root, path, original.clone());
+        for ((path, parts), tail) in sections.iter_mut().zip(tails) {
+            restore_section(root, path, parts, tail);
+            let whole = install_section(root, path, parts, usize::MAX);
+            debug_assert!(whole.is_empty());
         }
         return 0;
     }
 
     // Grow each section, in priority order, to the largest cap that still fits.
     let mut dropped = 0;
-    for (path, original, len) in &sections {
+    for ((path, parts), floor_tail) in sections.iter_mut().zip(tails.drain(..)) {
+        // Everything but this section is fixed while it is searched, so its own
+        // size is the only part a probe has to measure again.
+        let depth = section_depth(path);
+        let floor_size =
+            section_slot(root, path).map_or(0, |floor| measure_nested(floor, compact, depth));
+        let rest = measure(root, compact).saturating_sub(floor_size);
+        restore_section(root, path, parts, floor_tail);
+        let len = parts.len();
         let mut lo = 0usize;
-        let mut hi = *len;
+        let mut hi = len;
         let mut best = 0usize;
         while lo <= hi {
             let mid = lo + (hi - lo) / 2;
-            apply_section_cap(root, path, original, mid);
-            if measure(root, compact) <= target {
+            let (probe, tail) = split_section(parts, mid);
+            let fits = rest.saturating_add(measure_nested(&probe, compact, depth)) <= target;
+            join_section(parts, probe, tail);
+            if fits {
                 best = mid;
                 lo = mid + 1;
             } else if mid == 0 {
@@ -450,7 +603,7 @@ fn tier_truncate_sections(root: &mut Value, target: usize, compact: bool) -> usi
                 hi = mid - 1;
             }
         }
-        apply_section_cap(root, path, original, best);
+        install_section(root, path, parts, best);
         dropped += len - best;
     }
     dropped

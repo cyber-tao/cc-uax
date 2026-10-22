@@ -86,7 +86,7 @@ fn execute(cli: &Cli) -> Result<ExitCode> {
         Command::Asset(args) => {
             let analysis = analyze_asset(args)?;
             write_json(
-                &analysis,
+                analysis,
                 cli.compact,
                 cli.max_output_bytes,
                 cli.output.as_deref(),
@@ -99,7 +99,7 @@ fn execute(cli: &Cli) -> Result<ExitCode> {
         Command::Project(args) => {
             let (report, hard_failure) = analyze_project(args)?;
             write_json(
-                &report,
+                report,
                 cli.compact,
                 cli.max_output_bytes,
                 cli.output.as_deref(),
@@ -324,14 +324,14 @@ fn glob_match(pattern: &str, value: &str) -> bool {
 }
 
 fn write_json<T: Serialize>(
-    value: &T,
+    value: T,
     compact: bool,
     max_output_bytes: Option<usize>,
     output: Option<&Path>,
 ) -> Result<()> {
     let text = match max_output_bytes {
         Some(budget) => budget::render_within_budget(value, budget, compact)?,
-        None => render_json(value, compact)?,
+        None => render_json(&value, compact)?,
     };
     match output {
         Some(path) => {
