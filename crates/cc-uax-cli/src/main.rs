@@ -1,4 +1,3 @@
-use clap::Parser;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -8,7 +7,7 @@ fn main() -> ExitCode {
     // cases. Only an explicit `--help`/`--version` exits 0: a bare `cc-uax` with
     // no subcommand prints help too, but the caller asked for a report and did
     // not get one, which the contract lists as an invalid command line.
-    let cli = match cc_uax_cli::args::Cli::try_parse() {
+    let cli = match cc_uax_cli::args::Cli::try_parse_with_build_info() {
         Ok(cli) => cli,
         Err(error) => {
             let usage_error = !matches!(

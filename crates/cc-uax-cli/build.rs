@@ -1,0 +1,37 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn git(args: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(args).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn watch(path: &Path) {
+    if path.exists() {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    let revision = git(&["rev-parse", "--short=12", "HEAD"])
+        .filter(|revision| !revision.is_empty())
+        .unwrap_or_else(|| "unknown".to_owned());
+    println!("cargo:rustc-env=CC_UAX_GIT_REVISION={revision}");
+
+    let Some(git_dir) = git(&["rev-parse", "--git-dir"]).map(PathBuf::from) else {
+        return;
+    };
+    let head = git_dir.join("HEAD");
+    watch(&head);
+    watch(&git_dir.join("packed-refs"));
+    if let Some(reference) = std::fs::read_to_string(&head).ok().and_then(|text| {
+        text.strip_prefix("ref: ")
+            .map(|name| name.trim().to_owned())
+    }) {
+        watch(&git_dir.join(reference));
+    }
+}

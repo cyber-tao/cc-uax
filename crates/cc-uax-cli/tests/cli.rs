@@ -313,6 +313,31 @@ fn no_subcommand_is_a_usage_error_while_help_is_not() {
 }
 
 #[test]
+fn version_names_the_build_and_the_schemas_it_writes() {
+    let output = bin().arg("--version").output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
+    assert!(text.contains("rev "), "{text}");
+    for expected in [
+        format!(
+            "asset schema {}",
+            cc_uax_core::ASSET_ANALYSIS_SCHEMA_VERSION
+        ),
+        format!(
+            "project schema {}",
+            cc_uax_cli::PROJECT_REPORT_SCHEMA_VERSION
+        ),
+        format!(
+            "index schema {}",
+            cc_uax_project::PROJECT_INDEX_SCHEMA_VERSION
+        ),
+    ] {
+        assert!(text.contains(&expected), "{text}");
+    }
+}
+
+#[test]
 fn strict_project_scan_emits_a_partial_report_and_fails() {
     let root = temp_dir("strict");
     let content = root.join("Content");

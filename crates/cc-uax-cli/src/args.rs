@@ -1,8 +1,22 @@
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
+use std::sync::LazyLock;
+
+/// Names the build and the three report schemas it writes, so a report can be
+/// traced to the binary that produced it.
+static VERSION_TEXT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{} (rev {}; asset schema {}, project schema {}, index schema {})",
+        env!("CARGO_PKG_VERSION"),
+        env!("CC_UAX_GIT_REVISION"),
+        cc_uax_core::ASSET_ANALYSIS_SCHEMA_VERSION,
+        crate::PROJECT_REPORT_SCHEMA_VERSION,
+        cc_uax_project::PROJECT_INDEX_SCHEMA_VERSION,
+    )
+});
 
 #[derive(Debug, Parser)]
-#[command(name = "cc-uax", version, about)]
+#[command(name = "cc-uax", about)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -20,6 +34,16 @@ pub struct Cli {
 
     #[arg(short, long, global = true, value_name = "FILE")]
     pub output: Option<PathBuf>,
+}
+
+impl Cli {
+    /// Like [`Parser::try_parse`], with the build identity as the `--version` text.
+    pub fn try_parse_with_build_info() -> Result<Self, clap::Error> {
+        let matches = Self::command()
+            .version(VERSION_TEXT.as_str())
+            .try_get_matches()?;
+        Self::from_arg_matches(&matches)
+    }
 }
 
 #[derive(Debug, Subcommand)]
