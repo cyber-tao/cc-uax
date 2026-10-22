@@ -17,6 +17,9 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 30: resolution evidence keeps a package's own export names as sorted 64-bit
+/// hashes (`object_keys`) and only absolute names as strings (`external_objects`).
+///
 /// 29: non-finite saved floats are cached as `@float` markers instead of being
 /// reparsed on every scan.
 ///
@@ -102,7 +105,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 29;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 30;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,
@@ -125,7 +128,7 @@ pub use mount::{
 };
 pub use package_file::{PackageBytes, read_package_file};
 pub use resolution::{
-    AssetResolutionEvidence, DefaultPropertyDeclaration, DependencyResolution,
+    AssetResolutionEvidence, DefaultPropertyDeclaration, DependencyResolution, ObjectKeys,
     ObjectReferenceEvidence, ObjectReferenceResolution, RedirectStep, ReferenceResolutionStatus,
     SerializedClassDefaults, SerializedRedirector,
 };

@@ -216,9 +216,11 @@ impl ProjectIndex {
                     return result;
                 }
             }
-            if !asset.analysis.resolution.objects.iter().any(|object| {
-                qualify_object(&asset.package_path, object).eq_ignore_ascii_case(&cdo)
-            }) {
+            if !asset
+                .analysis
+                .resolution
+                .contains_qualified(&asset.package_path, &cdo)
+            {
                 result.unresolved_reason =
                     Some(DefaultUnresolvedReason::ClassDefaultObjectUnavailable);
                 return result;

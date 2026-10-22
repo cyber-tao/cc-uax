@@ -11,8 +11,12 @@ const REFERENCE_SOURCE_EXAMPLES: usize = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AssetResolutionEvidence {
+    /// Hashed names of the package's own exports (see [`ObjectKeys`]).
+    #[serde(default, skip_serializing_if = "ObjectKeys::is_empty")]
+    pub object_keys: ObjectKeys,
+    /// Exports named by an absolute path, in export order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub objects: Vec<String>,
+    pub external_objects: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redirectors: Vec<SerializedRedirector>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -23,10 +27,45 @@ pub struct AssetResolutionEvidence {
 
 impl AssetResolutionEvidence {
     pub fn is_empty(&self) -> bool {
-        self.objects.is_empty()
+        self.object_keys.is_empty()
+            && self.external_objects.is_empty()
             && self.redirectors.is_empty()
             && self.classes.is_empty()
             && self.object_references.is_empty()
+    }
+
+    /// Records the export names of a package: relative names become hashed keys
+    /// and absolute names stay as strings.
+    pub fn set_objects<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        let mut keys = Vec::new();
+        self.external_objects.clear();
+        for name in names {
+            if name.starts_with('/') {
+                self.external_objects.push(name.to_owned());
+            } else {
+                keys.push(object_key(name));
+            }
+        }
+        self.object_keys = ObjectKeys::from_keys(keys);
+    }
+
+    /// Whether the package has an export with this relative name, ignoring ASCII
+    /// case and treating `:` as `.`.
+    pub fn contains_object(&self, relative_name: &str) -> bool {
+        self.object_keys.contains(object_key(relative_name))
+    }
+
+    /// Whether `qualified`, an object path in `package`, names one of its exports.
+    pub(crate) fn contains_qualified(&self, package: &str, qualified: &str) -> bool {
+        let relative = qualified
+            .get(..package.len())
+            .filter(|prefix| prefix.eq_ignore_ascii_case(package))
+            .and_then(|_| qualified[package.len()..].strip_prefix('.'));
+        relative.is_some_and(|name| self.contains_object(name))
+            || self
+                .external_objects
+                .iter()
+                .any(|object| qualify_object(package, object).eq_ignore_ascii_case(qualified))
     }
 
     pub(crate) fn from_analysis(analysis: &AssetAnalysis) -> Self {
@@ -129,16 +168,94 @@ impl AssetResolutionEvidence {
                 }
             }
         }
-        Self {
-            objects: analysis
-                .exports
-                .iter()
-                .map(|export| export.full_name.clone())
-                .collect(),
+        let mut evidence = Self {
             redirectors,
             classes,
             object_references: references.into_values().collect(),
+            ..Self::default()
+        };
+        evidence.set_objects(
+            analysis
+                .exports
+                .iter()
+                .map(|export| export.full_name.as_str()),
+        );
+        evidence
+    }
+}
+
+/// FNV-1a 64-bit hash of an export name, ASCII-lowercased with `:` read as `.`.
+///
+/// A collision would only make a missing object look present. At the ~500k names a
+/// large project holds, the chance of one is about 1e-8.
+fn object_key(name: &str) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    name.bytes().fold(OFFSET, |hash, byte| {
+        let byte = if byte == b':' {
+            b'.'
+        } else {
+            byte.to_ascii_lowercase()
+        };
+        (hash ^ u64::from(byte)).wrapping_mul(PRIME)
+    })
+}
+
+/// The sorted, deduplicated hashes of a package's relative export names. It
+/// serializes as one string of 16 lowercase hex digits per key.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObjectKeys(Vec<u64>);
+
+impl ObjectKeys {
+    fn from_keys(mut keys: Vec<u64>) -> Self {
+        keys.sort_unstable();
+        keys.dedup();
+        keys.shrink_to_fit();
+        Self(keys)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn contains(&self, key: u64) -> bool {
+        self.0.binary_search(&key).is_ok()
+    }
+}
+
+impl Serialize for ObjectKeys {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut text = String::with_capacity(self.0.len() * 16);
+        for key in &self.0 {
+            text.push_str(&format!("{key:016x}"));
         }
+        serializer.serialize_str(&text)
+    }
+}
+
+impl<'de> Deserialize<'de> for ObjectKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if !text.is_ascii() || text.len() % 16 != 0 {
+            return Err(serde::de::Error::custom(
+                "object keys are 16 hex digits each",
+            ));
+        }
+        let keys = text
+            .as_bytes()
+            .chunks(16)
+            .map(|chunk| {
+                std::str::from_utf8(chunk)
+                    .ok()
+                    .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+                    .ok_or_else(|| serde::de::Error::custom("object key is not hex"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::from_keys(keys))
     }
 }
 
@@ -320,10 +437,13 @@ pub(crate) fn qualify_object(package: &str, object: &str) -> String {
     }
 }
 
+/// An export a reference resolved to. `object` is the stored absolute name of an
+/// export of another package; a package's own exports are only hashed, so for
+/// those it is `None` and the queried name is the spelling.
 #[derive(Clone, Copy)]
 struct IndexedObject<'a> {
     package: &'a str,
-    object: &'a str,
+    object: Option<&'a str>,
     ordinal: usize,
 }
 
@@ -348,10 +468,13 @@ impl<'a> ReferenceResolver<'a> {
         let mut external_objects: HashMap<String, Vec<IndexedObject<'_>>> = HashMap::new();
         let mut redirects = BTreeMap::new();
         for (package, asset) in assets {
-            for (ordinal, object) in asset.analysis.resolution.objects.iter().enumerate() {
-                if !object.starts_with('/') {
-                    continue;
-                }
+            for (ordinal, object) in asset
+                .analysis
+                .resolution
+                .external_objects
+                .iter()
+                .enumerate()
+            {
                 let Some((owner, _)) = object.split_once('.') else {
                     continue;
                 };
@@ -360,7 +483,7 @@ impl<'a> ReferenceResolver<'a> {
                     .or_default()
                     .push(IndexedObject {
                         package,
-                        object,
+                        object: Some(object),
                         ordinal,
                     });
             }
@@ -410,15 +533,11 @@ impl<'a> ReferenceResolver<'a> {
             self.assets[*canonical]
                 .analysis
                 .resolution
-                .objects
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|(_, object)| !object.starts_with('/') && object_name_matches(object, name))
-                .map(|(ordinal, object)| IndexedObject {
+                .contains_object(name)
+                .then_some(IndexedObject {
                     package: canonical,
-                    object,
-                    ordinal,
+                    object: None,
+                    ordinal: usize::MAX,
                 })
         });
         let external = self.external_objects.get(package).and_then(|objects| {
@@ -429,7 +548,7 @@ impl<'a> ReferenceResolver<'a> {
                     object_name_matches(
                         object
                             .object
-                            .split_once('.')
+                            .and_then(|object| object.split_once('.'))
                             .expect("indexed absolute object")
                             .1,
                         name,
@@ -523,12 +642,16 @@ impl<'a> ReferenceResolver<'a> {
             if !current.contains('.') {
                 result.status = ReferenceResolutionStatus::Resolved;
                 result.resolved_target = Some((*canonical).to_owned());
-            } else if let Some(object) = key
+            } else if let Some((object, queried)) = key
                 .split_once('.')
                 .and_then(|(owner, object)| self.find_object(owner, object))
+                .zip(current.split_once('.').map(|(_, name)| name))
             {
                 result.status = ReferenceResolutionStatus::Resolved;
-                result.resolved_target = Some(qualify_object(object.package, object.object));
+                result.resolved_target = Some(qualify_object(
+                    object.package,
+                    object.object.unwrap_or(queried),
+                ));
             } else {
                 result.status = ReferenceResolutionStatus::ObjectNotSerialized;
             }

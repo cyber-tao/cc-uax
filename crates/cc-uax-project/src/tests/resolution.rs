@@ -15,7 +15,7 @@ fn record(root: &Path, package: &str, objects: &[&str]) -> AssetRecord {
     let mut analysis = AssetAnalysisSummary::from_analysis(
         &PackageView::parse(&bytes).unwrap().analyze(AssetView::Full),
     );
-    analysis.resolution.objects = objects.iter().map(|name| (*name).to_owned()).collect();
+    analysis.resolution.set_objects(objects.iter().copied());
     AssetRecord {
         package_path: package.to_owned(),
         mount_root: "/Game".to_owned(),
@@ -399,8 +399,7 @@ fn missing_or_incomplete_cdo_parent_and_inheritance_cycles_do_not_invent_default
     missing_cdo
         .analysis
         .resolution
-        .objects
-        .retain(|name| !name.starts_with("Default__"));
+        .set_objects(["MissingCdo_C"]);
     let project = index(
         &root,
         vec![
@@ -577,7 +576,7 @@ fn compact_evidence_omits_only_proven_local_objects_and_native_module_targets() 
         targets,
         BTreeSet::from(["MissingLocal", "Old", "/Game/Other.Other"])
     );
-    assert_eq!(summary.resolution.objects.len(), 3);
+    assert_eq!(summary.resolution.object_keys.len(), 3);
     assert_eq!(summary.resolution.redirectors.len(), 1);
     let inventory = summary.inventory_summary();
     assert!(inventory.resolution.is_empty());
@@ -644,7 +643,7 @@ fn lazy_object_lookups_preserve_local_colon_names_and_external_duplicate_precede
         assert_eq!(local.status, ReferenceResolutionStatus::Resolved);
         assert_eq!(
             local.resolved_target.as_deref(),
-            Some("/Game/Target.Target.Component")
+            Some("/Game/Target.target.component")
         );
         let external = resolver.resolve("/Game/Map", "/Game/Map.Map:PersistentLevel.Actor");
         assert_eq!(external.status, ReferenceResolutionStatus::Resolved);
@@ -893,6 +892,98 @@ fn unindexed_and_unloadable_macro_dependencies_are_recorded_as_issues() {
     assert_eq!(
         closure.dependency_issues["/Game/Broken"],
         "Failed to read macro dependency: denied"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn export_names_are_hashed_keys_that_round_trip_and_match_loosely() {
+    let mut evidence = crate::AssetResolutionEvidence::default();
+    evidence.set_objects([
+        "Graph.Node_1",
+        "Default__BP_C",
+        "Target:Component",
+        "/Game/Map.Map.PersistentLevel.Actor",
+        "Graph.Node_1",
+    ]);
+    assert_eq!(evidence.object_keys.len(), 3);
+    assert_eq!(
+        evidence.external_objects,
+        ["/Game/Map.Map.PersistentLevel.Actor"]
+    );
+    for name in [
+        "graph.node_1",
+        "DEFAULT__bp_c",
+        "Target.Component",
+        "target:component",
+    ] {
+        assert!(evidence.contains_object(name), "{name}");
+    }
+    assert!(!evidence.contains_object("Missing"));
+    assert!(!evidence.contains_object("/Game/Map.Map.PersistentLevel.Actor"));
+    assert!(evidence.contains_qualified("/Game/Pkg", "/game/pkg.graph.NODE_1"));
+    assert!(evidence.contains_qualified("/Game/Pkg", "/Game/Map.Map.PersistentLevel.Actor"));
+    assert!(!evidence.contains_qualified("/Game/Pkg", "/Game/Other.Graph.Node_1"));
+
+    let json = serde_json::to_value(&evidence).unwrap();
+    let keys = json["object_keys"].as_str().unwrap();
+    assert_eq!(keys.len(), 48);
+    assert!(
+        keys.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+    let restored: crate::AssetResolutionEvidence = serde_json::from_value(json).unwrap();
+    assert_eq!(restored, evidence);
+    assert!(
+        serde_json::from_value::<crate::AssetResolutionEvidence>(
+            serde_json::json!({"object_keys": "xyz"})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::to_value(crate::AssetResolutionEvidence::default())
+            .unwrap()
+            .get("object_keys")
+            .is_none()
+    );
+}
+
+#[test]
+fn local_objects_resolve_with_the_queried_spelling_and_external_ones_with_the_stored_one() {
+    let root = temp_project("hashed_object_resolution");
+    let project = index(
+        &root,
+        vec![
+            record(&root, "/Game/Target", &["Target", "Target:Component"]),
+            record(&root, "/Game/Map", &["Map"]),
+            record(
+                &root,
+                "/Game/External",
+                &["/Game/Map.Map.PersistentLevel.Actor"],
+            ),
+        ],
+        Vec::new(),
+    );
+    let resolver = crate::resolution::ReferenceResolver::new(
+        &project.assets,
+        &project.mounts,
+        &project.failures,
+    );
+    let local = resolver.resolve("/Game/Target", "/game/target.Target.component");
+    assert_eq!(local.status, ReferenceResolutionStatus::Resolved);
+    assert_eq!(
+        local.resolved_target.as_deref(),
+        Some("/Game/Target.Target.component")
+    );
+    let external = resolver.resolve("/Game/Map", "/game/map.map:persistentlevel.actor");
+    assert_eq!(
+        external.resolved_target.as_deref(),
+        Some("/Game/Map.Map.PersistentLevel.Actor")
+    );
+    let missing = resolver.resolve("/Game/Target", "/Game/Target.Missing");
+    assert_eq!(
+        missing.status,
+        ReferenceResolutionStatus::ObjectNotSerialized
     );
     std::fs::remove_dir_all(root).unwrap();
 }
