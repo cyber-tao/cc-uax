@@ -204,6 +204,15 @@ fn missing_redirect_targets_cycles_null_and_undecoded_destinations_are_distinct(
     std::fs::remove_dir_all(root).unwrap();
 }
 
+fn declaration(name: &str, type_name: &str, flags: u64) -> DefaultPropertyDeclaration {
+    DefaultPropertyDeclaration {
+        name: name.to_owned(),
+        array_dim: 1,
+        type_name: type_name.to_owned(),
+        flags,
+    }
+}
+
 fn defaults(root: &Path, name: &str, parent: &str, saved: Option<i64>) -> AssetRecord {
     let class = format!("{name}_C");
     let cdo = format!("Default__{name}_C");
@@ -217,10 +226,11 @@ fn defaults(root: &Path, name: &str, parent: &str, saved: Option<i64>) -> AssetR
             parent_class: Some(parent.to_owned()),
             default_object: Some(cdo),
             archetype: None,
-            declared_properties: vec![DefaultPropertyDeclaration {
-                name: "Count".to_owned(),
-                array_dim: 1,
-            }],
+            declared_properties: if parent.starts_with("/Script/") {
+                vec![declaration("Count", "IntProperty", 0)]
+            } else {
+                Vec::new()
+            },
             property_status: Some(PropertyDecodeStatus::Complete),
             saved_properties: saved
                 .into_iter()
@@ -272,17 +282,11 @@ fn cdo_default_queries_preserve_explicit_zero_inherit_saved_parent_and_leave_nat
 #[test]
 fn field_queries_include_parent_declarations_when_the_child_has_no_saved_override() {
     let root = temp_project("inherited_field_queries");
-    let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", None);
-    child.analysis.resolution.classes[0]
-        .declared_properties
-        .clear();
+    let child = defaults(&root, "Child", "/Game/Parent.Parent_C", None);
     let mut parent = defaults(&root, "Parent", "/Script/Engine.Actor", Some(12));
     parent.analysis.resolution.classes[0]
         .declared_properties
-        .push(DefaultPropertyDeclaration {
-            name: "NotSaved".to_owned(),
-            array_dim: 1,
-        });
+        .push(declaration("NotSaved", "IntProperty", 0));
     let project = index(&root, vec![parent, child], Vec::new());
     let resolved = project.resolve_class_default_fields(&["/Game/Child.Child_C".to_owned()]);
     let fields = &resolved["/Game/Child.Child_C"];
@@ -297,13 +301,92 @@ fn field_queries_include_parent_declarations_when_the_child_has_no_saved_overrid
         inherited.source_class.as_deref(),
         Some("/Game/Parent.Parent_C")
     );
-    let native = fields
+    let omitted = fields
         .iter()
         .find(|field| field.property == "NotSaved")
         .unwrap();
-    assert_eq!(native.source, DefaultValueSource::NativeDefaultUnknown);
-    assert!(native.value.is_none());
+    assert_eq!(omitted.source, DefaultValueSource::DeclaredDefaultOmitted);
+    assert_eq!(
+        omitted.source_class.as_deref(),
+        Some("/Game/Parent.Parent_C")
+    );
+    assert_eq!(
+        omitted.unresolved_reason,
+        Some(DefaultUnresolvedReason::OmittedEqualsTypeDefault)
+    );
+    assert!(omitted.value.is_none());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn declared_properties_omitted_from_the_cdo_stop_at_the_declaring_class() {
+    let root = temp_project("declared_omitted");
+    let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", None);
+    child.analysis.resolution.classes[0].declared_properties = vec![
+        declaration("Own", "IntProperty", 0),
+        declaration("Shape", "StructProperty", 0),
+        declaration("Old", "IntProperty", 0x2000_0000),
+        declaration("NoSave", "IntProperty", 0x0080_0000_0000_0000),
+        declaration("Marked", "IntProperty", 0),
+    ];
+    child.analysis.resolution.classes[0]
+        .saved_properties
+        .push(AssetProperty {
+            name: "Marked".to_owned(),
+            type_name: "IntProperty".to_owned(),
+            array_index: 0,
+            value: serde_json::from_value(serde_json::json!({"@skipped": true})).unwrap(),
+            guid: None,
+        });
+    let project = index(
+        &root,
+        vec![
+            defaults(&root, "Parent", "/Script/Engine.Actor", Some(12)),
+            child,
+        ],
+        Vec::new(),
+    );
+    for (property, reason) in [
+        ("Own", DefaultUnresolvedReason::OmittedEqualsTypeDefault),
+        ("Shape", DefaultUnresolvedReason::StructValueMissing),
+        ("Old", DefaultUnresolvedReason::DeclaredNotSerialized),
+        ("NoSave", DefaultUnresolvedReason::DeclaredNotSerialized),
+        ("Marked", DefaultUnresolvedReason::OmittedEqualsTypeDefault),
+    ] {
+        let result = project.resolve_default("/Game/Child.Child_C", property, 0);
+        assert_eq!(
+            result.source,
+            DefaultValueSource::DeclaredDefaultOmitted,
+            "{property}"
+        );
+        assert_eq!(result.unresolved_reason, Some(reason), "{property}");
+        assert!(result.value.is_none(), "{property}");
+        assert_eq!(result.inheritance_chain.len(), 1, "{property}");
+        assert_eq!(result.source_class.as_deref(), Some("/Game/Child.Child_C"));
+        assert_eq!(
+            result.source_object.as_deref(),
+            Some("/Game/Child.Default__Child_C")
+        );
+    }
+    let undeclared = project.resolve_default("/Game/Child.Child_C", "Nowhere", 0);
+    assert_eq!(undeclared.source, DefaultValueSource::NativeDefaultUnknown);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn declarations_keep_their_type_and_flags_in_the_summary() {
+    let bytes = minimal_package();
+    let mut analysis = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+    analysis.exports = serde_json::from_value(serde_json::json!([
+        {"index":1,"name":"Child_C","class":"/Script/Engine.BlueprintGeneratedClass","outer_index":0,"full_name":"Child_C",
+         "script":{"super_struct":"/Script/Engine.Actor","class":{"flags":0,"generated_by":"Child","default_object":"Default__Child_C"},
+           "properties":[{"name":"Shape","type_name":"StructProperty","flags":2684354560u64,"array_dim":1}]}},
+        {"index":2,"name":"Default__Child_C","class":"Child_C","outer_index":0,"full_name":"Default__Child_C","property_status":"complete"}
+    ])).unwrap();
+    let summary = AssetAnalysisSummary::from_analysis(&analysis);
+    let declared = &summary.resolution.classes[0].declared_properties[0];
+    assert_eq!(declared.type_name, "StructProperty");
+    assert_eq!(declared.flags, 2684354560);
 }
 
 #[test]

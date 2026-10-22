@@ -103,6 +103,8 @@ impl AssetResolutionEvidence {
                             .map(|property| DefaultPropertyDeclaration {
                                 name: property.name.clone(),
                                 array_dim: property.array_dim,
+                                type_name: property.type_name.clone(),
+                                flags: property.flags,
                             })
                             .collect(),
                         property_status: cdo.and_then(|object| object.property_status),
@@ -195,6 +197,16 @@ pub struct SerializedClassDefaults {
 pub struct DefaultPropertyDeclaration {
     pub name: String,
     pub array_dim: i32,
+    /// The `FFieldClass` name, e.g. `IntProperty` or `StructProperty`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub type_name: String,
+    /// `EPropertyFlags` as saved.
+    #[serde(default, skip_serializing_if = "is_zero_flags")]
+    pub flags: u64,
+}
+
+fn is_zero_flags(flags: &u64) -> bool {
+    *flags == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

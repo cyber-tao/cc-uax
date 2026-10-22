@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum DefaultValueSource {
     ExplicitSerialized,
     InheritedParentCdo,
+    DeclaredDefaultOmitted,
     NativeDefaultUnknown,
     Unresolved,
 }
@@ -26,7 +27,16 @@ pub enum DefaultUnresolvedReason {
     SavedValueOpaque,
     InvalidArrayIndex,
     ArchetypeIsNotParentCdo,
+    OmittedEqualsTypeDefault,
+    DeclaredNotSerialized,
+    StructValueMissing,
 }
+
+/// EPropertyFlags (ObjectMacros.h). `FProperty::ShouldSerializeValue` never writes
+/// a property carrying either flag, so its absence from a CDO says nothing.
+const CPF_DEPRECATED: u64 = 0x0000_0000_2000_0000;
+const CPF_SKIP_SERIALIZATION: u64 = 0x0080_0000_0000_0000;
+const STRUCT_PROPERTY: &str = "StructProperty";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DefaultValueResolution {
@@ -250,7 +260,9 @@ impl ProjectIndex {
                 return result;
             }
             let mut values = defaults.saved_properties.iter().filter(|saved| {
-                saved.name.eq_ignore_ascii_case(property) && saved.array_index == array_index
+                saved.name.eq_ignore_ascii_case(property)
+                    && saved.array_index == array_index
+                    && !is_skipped_tag(&saved.value)
             });
             if let Some(saved) = values.next() {
                 if values.next().is_some() {
@@ -282,9 +294,28 @@ impl ProjectIndex {
                 .declared_properties
                 .iter()
                 .find(|declaration| declaration.name.eq_ignore_ascii_case(property))
-                && array_index >= declaration.array_dim
             {
-                result.unresolved_reason = Some(DefaultUnresolvedReason::InvalidArrayIndex);
+                if array_index >= declaration.array_dim {
+                    result.unresolved_reason = Some(DefaultUnresolvedReason::InvalidArrayIndex);
+                    return result;
+                }
+                // UClass::SerializeDefaultObject compares each property with the super
+                // class CDO (SerializeVersionedTaggedProperties); a property this class
+                // introduces has no super value (ContainerPtrToValuePtrForDefaults is
+                // nullptr), so omission means its type's empty value. A struct is the
+                // exception: CompareScriptStruct against nullptr is never identical.
+                result.source = DefaultValueSource::DeclaredDefaultOmitted;
+                result.source_class = Some(resolved_class);
+                result.source_object = Some(cdo);
+                result.unresolved_reason = Some(
+                    if declaration.flags & (CPF_DEPRECATED | CPF_SKIP_SERIALIZATION) != 0 {
+                        DefaultUnresolvedReason::DeclaredNotSerialized
+                    } else if declaration.type_name == STRUCT_PROPERTY {
+                        DefaultUnresolvedReason::StructValueMissing
+                    } else {
+                        DefaultUnresolvedReason::OmittedEqualsTypeDefault
+                    },
+                );
                 return result;
             }
             let Some(parent) = &defaults.parent_class else {
@@ -298,6 +329,13 @@ impl ProjectIndex {
                 .map(|object| qualify_object(&asset.package_path, object));
         }
     }
+}
+
+fn is_skipped_tag(value: &DecodedValue) -> bool {
+    value
+        .get("@skipped")
+        .and_then(DecodedValue::as_bool)
+        .unwrap_or(false)
 }
 
 fn contains_opaque(value: &DecodedValue) -> bool {

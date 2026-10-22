@@ -19,8 +19,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Bumped to 17: `focused_defaults` gained the `declared_default_omitted` source, so
+/// omitted Blueprint-declared fields no longer report `native_default_unknown`.
+///
 /// Bumped to 16 for dependency resolutions, focused default provenance and
 /// explicit saved macro-body closures.
+///
 /// Bumped to 15: the report gained `editor_only_references`, the `forward` edges UE
 /// recorded as not used in game, and `reachability.editor_only_reachable`, the
 /// packages only those edges keep in `reachable_runtime_packages`.
@@ -50,7 +54,7 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 16;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 17;
 
 pub fn run(cli: Cli) -> ExitCode {
     match execute(&cli) {
