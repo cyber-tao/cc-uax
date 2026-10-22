@@ -21,6 +21,7 @@ mod version;
 
 pub use analysis::PackageView;
 pub use blueprint_models::*;
+pub use decode::is_object_redirector_class;
 pub use extent::{ReadExtent, package_read_extent};
 pub use graph_models::*;
 pub use model::*;

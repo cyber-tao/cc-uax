@@ -5,6 +5,7 @@ mod member;
 pub(crate) mod pins;
 mod properties;
 mod redirector;
+pub use redirector::is_object_redirector_class;
 mod reflection;
 pub(crate) mod rigvm;
 mod sparse_class;
@@ -804,7 +805,7 @@ fn account_export_tail(
         decoded_end = guid_end;
     }
     if property_block_closed
-        && redirector::is_object_redirector_class(class_full)
+        && is_object_redirector_class(class_full)
         && reader.seek(decoded_end).is_ok()
     {
         match redirector::decode_redirector_destination(

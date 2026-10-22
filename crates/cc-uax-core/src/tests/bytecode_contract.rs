@@ -1,5 +1,5 @@
-use cc_uax_core::{ScriptBytecodeInfo, ScriptBytecodeOperation};
-use serde_json::{Value, json};
+use crate::{ScriptBytecodeInfo, ScriptBytecodeOperation};
+use serde_json_crate::{Value, json};
 
 fn operation(opcode: &str, offset: u64, operand: Value) -> Value {
     json!({
@@ -74,11 +74,11 @@ fn typed_bytecode_operand_json_preserves_exact_values_and_property_variants() {
             }))
         )
     ]);
-    let typed: Vec<ScriptBytecodeOperation> = serde_json::from_value(input.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&typed).unwrap(), input);
-    let encoded = serde_json::to_string(&typed).unwrap();
+    let typed: Vec<ScriptBytecodeOperation> = serde_json_crate::from_value(input.clone()).unwrap();
+    assert_eq!(serde_json_crate::to_value(&typed).unwrap(), input);
+    let encoded = serde_json_crate::to_string(&typed).unwrap();
     assert!(encoded.contains("18446744073709551615"));
-    let decoded: Vec<ScriptBytecodeOperation> = serde_json::from_str(&encoded).unwrap();
+    let decoded: Vec<ScriptBytecodeOperation> = serde_json_crate::from_str(&encoded).unwrap();
     assert_eq!(typed, decoded);
 }
 
@@ -87,7 +87,7 @@ fn code(values: &[i32]) -> ScriptBytecodeInfo {
         .iter()
         .enumerate()
         .map(|(index, value)| {
-            serde_json::from_value(operation(
+            serde_json_crate::from_value(operation(
                 "EX_IntConst",
                 index as u64 * 5,
                 operand(json!({
@@ -119,11 +119,11 @@ fn same_histogram_different_constants_or_order_remain_distinct_after_json_roundt
         assert_eq!(first.opcodes, other.opcodes);
         assert_eq!(first.references, other.references);
         assert_ne!(first.operations, other.operations);
-        let first_json = serde_json::to_string(&first).unwrap();
-        let other_json = serde_json::to_string(other).unwrap();
+        let first_json = serde_json_crate::to_string(&first).unwrap();
+        let other_json = serde_json_crate::to_string(other).unwrap();
         assert_ne!(first_json, other_json);
-        let first_roundtrip: ScriptBytecodeInfo = serde_json::from_str(&first_json).unwrap();
-        let other_roundtrip: ScriptBytecodeInfo = serde_json::from_str(&other_json).unwrap();
+        let first_roundtrip: ScriptBytecodeInfo = serde_json_crate::from_str(&first_json).unwrap();
+        let other_roundtrip: ScriptBytecodeInfo = serde_json_crate::from_str(&other_json).unwrap();
         assert_ne!(first_roundtrip.operations, other_roundtrip.operations);
     }
 }
@@ -132,13 +132,13 @@ fn same_histogram_different_constants_or_order_remain_distinct_after_json_roundt
 fn omitted_operation_capture_is_distinct_from_an_explicit_empty_stream() {
     let mut summary = code(&[]);
     summary.operations = None;
-    let json = serde_json::to_value(&summary).unwrap();
+    let json = serde_json_crate::to_value(&summary).unwrap();
     assert!(json.get("operations").is_none());
-    let restored: ScriptBytecodeInfo = serde_json::from_value(json).unwrap();
+    let restored: ScriptBytecodeInfo = serde_json_crate::from_value(json).unwrap();
     assert!(restored.operations.is_none());
     summary.operations = Some(Vec::new());
     assert_eq!(
-        serde_json::to_value(&summary).unwrap()["operations"],
+        serde_json_crate::to_value(&summary).unwrap()["operations"],
         json!([])
     );
 }

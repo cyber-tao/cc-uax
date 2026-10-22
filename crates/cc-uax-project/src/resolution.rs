@@ -45,12 +45,7 @@ impl AssetResolutionEvidence {
         let local_objects: HashSet<_> = analysis
             .exports
             .iter()
-            .filter(|export| {
-                !matches!(
-                    export.class.as_str(),
-                    "ObjectRedirector" | "/Script/CoreUObject.ObjectRedirector"
-                )
-            })
+            .filter(|export| !cc_uax_core::is_object_redirector_class(&export.class))
             .map(|export| export.full_name.as_str())
             .collect();
         for export in &analysis.exports {
@@ -66,10 +61,7 @@ impl AssetResolutionEvidence {
                     &mut references,
                 );
             }
-            if matches!(
-                export.class.as_str(),
-                "ObjectRedirector" | "/Script/CoreUObject.ObjectRedirector"
-            ) {
+            if cc_uax_core::is_object_redirector_class(&export.class) {
                 let destination = export.redirector_destination.as_ref();
                 redirectors.push(SerializedRedirector {
                     object: export.full_name.clone(),

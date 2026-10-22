@@ -3,7 +3,8 @@ use crate::reader::Reader;
 use crate::structured_value::Value;
 use anyhow::{Result, bail};
 
-pub(super) fn is_object_redirector_class(class: &str) -> bool {
+/// Whether an export class names `UObjectRedirector`, by short or script path.
+pub fn is_object_redirector_class(class: &str) -> bool {
     matches!(
         class,
         "ObjectRedirector" | "/Script/CoreUObject.ObjectRedirector"

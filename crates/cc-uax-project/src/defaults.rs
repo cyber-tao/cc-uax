@@ -122,29 +122,8 @@ impl ProjectIndex {
             .collect()
     }
 
-    pub fn resolve_class_defaults(
-        &self,
-        queries: &BTreeMap<String, Vec<(String, i32)>>,
-    ) -> BTreeMap<String, Vec<DefaultValueResolution>> {
-        if queries.is_empty() {
-            return BTreeMap::new();
-        }
-        let resolver = ReferenceResolver::new(&self.assets, &self.mounts, &self.failures);
-        queries
-            .iter()
-            .map(|(class, properties)| {
-                let values = properties
-                    .iter()
-                    .map(|(property, index)| {
-                        self.resolve_default_using(class, property, *index, &resolver)
-                    })
-                    .collect();
-                (class.clone(), values)
-            })
-            .collect()
-    }
-
-    pub fn resolve_default(
+    #[cfg(test)]
+    pub(crate) fn resolve_default(
         &self,
         class: &str,
         property: &str,
@@ -152,21 +131,6 @@ impl ProjectIndex {
     ) -> DefaultValueResolution {
         let resolver = ReferenceResolver::new(&self.assets, &self.mounts, &self.failures);
         self.resolve_default_using(class, property, array_index, &resolver)
-    }
-
-    pub fn resolve_defaults(
-        &self,
-        class: &str,
-        properties: &[(String, i32)],
-    ) -> Vec<DefaultValueResolution> {
-        if properties.is_empty() {
-            return Vec::new();
-        }
-        let resolver = ReferenceResolver::new(&self.assets, &self.mounts, &self.failures);
-        properties
-            .iter()
-            .map(|(property, index)| self.resolve_default_using(class, property, *index, &resolver))
-            .collect()
     }
 
     fn resolve_default_using(

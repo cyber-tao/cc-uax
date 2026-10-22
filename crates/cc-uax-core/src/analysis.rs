@@ -263,7 +263,7 @@ fn analyze_package_of_file(
     }
     let redirectors = exports
         .iter()
-        .filter(|e| e.class == "/Script/CoreUObject.ObjectRedirector")
+        .filter(|e| crate::decode::is_object_redirector_class(&e.class))
         .collect::<Vec<_>>();
     if !redirectors.is_empty() {
         capabilities.push(AnalysisCapability {

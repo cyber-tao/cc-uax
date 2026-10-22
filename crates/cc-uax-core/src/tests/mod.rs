@@ -1,5 +1,6 @@
 mod analysis;
 mod asset_registry;
+mod bytecode_contract;
 pub(crate) mod common;
 mod end_to_end;
 mod extent;
