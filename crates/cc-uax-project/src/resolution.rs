@@ -29,15 +29,6 @@ impl AssetResolutionEvidence {
             && self.object_references.is_empty()
     }
 
-    pub(crate) fn saved_values_are_finite(&self) -> bool {
-        self.classes.iter().all(|class| {
-            class
-                .saved_properties
-                .iter()
-                .all(|property| value_is_finite(&property.value))
-        })
-    }
-
     pub(crate) fn from_analysis(analysis: &AssetAnalysis) -> Self {
         let mut references = BTreeMap::new();
         let mut redirectors = Vec::new();
@@ -148,15 +139,6 @@ impl AssetResolutionEvidence {
             classes,
             object_references: references.into_values().collect(),
         }
-    }
-}
-
-fn value_is_finite(value: &DecodedValue) -> bool {
-    match value {
-        DecodedValue::Float(value) => value.is_finite(),
-        DecodedValue::Array(values) => values.iter().all(value_is_finite),
-        DecodedValue::Object(values) => values.iter().all(|(_, value)| value_is_finite(value)),
-        _ => true,
     }
 }
 

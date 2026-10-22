@@ -1,4 +1,5 @@
 use crate::model::{DecodedValue, ValueMap};
+use serde_json_crate as serde_json;
 use std::collections::BTreeMap;
 
 const KEYS: [&str; 8] = ["name", "@struct", "Zeta", "alpha", "b2", "B2", "10", "9"];
@@ -82,4 +83,45 @@ fn deserialize_then_serialize_round_trips() {
         serde_json_crate::to_string(&map).unwrap(),
         r#"{"@struct":"S","a":{"y":null,"z":[1,2]},"b":2}"#
     );
+}
+
+#[test]
+fn non_finite_floats_round_trip_through_an_explicit_marker() {
+    for (value, marker) in [
+        (f64::NAN, "nan"),
+        (f64::INFINITY, "inf"),
+        (f64::NEG_INFINITY, "-inf"),
+    ] {
+        let json = serde_json::to_value(DecodedValue::Float(value)).unwrap();
+        assert_eq!(json, serde_json::json!({ "@float": marker }));
+        match serde_json::from_value::<DecodedValue>(json).unwrap() {
+            DecodedValue::Float(restored) => {
+                assert_eq!(restored.is_nan(), value.is_nan());
+                if !value.is_nan() {
+                    assert_eq!(restored, value);
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn finite_floats_stay_plain_numbers_and_lookalike_objects_stay_objects() {
+    assert_eq!(
+        serde_json::to_string(&DecodedValue::Float(1.5)).unwrap(),
+        "1.5"
+    );
+    assert_eq!(
+        serde_json::to_string(&DecodedValue::Float(-0.0)).unwrap(),
+        "-0.0"
+    );
+    let negative_zero: DecodedValue = serde_json::from_str("-0.0").unwrap();
+    assert!(
+        matches!(negative_zero, DecodedValue::Float(value) if value.to_bits() == (-0.0f64).to_bits())
+    );
+    for text in [r#"{"@float":"nan","x":1}"#, r#"{"@float":"bogus"}"#] {
+        let value: DecodedValue = serde_json::from_str(text).unwrap();
+        assert!(matches!(value, DecodedValue::Object(_)), "{text}");
+    }
 }

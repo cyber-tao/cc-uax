@@ -723,7 +723,7 @@ fn cached_default_floats_keep_their_exact_bits_and_public_json() {
 }
 
 #[test]
-fn nonfinite_saved_defaults_remain_in_memory_but_do_not_become_cached_nulls() {
+fn nonfinite_saved_defaults_are_cached_and_reload_intact() {
     use crate::cache::{CacheEntry, CachedParse, ProjectCache};
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -731,10 +731,6 @@ fn nonfinite_saved_defaults_remain_in_memory_but_do_not_become_cached_nulls() {
     let root = temp_project("nonfinite_default_cache");
     let path = root.join("cache.sqlite");
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert_eq!(
-            serde_json::to_value(DecodedValue::Float(value)).unwrap(),
-            serde_json::Value::Null
-        );
         let mut asset = defaults(&root, "Child", "/Script/Engine.Actor", None);
         let mut fields = cc_uax_core::ValueMap::new();
         fields.insert("number".to_owned(), DecodedValue::Float(value));
@@ -747,7 +743,6 @@ fn nonfinite_saved_defaults_remain_in_memory_but_do_not_become_cached_nulls() {
                 value: DecodedValue::Array(vec![DecodedValue::Object(fields)]),
                 guid: None,
             });
-        assert!(!asset.analysis.resolution.saved_values_are_finite());
         let entry = CacheEntry {
             mtime: 1,
             size: 2,
@@ -762,12 +757,25 @@ fn nonfinite_saved_defaults_remain_in_memory_but_do_not_become_cached_nulls() {
         let mut cache = ProjectCache::open(&path).unwrap();
         assert!(cache.store(&current).unwrap());
         assert!(!cache.store(&current).unwrap());
-        assert!(cache.lookup("Child", 1, 2).unwrap().analysis.is_some());
         drop(cache);
         let cache = ProjectCache::open(&path).unwrap();
-        let entry = cache.lookup("Child", 1, 2).unwrap();
+        let entry = cache
+            .lookup("Child", 1, 2)
+            .expect("a warm reload is not a miss");
         assert_eq!(entry.parse, CachedParse::Ok);
-        assert!(entry.analysis.is_none());
+        let analysis = entry.analysis.as_ref().expect("the summary was cached");
+        let DecodedValue::Array(items) = &analysis.resolution.classes[0].saved_properties[0].value
+        else {
+            panic!("array");
+        };
+        let DecodedValue::Object(fields) = &items[0] else {
+            panic!("object");
+        };
+        let restored = fields.get("number").and_then(DecodedValue::as_f64).unwrap();
+        assert_eq!(restored.is_nan(), value.is_nan());
+        if !value.is_nan() {
+            assert_eq!(restored, value);
+        }
     }
     std::fs::remove_dir_all(root).unwrap();
 }

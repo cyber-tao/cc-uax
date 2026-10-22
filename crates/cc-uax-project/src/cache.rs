@@ -335,7 +335,6 @@ impl ProjectCache {
                 let analysis = entry
                     .analysis
                     .as_deref()
-                    .filter(|analysis| analysis.resolution.saved_values_are_finite())
                     .map(serde_json::to_string)
                     .transpose()
                     .map_err(|error| format!("encode cache analysis for {path}: {error}"))?;

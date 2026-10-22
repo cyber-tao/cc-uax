@@ -7,8 +7,9 @@ use std::ops::AddAssign;
 
 /// Bumped to 16 for the `not_serialized` sparse class data storage state,
 /// decoded external sparse structs and the sparse-failure tail reason; bytecode
-/// operations are captured only by the full view, and Blueprint semantic records
-/// reference export properties instead of copying them.
+/// operations are captured only by the full view, Blueprint semantic records
+/// reference export properties instead of copying them, and non-finite floats
+/// render as `{"@float": "nan" | "inf" | "-inf"}` instead of `null`.
 /// Bumped to 15 for ordered bytecode operations, saved CDO sparse data,
 /// redirector destinations and the derived Blueprint semantic view.
 /// Bumped to 14 when a struct Unreal serializes natively that has no decoder here
@@ -429,6 +430,66 @@ impl AddAssign<&ParseCoverage> for ParseCoverage {
     }
 }
 
+/// JSON has no NaN or infinity, so a non-finite float renders as
+/// `{"@float": "nan" | "inf" | "-inf"}` instead of `null`, which a saved null also
+/// produces. A finite float is a plain JSON number.
+mod float_marker {
+    use serde::de::{self, MapAccess, Visitor};
+    use serde::ser::SerializeMap;
+    use serde::{Deserializer, Serializer};
+    use std::fmt;
+
+    const KEY: &str = "@float";
+
+    pub(super) fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+        let marker = if value.is_finite() {
+            return serializer.serialize_f64(*value);
+        } else if value.is_nan() {
+            "nan"
+        } else if value.is_sign_positive() {
+            "inf"
+        } else {
+            "-inf"
+        };
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(KEY, marker)?;
+        map.end()
+    }
+
+    struct FloatVisitor;
+
+    impl<'de> Visitor<'de> for FloatVisitor {
+        type Value = f64;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a number or a single-key @float marker")
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<f64, E> {
+            Ok(value)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<f64, A::Error> {
+            let Some((key, marker)) = map.next_entry::<String, String>()? else {
+                return Err(de::Error::custom("empty map is not a float"));
+            };
+            if key != KEY || map.next_key::<de::IgnoredAny>()?.is_some() {
+                return Err(de::Error::custom("not an @float marker"));
+            }
+            match marker.as_str() {
+                "nan" => Ok(f64::NAN),
+                "inf" => Ok(f64::INFINITY),
+                "-inf" => Ok(f64::NEG_INFINITY),
+                _ => Err(de::Error::custom("unknown @float marker")),
+            }
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+        deserializer.deserialize_any(FloatVisitor)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DecodedValue {
@@ -436,7 +497,13 @@ pub enum DecodedValue {
     Bool(bool),
     Integer(i64),
     Unsigned(u64),
-    Float(f64),
+    Float(
+        #[serde(
+            serialize_with = "float_marker::serialize",
+            deserialize_with = "float_marker::deserialize"
+        )]
+        f64,
+    ),
     String(String),
     Array(Vec<DecodedValue>),
     /// A value no decoder could read, retained as a byte range. Declared before

@@ -17,6 +17,9 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 29: non-finite saved floats are cached as `@float` markers instead of being
+/// reparsed on every scan.
+///
 /// 28: sparse class data is decoded for every UBlueprintGeneratedClass subclass's
 /// CDO.
 ///
@@ -99,7 +102,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 28;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 29;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,
