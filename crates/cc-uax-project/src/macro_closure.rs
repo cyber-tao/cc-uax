@@ -119,7 +119,6 @@ mod tests {
             target_blueprint: None,
             target_guid: None,
             resolution: MacroTargetResolution::ExternalPackage,
-            wildcard_type: None,
             evidence: BlueprintEvidence {
                 export_index: 1,
                 property_path: "MacroGraphReference".to_owned(),

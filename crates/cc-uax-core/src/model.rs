@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
 /// Bumped to 16 for the `not_serialized` sparse class data storage state,
-/// decoded external sparse structs and the sparse-failure tail reason.
+/// decoded external sparse structs and the sparse-failure tail reason; bytecode
+/// operations are captured only by the full view, and Blueprint semantic records
+/// reference export properties instead of copying them.
 /// Bumped to 15 for ordered bytecode operations, saved CDO sparse data,
 /// redirector destinations and the derived Blueprint semantic view.
 /// Bumped to 14 when a struct Unreal serializes natively that has no decoder here

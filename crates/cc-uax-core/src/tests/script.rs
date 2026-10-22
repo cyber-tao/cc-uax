@@ -1243,3 +1243,78 @@ fn detailed_offsets_are_relative_to_the_script_region_not_the_package() {
         }
     );
 }
+
+// Ordered operations are a full-view detail: the logic view keeps the bytecode
+// summary and references but neither the operations nor their capability.
+#[test]
+fn bytecode_operations_are_captured_only_by_the_full_view() {
+    use crate::model::{AnalysisStatus, AssetView, CapabilityKind};
+    use crate::version::FUE5MainStreamObjectVersion;
+
+    let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 7));
+    builder.package_flags = 0;
+    builder.custom_versions = vec![
+        (FCoreObjectVersion::GUID, FCoreObjectVersion::FProperties),
+        (
+            FFrameworkObjectVersion::GUID,
+            FFrameworkObjectVersion::RemoveUField_Next,
+        ),
+        (
+            FUE5MainStreamObjectVersion::GUID,
+            FUE5MainStreamObjectVersion::SparseClassDataStructSerialization,
+        ),
+    ];
+    let none = builder.name("None") as i32;
+    let function_class = builder.script_class("/Script/CoreUObject", "Function");
+    let function_name = builder.name("ReceiveTick");
+    let script = [EX_Return, EX_Nothing, EX_EndOfScript];
+
+    let mut payload = vec![0];
+    push_raw_name(&mut payload, none);
+    let property_end = payload.len() as u64;
+    push_i32(&mut payload, 0); // UObject GUID
+    push_i32(&mut payload, 0); // SuperStruct
+    push_i32(&mut payload, 0); // Children count
+    push_i32(&mut payload, 0); // ChildProperties count
+    push_i32(&mut payload, script.len() as i32); // BytecodeBufferSize
+    push_i32(&mut payload, script.len() as i32); // SerializedScriptSize
+    payload.extend_from_slice(&script);
+    push_u32(&mut payload, 0); // FunctionFlags
+    push_i32(&mut payload, 0); // EventGraphFunction
+    push_i32(&mut payload, 0); // EventGraphCallOffset
+    builder.exports = vec![ExportSpec {
+        class_index: function_class,
+        outer_index: 0,
+        object_name: function_name,
+        payload,
+        script_range: Some((0, property_end)),
+    }];
+    let bytes = builder.build();
+    let package = Package::parse(&bytes).unwrap();
+
+    let logic = crate::analysis::analyze_package(&package, &bytes, AssetView::Logic);
+    let code = logic.exports[0]
+        .script
+        .as_ref()
+        .and_then(|script| script.bytecode.as_ref())
+        .expect("the logic view keeps the bytecode summary");
+    assert!(code.operations.is_none());
+    assert!(
+        !logic
+            .capabilities
+            .iter()
+            .any(|capability| capability.kind == CapabilityKind::BlueprintBytecodeOperations)
+    );
+
+    let full = crate::analysis::analyze_package(&package, &bytes, AssetView::Full);
+    let code = full.exports[0]
+        .script
+        .as_ref()
+        .and_then(|script| script.bytecode.as_ref())
+        .expect("the full view keeps the bytecode summary");
+    assert!(code.operations.is_some());
+    assert!(full.capabilities.iter().any(|capability| {
+        capability.kind == CapabilityKind::BlueprintBytecodeOperations
+            && capability.status == AnalysisStatus::Complete
+    }));
+}

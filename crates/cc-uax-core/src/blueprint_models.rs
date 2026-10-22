@@ -1,6 +1,9 @@
-use crate::model::{AssetProperty, DecodedValue};
+use crate::model::DecodedValue;
 use serde::{Deserialize, Serialize};
 
+/// Derived Blueprint records carry identity, links and scalar summaries. Structured
+/// settings are not copied: they stay on `exports[evidence.export_index].properties`
+/// at `evidence.property_path`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct BlueprintSemantics {
     pub macros: Vec<BlueprintMacroInstance>,
@@ -34,7 +37,6 @@ pub struct BlueprintMacroInstance {
     pub target_blueprint: Option<String>,
     pub target_guid: Option<String>,
     pub resolution: MacroTargetResolution,
-    pub wildcard_type: Option<DecodedValue>,
     pub evidence: BlueprintEvidence,
 }
 
@@ -53,7 +55,6 @@ pub struct BlueprintTimeline {
     pub variable_name: Option<String>,
     pub node_indices: Vec<i32>,
     pub length: Option<f64>,
-    pub settings: Vec<AssetProperty>,
     pub tracks: Vec<BlueprintTimelineTrack>,
     pub evidence: BlueprintEvidence,
 }
@@ -65,7 +66,6 @@ pub struct BlueprintTimelineTrack {
     pub property_name: Option<String>,
     pub curve_path: Option<String>,
     pub curve_index: Option<i32>,
-    pub configuration: Vec<AssetProperty>,
     pub evidence: BlueprintEvidence,
 }
 
@@ -84,7 +84,7 @@ pub struct BlueprintCurveChannel {
     pub default_value: Option<DecodedValue>,
     pub pre_infinity: Option<DecodedValue>,
     pub post_infinity: Option<DecodedValue>,
-    pub keys: Vec<DecodedValue>,
+    pub key_count: usize,
     pub evidence: BlueprintEvidence,
 }
 
@@ -99,7 +99,6 @@ pub struct BlueprintAnimationNode {
     pub state_machine_graph: Option<String>,
     pub incoming_nodes: Vec<i32>,
     pub outgoing_nodes: Vec<i32>,
-    pub configuration: Vec<AssetProperty>,
     pub evidence: BlueprintEvidence,
 }
 
@@ -108,7 +107,6 @@ pub struct BlueprintVariable {
     pub blueprint_index: i32,
     pub blueprint_path: String,
     pub name: Option<String>,
-    pub pin_type: Option<DecodedValue>,
     pub declaration_default: Option<DecodedValue>,
     pub evidence: BlueprintEvidence,
 }

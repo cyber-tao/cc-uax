@@ -1,11 +1,10 @@
 use super::typed::{
-    array, float, nested_properties, nested_property, object_ref_index, object_ref_path, property,
-    string,
+    array, float, nested_property, object_ref_index, object_ref_path, property, string,
 };
 use crate::blueprint_models::*;
 use crate::decode::is_anim_graph_node_class;
 use crate::graph_models::LogicGraph;
-use crate::model::{AssetExport, AssetProperty};
+use crate::model::AssetExport;
 use std::collections::{BTreeSet, HashMap};
 
 const MACRO_CLASS: &str = "/Script/BlueprintGraph.K2Node_MacroInstance";
@@ -23,30 +22,6 @@ fn reference(export: &AssetExport, name: &str) -> Option<String> {
     property(export, name)
         .and_then(object_ref_path)
         .map(str::to_owned)
-}
-
-fn saved_configuration(export: &AssetExport) -> Vec<AssetProperty> {
-    export
-        .properties
-        .iter()
-        .filter(|p| {
-            !matches!(
-                p.name.as_str(),
-                "NodePosX"
-                    | "NodePosY"
-                    | "NodeGuid"
-                    | "NodeComment"
-                    | "NodeWidth"
-                    | "NodeHeight"
-                    | "bCommentBubbleVisible"
-                    | "bCommentBubblePinned"
-                    | "bHasCompilerMessage"
-                    | "ErrorType"
-                    | "ErrorMsg"
-            )
-        })
-        .cloned()
-        .collect()
 }
 
 pub(super) fn build_blueprint_semantics(
@@ -86,7 +61,6 @@ pub(super) fn build_blueprint_semantics(
                     .and_then(string)
                     .map(str::to_owned),
                 resolution,
-                wildcard_type: property(export, "ResolvedWildcardType").cloned(),
                 evidence: evidence(export, "MacroGraphReference"),
             });
         }
@@ -98,7 +72,6 @@ pub(super) fn build_blueprint_semantics(
                     name: nested_property(declaration, "VarName")
                         .and_then(string)
                         .map(str::to_owned),
-                    pin_type: nested_property(declaration, "VarType").cloned(),
                     declaration_default: nested_property(declaration, "DefaultValue").cloned(),
                     evidence: evidence(export, format!("NewVariables[{index}]")),
                 });
@@ -176,7 +149,6 @@ fn timeline(export: &AssetExport, exports: &[AssetExport]) -> BlueprintTimeline 
                     .map(str::to_owned),
                 curve_path: curve.and_then(object_ref_path).map(str::to_owned),
                 curve_index: curve.and_then(object_ref_index),
-                configuration: nested_properties(value),
                 evidence: evidence(export, format!("{field}[{index}]")),
             });
         }
@@ -195,17 +167,6 @@ fn timeline(export: &AssetExport, exports: &[AssetExport]) -> BlueprintTimeline 
         variable_name,
         node_indices,
         length: property(export, "TimelineLength").and_then(float),
-        settings: export
-            .properties
-            .iter()
-            .filter(|p| {
-                !matches!(
-                    p.name.as_str(),
-                    "EventTracks" | "FloatTracks" | "VectorTracks" | "LinearColorTracks"
-                )
-            })
-            .cloned()
-            .collect(),
         tracks,
         evidence: evidence(export, "properties"),
     }
@@ -258,10 +219,9 @@ fn curve(export: &AssetExport) -> BlueprintCurve {
             default_value: nested_property(&p.value, "DefaultValue").cloned(),
             pre_infinity: nested_property(&p.value, "PreInfinityExtrap").cloned(),
             post_infinity: nested_property(&p.value, "PostInfinityExtrap").cloned(),
-            keys: nested_property(&p.value, "Keys")
+            key_count: nested_property(&p.value, "Keys")
                 .and_then(array)
-                .unwrap_or_default()
-                .to_vec(),
+                .map_or(0, <[_]>::len),
             evidence: evidence(export, format!("{}[{}]", p.name, p.array_index)),
         })
         .collect();
@@ -305,7 +265,6 @@ fn animation_node(export: &AssetExport, graphs: &[LogicGraph]) -> BlueprintAnima
         state_machine_graph: reference(export, "EditorStateMachineGraph"),
         incoming_nodes: incoming.into_iter().collect(),
         outgoing_nodes: outgoing.into_iter().collect(),
-        configuration: saved_configuration(export),
         evidence: evidence(export, "properties"),
     }
 }
@@ -314,7 +273,7 @@ fn animation_node(export: &AssetExport, graphs: &[LogicGraph]) -> BlueprintAnima
 mod tests {
     use super::*;
     use crate::graph_models::{EdgeKind, GraphEdge, GraphEndpoint};
-    use crate::model::DecodedValue;
+    use crate::model::{AssetProperty, DecodedValue};
     use crate::structured_value::json;
 
     fn export(index: i32, class: &str, properties: Vec<AssetProperty>) -> AssetExport {
@@ -460,7 +419,6 @@ mod tests {
         assert_eq!(timeline.length, None);
         assert_eq!(timeline.tracks[0].curve_index, Some(5));
         assert_eq!(timeline.tracks[0].name.as_deref(), Some("Speed"));
-        assert!(!timeline.settings.iter().any(|p| p.name == "bAutoPlay"));
         template.name = "Move".to_owned();
         let legacy = build_blueprint_semantics(&[template, node, blueprint], &[]).unwrap();
         assert_eq!(legacy.timelines[0].node_indices, [2]);
@@ -476,10 +434,7 @@ mod tests {
         let curve = export(4, "/Script/Engine.CurveVector", vec![channel]);
         let result = build_blueprint_semantics(&[curve], &[]).unwrap();
         assert_eq!(result.curves[0].channels[0].array_index, 2);
-        assert_eq!(
-            result.curves[0].channels[0].keys[0]["leave_tangent"].as_f64(),
-            Some(2.5)
-        );
+        assert_eq!(result.curves[0].channels[0].key_count, 1);
         assert_eq!(result.curves[0].channels[0].default_value, None);
     }
 

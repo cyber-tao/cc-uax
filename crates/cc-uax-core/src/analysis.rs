@@ -223,7 +223,7 @@ fn analyze_package_of_file(
         &mut known_opaque,
     );
 
-    if detailed && wants_logic {
+    if detailed && matches!(view, AssetView::Full) {
         let bytecode: Vec<_> = exports
             .iter()
             .filter_map(|e| e.script.as_ref()?.bytecode.as_ref())
@@ -439,8 +439,7 @@ fn build_decode_options(view: AssetView, detailed: bool) -> DecodeOptions {
         }
         AssetView::Full => DecodeOptions::full(),
     };
-    options.capture_bytecode_operations =
-        detailed && matches!(view, AssetView::Logic | AssetView::Full);
+    options.capture_bytecode_operations = detailed && matches!(view, AssetView::Full);
     options.blueprint_semantics = detailed && matches!(view, AssetView::Logic | AssetView::Full);
     options
 }
