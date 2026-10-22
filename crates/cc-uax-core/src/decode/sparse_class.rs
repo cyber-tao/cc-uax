@@ -1,3 +1,4 @@
+use super::blueprint_generated_classes::BLUEPRINT_GENERATED_CLASSES;
 use super::reflection::PackageReflection;
 use crate::model::SparseClassDataStorage;
 use crate::object::ObjectExport;
@@ -52,14 +53,7 @@ pub(super) fn supports_sparse_cdo(package: &Package, export: &ObjectExport) -> b
     };
     let mut meta = class.class_index.0;
     for _ in 0..MAX_CLASS_CHAIN {
-        if matches!(
-            package.resolve_full_name(meta).as_str(),
-            "/Script/Engine.BlueprintGeneratedClass"
-                | "/Script/Engine.AnimBlueprintGeneratedClass"
-                | "/Script/UMG.WidgetBlueprintGeneratedClass"
-                | "/Script/RigVM.RigVMBlueprintGeneratedClass"
-                | "/Script/ControlRig.ControlRigBlueprintGeneratedClass"
-        ) {
+        if is_blueprint_generated_metaclass(&package.resolve_full_name(meta)) {
             return true;
         }
         if meta <= 0 {
@@ -71,6 +65,16 @@ pub(super) fn supports_sparse_cdo(package: &Package, export: &ObjectExport) -> b
         meta = parent.super_index.0;
     }
     false
+}
+
+/// UBlueprintGeneratedClass::SerializeDefaultObject is inherited by every native
+/// subclass, so a native metaclass decides by the generated transitive list.
+fn is_blueprint_generated_metaclass(full_name: &str) -> bool {
+    full_name.starts_with("/Script/")
+        && full_name
+            .rsplit('.')
+            .next()
+            .is_some_and(|short| BLUEPRINT_GENERATED_CLASSES.binary_search(&short).is_ok())
 }
 
 pub(super) fn has_sparse_struct_pointer(package: &Package) -> bool {
@@ -366,6 +370,26 @@ mod tests {
         write_payload: bool,
         import_class: Option<&str>,
     ) -> (Package, Vec<u8>) {
+        fixture_for_metaclass(
+            pointer,
+            value,
+            extra,
+            version,
+            write_payload,
+            import_class,
+            ("/Script/Engine", "BlueprintGeneratedClass"),
+        )
+    }
+
+    fn fixture_for_metaclass(
+        pointer: i32,
+        value: Option<i32>,
+        extra: bool,
+        version: i32,
+        write_payload: bool,
+        import_class: Option<&str>,
+        metaclass: (&str, &str),
+    ) -> (Package, Vec<u8>) {
         let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 7));
         builder.package_flags = 0;
         builder.custom_versions = vec![
@@ -377,7 +401,7 @@ mod tests {
             (FUE5MainStreamObjectVersion::GUID, version),
         ];
         let none = builder.name("None") as i32;
-        let generated = builder.script_class("/Script/Engine", "BlueprintGeneratedClass");
+        let generated = builder.script_class(metaclass.0, metaclass.1);
         let script_struct = builder.script_class("/Script/CoreUObject", "ScriptStruct");
         if let Some(import_class) = import_class {
             let package_class = builder.name("Package");
@@ -599,6 +623,48 @@ mod tests {
         package.exports[2].outer_index.0 = 0;
         let report = package.decode(&bytes, &DecodeOptions::full());
         assert!(report.exports[0].sparse_class_data.is_none());
+    }
+
+    #[test]
+    fn generated_table_covers_the_previous_list_and_new_native_subclasses() {
+        assert!(BLUEPRINT_GENERATED_CLASSES.is_sorted());
+        for name in [
+            "BlueprintGeneratedClass",
+            "AnimBlueprintGeneratedClass",
+            "WidgetBlueprintGeneratedClass",
+            "RigVMBlueprintGeneratedClass",
+            "ControlRigBlueprintGeneratedClass",
+            "DisplayClusterBlueprintGeneratedClass",
+            "SceneStateGeneratedClass",
+        ] {
+            assert!(
+                BLUEPRINT_GENERATED_CLASSES.binary_search(&name).is_ok(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_blueprint_generated_subclasses_support_sparse_cdos_but_plain_classes_do_not() {
+        let version = FUE5MainStreamObjectVersion::SparseClassDataStructSerialization;
+        for (metaclass, supported) in [
+            (
+                (
+                    "/Script/DisplayCluster",
+                    "DisplayClusterBlueprintGeneratedClass",
+                ),
+                true,
+            ),
+            (("/Script/CoreUObject", "Class"), false),
+        ] {
+            let (package, _) =
+                fixture_for_metaclass(3, None, false, version, false, None, metaclass);
+            assert_eq!(
+                supports_sparse_cdo(&package, &package.exports[0]),
+                supported,
+                "{metaclass:?}"
+            );
+        }
     }
 
     #[test]

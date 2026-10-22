@@ -258,6 +258,41 @@ class NativeStructTests(unittest.TestCase):
         self.assertEqual(entries, ['"Alpha",', '"Mid",', '"Zed",'])
 
 
+class BlueprintGeneratedClassTests(unittest.TestCase):
+    def extract(self, files):
+        return g.extract_blueprint_generated_classes(FakeTree(files))
+
+    def test_transitive_subclasses_are_found_and_unrelated_classes_ignored(self):
+        names = self.extract(
+            {
+                "A/Public/Base.h": "class ENGINE_API UBlueprintGeneratedClass : public UClass {};\n"
+                "class UUnrelated : public UObject {};\n",
+                "A/Public/Anim.h": "class ENGINE_API UAnimBlueprintGeneratedClass final : public UBlueprintGeneratedClass, public IThing {};\n",
+                "B/Public/Deep.h": "class UDeepGeneratedClass : public UAnimBlueprintGeneratedClass\n{};\n"
+                "class UOther : public UDeepGeneratedClassSibling {};\n",
+            }
+        )
+        self.assertEqual(
+            names,
+            {"BlueprintGeneratedClass", "AnimBlueprintGeneratedClass", "DeepGeneratedClass"},
+        )
+
+    def test_commented_out_declaration_is_ignored(self):
+        names = self.extract(
+            {
+                "A/Public/X.h": "// class UGhost : public UBlueprintGeneratedClass {};\n"
+                "/* class UGhost2 : public UBlueprintGeneratedClass {}; */\n"
+                "class UReal : public UBlueprintGeneratedClass {};\n",
+            }
+        )
+        self.assertEqual(names, {"BlueprintGeneratedClass", "Real"})
+
+    def test_rendered_list_is_sorted(self):
+        rendered = g.render_blueprint_generated_classes(g.DEFAULT_CONFIG, ["Zed", "Alpha"])
+        entries = [line.strip() for line in rendered.splitlines() if line.strip().startswith('"')]
+        self.assertEqual(entries, ['"Alpha",', '"Zed",'])
+
+
 class BatchReaderTests(unittest.TestCase):
     def test_two_blobs_are_parsed(self):
         data = (

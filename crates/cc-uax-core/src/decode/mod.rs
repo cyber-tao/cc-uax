@@ -1,3 +1,4 @@
+mod blueprint_generated_classes;
 mod deprecated_pins;
 mod import_data;
 mod member;

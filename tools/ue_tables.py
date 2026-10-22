@@ -14,10 +14,13 @@ Extracts, from origin/4.0 .. origin/5.8:
   * the structs UE serializes with their own serializer: every `F` struct whose
     `TStructOpsTypeTraits` specialization declares `WithSerializer = true` or
     `WithStructuredSerializer = true` in some release
+  * the transitive subclasses of `UBlueprintGeneratedClass` in any release; every one
+    of them inherits `SerializeDefaultObject`, which writes the sparse-class pointer
 
 and writes crates/cc-uax-core/src/version/generated.rs,
-crates/cc-uax-core/src/script/expr_token.rs and
-crates/cc-uax-core/src/property/native_structs.rs under their UE names. A constant
+crates/cc-uax-core/src/script/expr_token.rs,
+crates/cc-uax-core/src/property/native_structs.rs and
+crates/cc-uax-core/src/decode/blueprint_generated_classes.rs under their UE names. A constant
 whose value an older release named differently carries a `Declared as` doc comment.
 
     python tools/ue_tables.py --ue <UE_GIT_REPO>           # write
@@ -46,6 +49,8 @@ CORE_SRC = REPO_ROOT / "crates" / "cc-uax-core" / "src"
 VERSION_OUTPUT = CORE_SRC / "version" / "generated.rs"
 EXPR_TOKEN_OUTPUT = CORE_SRC / "script" / "expr_token.rs"
 NATIVE_STRUCTS_OUTPUT = CORE_SRC / "property" / "native_structs.rs"
+BLUEPRINT_CLASSES_OUTPUT = CORE_SRC / "decode" / "blueprint_generated_classes.rs"
+BLUEPRINT_GENERATED_CLASS_ROOT = "BlueprintGeneratedClass"
 UE_SOURCE_ENV = "CC_UAX_UE_SOURCE"
 RUST_EDITION = "2024"
 GENERATOR_PATH = "tools/ue_tables.py"
@@ -640,6 +645,35 @@ def extract_native_serializer_structs(tree) -> Tuple[set, List[str]]:
     return names, warnings
 
 
+CLASS_DECLARATION_RE = re.compile(
+    r"\bclass\s+(?:[A-Z0-9_]+_API\s+)?U(\w+)(?:\s+final)?\s*:\s*public\s+U(\w+)"
+)
+
+
+def extract_blueprint_generated_classes(tree) -> set:
+    """Names (without the leading `U`) of `UBlueprintGeneratedClass` and every class
+    deriving from it, found by following the first base of each declaration until no
+    new name appears."""
+    found = {BLUEPRINT_GENERATED_CLASS_ROOT}
+    frontier = {BLUEPRINT_GENERATED_CLASS_ROOT}
+    while frontier:
+        files = tree.grep_files(
+            "public[[:space:]]+U" + alternation(sorted(frontier))
+        )
+        tree.read_many(files)
+        discovered = set()
+        for path in files:
+            raw = tree.read(path)
+            if raw is None:
+                raise ExtractError("%s: %s vanished" % (tree.ref, path))
+            for match in CLASS_DECLARATION_RE.finditer(strip_comments(raw)):
+                if match.group(2) in frontier and match.group(1) not in found:
+                    discovered.add(match.group(1))
+        found |= discovered
+        frontier = discovered
+    return found
+
+
 # --------------------------------------------------------------------------
 # Merging across releases
 # --------------------------------------------------------------------------
@@ -919,6 +953,21 @@ def render_native_structs(config: Config, names: Sequence[str]) -> str:
     return "\n".join(lines)
 
 
+def render_blueprint_generated_classes(config: Config, names: Sequence[str]) -> str:
+    last = release_ref(config.releases[-1], config)
+    lines = generated_header(config) + [
+        "//! `UBlueprintGeneratedClass` and its transitive subclasses in at least one release",
+        "//! up to %s. They inherit `UBlueprintGeneratedClass::SerializeDefaultObject`," % last,
+        "//! so each one writes the sparse-class pointer. Names carry no leading `U` and are",
+        "//! sorted for binary search.",
+        "",
+        "pub(crate) const BLUEPRINT_GENERATED_CLASSES: &[&str] = &[",
+    ]
+    lines += ['    "%s",' % name for name in sorted(names)]
+    lines += ["];", ""]
+    return "\n".join(lines)
+
+
 def rustfmt(source: str) -> str:
     try:
         completed = subprocess.run(
@@ -1006,7 +1055,7 @@ def extract_native_structs(trees: Sequence, config: Config) -> Tuple[str, List[s
 
 def generate(
     ue_root: Path, config: Config = DEFAULT_CONFIG
-) -> Tuple[str, str, str, List[str]]:
+) -> Tuple[str, str, str, str, List[str]]:
     trees = []
     for release in config.releases:
         tree = SourceTree(ue_root, release_ref(release, config))
@@ -1015,10 +1064,14 @@ def generate(
         trees.append(tree)
     version_source, token_source, warnings = extract_tables(trees, config)
     native_source, native_warnings = extract_native_structs(trees, config)
+    blueprint_classes = set()
+    for tree in trees:
+        blueprint_classes |= extract_blueprint_generated_classes(tree)
     return (
         rustfmt(version_source),
         rustfmt(token_source),
         rustfmt(native_source),
+        rustfmt(render_blueprint_generated_classes(config, sorted(blueprint_classes))),
         warnings + native_warnings,
     )
 
@@ -1050,7 +1103,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error("--ue or $%s is required" % UE_SOURCE_ENV)
 
     try:
-        version_source, token_source, native_source, warnings = generate(Path(args.ue))
+        version_source, token_source, native_source, classes_source, warnings = generate(
+            Path(args.ue)
+        )
     except ExtractError as error:
         print("error: %s" % error, file=sys.stderr)
         return 2
@@ -1061,6 +1116,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         (VERSION_OUTPUT, version_source),
         (EXPR_TOKEN_OUTPUT, token_source),
         (NATIVE_STRUCTS_OUTPUT, native_source),
+        (BLUEPRINT_CLASSES_OUTPUT, classes_source),
     ]
     if args.check:
         drifted = False
