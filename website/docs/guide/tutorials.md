@@ -166,3 +166,31 @@ cargo run -p cc-uax-cli --release --locked -- asset Content/Blueprints/BP_Player
 ## 12. Use it from Claude Code or Codex
 
 Install the whole [`skills/cc-uax/`](https://github.com/cyber-tao/cc-uax/tree/master/skills/cc-uax) directory. Ask the agent to scan the project first, then to cite `graphs[].edges`, package paths, and `coverage` / `diagnostics` rather than guessing from node display names.
+
+## 13. Explain where a Blueprint default comes from
+
+```powershell
+cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --output bp.json
+```
+
+`focused_defaults` has one list per focused Blueprint class (key `/Game/Blueprints/BP_Player.BP_Player_C`), one result per property. Read each result's `source`:
+
+- `explicit_serialized`: this class's own CDO saved the value (`value` is the saved value, including an explicit zero or false).
+- `inherited_parent_cdo`: a Blueprint parent's CDO saved it; `source_class` names that parent and `inheritance_chain` shows the walk.
+- `declared_default_omitted`: the Blueprint class that declares the property did not save it. Unreal writes a CDO property only when it differs from the super class value, and a property the super class lacks is compared with its type's empty value, so the default is that empty value (0, false, `None`, empty). `value` stays absent on purpose; `unresolved_reason` says `omitted_equals_type_default`.
+- `native_default_unknown`: no indexed Blueprint class in the chain declares the property, so the value is the C++ class default, which is not in the assets. Treat any claim built on it as partial.
+- `unresolved`: read `unresolved_reason` (for example an incomplete CDO or a missing parent package).
+
+If a Blueprint calls macros, its `macro_closures` entry says whether every macro body was found; mount the engine's `EditorBlueprintResources` (see [CLI](./cli.md#mounts)) to complete closures that use the standard macros.
+
+## 14. Find broken redirectors and missing packages
+
+```powershell
+cc-uax project D:/Games/MyGame --compact --output project-report.json
+$report = Get-Content project-report.json -Raw | ConvertFrom-Json
+$report.dependency_resolutions |
+  Where-Object { $_.resolution.status -ne 'resolved' } |
+  Select-Object source_package, @{n='target';e={$_.resolution.serialized_target}}, @{n='status';e={$_.resolution.status}}
+```
+
+`dependency_resolutions` lists only references worth reading: redirect chains (`resolution.redirect_chain`) and unresolved references. `missing_package` means the package belongs to a mounted root but is not indexed; `redirect_cycle`, `null_redirect_destination` and `redirect_destination_undecoded` are broken redirectors; `package_unavailable` means the target failed to parse or is unsupported. `object_not_serialized` only says the saved export table lacks the object (a constructor or PostLoad may create it at runtime), so do not report it as proof of breakage. A source path of `/redirectors` marks a redirector export, `/references` a linker-table reference, and an `/exports/...` path a value inside an export. `forward` and `reverse` are not rewritten by redirects.

@@ -166,3 +166,31 @@ cargo run -p cc-uax-cli --release --locked -- asset Content/Blueprints/BP_Player
 ## 12. 在 Claude Code 或 Codex 里用
 
 安装完整的 [`skills/cc-uax/`](https://github.com/cyber-tao/cc-uax/tree/master/skills/cc-uax) 目录。先让 Agent 扫项目，再要求它引用 `graphs[].edges`、包路径以及 `coverage` / `diagnostics`，而不是凭节点显示名猜测。
+
+## 13. 解释 Blueprint 的默认值从何而来
+
+```powershell
+cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --output bp.json
+```
+
+`focused_defaults` 为每个 focus 的 Blueprint 类给出一个列表（键为 `/Game/Blueprints/BP_Player.BP_Player_C`），每个属性一条结果。阅读每条结果的 `source`：
+
+- `explicit_serialized`：该类自己的 CDO 保存了这个值（`value` 即保存的值，包括显式的 0 或 false）。
+- `inherited_parent_cdo`：某个 Blueprint 父类的 CDO 保存了它；`source_class` 指明该父类，`inheritance_chain` 显示查找路径。
+- `declared_default_omitted`：声明该属性的 Blueprint 类没有保存它。Unreal 只有在 CDO 属性与父类取值不同时才写入，而父类没有的属性是与其类型的空值比较的，所以默认值就是这个空值（0、false、`None`、空容器）。`value` 有意保持缺省；`unresolved_reason` 为 `omitted_equals_type_default`。
+- `native_default_unknown`：链上没有任何已索引的 Blueprint 类声明该属性，所以取值是 C++ 类默认值，它不在资产里。基于它的结论应视为 partial。
+- `unresolved`：读 `unresolved_reason`（例如 CDO 不完整或缺少父类包）。
+
+如果 Blueprint 调用了 macro，它的 `macro_closures` 条目会说明是否找到了全部 macro 主体；使用标准 macro 的 closure，请挂载引擎的 `EditorBlueprintResources`（见 [CLI](./cli.md#mounts)）来补全。
+
+## 14. 找出损坏的 redirector 和缺失的包
+
+```powershell
+cc-uax project D:/Games/MyGame --compact --output project-report.json
+$report = Get-Content project-report.json -Raw | ConvertFrom-Json
+$report.dependency_resolutions |
+  Where-Object { $_.resolution.status -ne 'resolved' } |
+  Select-Object source_package, @{n='target';e={$_.resolution.serialized_target}}, @{n='status';e={$_.resolution.status}}
+```
+
+`dependency_resolutions` 只列出值得阅读的引用：重定向链（`resolution.redirect_chain`）和未解析的引用。`missing_package` 表示该包属于某个已挂载的根但没有被索引；`redirect_cycle`、`null_redirect_destination` 和 `redirect_destination_undecoded` 是损坏的 redirector；`package_unavailable` 表示目标解析失败或不受支持。`object_not_serialized` 只说明已保存的 export 表里没有该对象（构造函数或 PostLoad 可能在运行时创建它），所以不要把它报告为损坏的证据。来源路径 `/redirectors` 表示 redirector export，`/references` 表示 linker 表引用，`/exports/...` 表示某个 export 内的值。`forward` 和 `reverse` 不会被重定向改写。

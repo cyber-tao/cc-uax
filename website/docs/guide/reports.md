@@ -34,8 +34,9 @@ An empty diagnostics array alone does not prove completeness. Check `status`, `c
   "references": { /* assets, scripts, soft, editor_only */ },
   "reference_evidence": { /* present in full view: cross-check of decoded values against tables */ },
   "imports": [ /* … */ ],
-  "exports": [ /* tagged properties, metadata, source_files, member, script, serialization */ ],
+  "exports": [ /* tagged properties, metadata, source_files, member, script (ordered bytecode `operations` only in the full view), sparse_class_data, redirector_destination, serialization */ ],
   "graphs": [ /* K2/EdGraph; also rigvm_graphs, pcg_graphs, state_tree_graphs */ ],
+  "blueprint_semantics": { /* logic and full views: macros, Timelines, curves, animation nodes, variables; records point at exports */ },
   "coverage": {
     /* non-zero requested/decoded/opaque/failed counters */
   },
@@ -65,6 +66,9 @@ Sparse output: empty or default fields (`null`, `[]`, `false`, `""`, `"None"`, `
   "value_references": { /* value-only edges from decoded properties, pins, and bytecode */ },
   "editor_only_references": { /* forward edges UE recorded as not used in game */ },
   "ownership_closure": { /* World Partition and decoded Level Instance / PLA ownership */ },
+  "dependency_resolutions": [ /* redirect chains, missing or unavailable packages, cycles, unserialized objects */ ],
+  "focused_defaults": { /* per focused Blueprint class: where each default value comes from */ },
+  "macro_closures": { /* per focused Blueprint that calls macros: the saved macro bodies it reaches */ },
   "failures": [ /* … */ ],
   "diagnostics": [ /* … */ ],
   "focused": { /* full AssetAnalysis for packages matching --focus */ }
@@ -79,6 +83,15 @@ Use package path plus adapter and graph/model identity as the namespace. Display
 - K2/EdGraph edges have `kind=exec|data`. Intra-graph connectivity is carried by `edges`. A pin's `linked_to` retains only cross-graph and unresolved connections. A pin stored as a separate `UEdGraphPin_Deprecated` object (UE4.0–4.12, before `EdGraphPinOptimized`) has no GUID and is identified as `export:<N>` in `pin_id` and edges.
 - RigVM links store source and target pin paths. Do not double-count the editor mirror graph.
 - StateTree and PCG nodes carry distilled fields plus a stable `index`. Read full tagged properties from the matching `exports[]` entry.
+
+## Derived Blueprint evidence
+
+- **Semantic records point at exports.** `blueprint_semantics` records (macro instances, Timeline tracks, curve channels, animation nodes, variable declarations) carry identity, links, counts and scalar summaries. Their `evidence` (`export_index`, `property_path`) names the export property that holds the structured settings; read it from `exports[]` in the same report.
+- **`sparse_class_data`** has the storage states `absent`, `empty`, `serialized` and `not_serialized`. `not_serialized` is a saved pointer with no payload (UE writes the payload only when an editor-only flag was set) and is complete evidence, not a gap.
+- **`focused_defaults`** gives each default's `source`: `explicit_serialized` (the class's own CDO saved it), `inherited_parent_cdo`, `declared_default_omitted`, `native_default_unknown` or `unresolved`, with `source_class`, `source_object`, `inheritance_chain` and `unresolved_reason`. `declared_default_omitted` means the declaring Blueprint's CDO omitted the property, so it holds the type's empty value (0, false, `None`, empty); no value is invented. `native_default_unknown` applies only when no indexed Blueprint class in the chain declares the property, because the C++ default is not in the assets.
+- **`dependency_resolutions`** lists references worth reading, each with a `resolution` status: `missing_package`, `package_unavailable`, `object_not_serialized`, `redirect_cycle`, `redirect_destination_undecoded`, `null_redirect_destination`, `invalid_reference`, or `resolved` through a redirect chain. `object_not_serialized` only says the saved export table lacks the object; a constructor or PostLoad may create it at runtime.
+- **`macro_closures`** reports `complete`, the reached `graphs`, `unresolved_targets`, `cycles` and `dependency_issues`. Dependency packages are looked up case-insensitively in the supplied mounts; a closure that needs an unmounted library (for example the engine's standard macros) is incomplete and says which package is missing.
+- **Non-finite floats** render as `{"@float": "nan" | "inf" | "-inf"}`, never as `null`.
 
 ## Opaque regions
 

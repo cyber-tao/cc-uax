@@ -58,6 +58,14 @@ Use `--view full` only for a bounded asset; it can be large.
 
 When the caller's context window is limited, pass `--max-output-bytes <N>` (UTF-8 bytes) to cap any `asset` or `project` render to the space that is actually available. The report stays valid JSON and preserves the top-level evidence skeleton; a top-level `output` block reports `truncated` and every elided section with its dropped-element count. `output.truncated=true` means the render was size-capped, not that evidence is incomplete — keep using `status` / coverage / capabilities, and re-query a narrower `--focus` or `--view` only to recover elided detail. [references/report-contract.md](references/report-contract.md) lists exactly which fields survive and the two limits of the guarantee.
 
+## Use derived Blueprint and dependency evidence
+
+- The logic view carries `blueprint_semantics` (macros, Timelines, curves, animation nodes, variable declarations). Its records hold identity, links and scalar summaries only; read structured settings from `exports[evidence.export_index].properties` at `evidence.property_path`. Request `--view full` (or `--focus`) only when ordered bytecode `operations` matter; the logic view keeps the bytecode summary and references.
+- For every default-value claim, cite `focused_defaults` `source`, `source_class` and `unresolved_reason`. `declared_default_omitted` with `omitted_equals_type_default` means the declaring Blueprint's CDO left the property at its type's empty value (0, false, empty); say so without inventing a value. Treat `native_default_unknown` as a `partial` claim: the C++ default is not in the assets.
+- Use `macro_closures` for macro bodies. When one is incomplete only because engine macros are missing (`dependency_issues` names a package under `/Engine/EditorBlueprintResources/`), mount that directory with `--mount "/Engine/EditorBlueprintResources=<UE_ROOT>/Engine/Content/EditorBlueprintResources"` or mark the macro-dependent claims `partial`.
+- In resource audits, cite `dependency_resolutions` for redirector chains and missing packages. `object_not_serialized` says only that the saved export table lacks the object; do not treat it as proof of breakage.
+- Record the `cc-uax --version` line (build revision and schema versions) with every report you keep.
+
 ## Build an evidence-backed explanation
 
 For each gameplay claim, retain:

@@ -7,6 +7,8 @@ description: The two cc-uax workflows — analyze one asset, or scan a project.
 
 The CLI has two explicit workflows. Global options apply to both: `--compact`, `--max-output-bytes <BYTES>`, and `-o` / `--output <FILE>`. Run `cc-uax asset --help` and `cc-uax project --help` for the full surface.
 
+`cc-uax --version` prints the package version, the 12-hex-digit git revision the binary was built from (`unknown` for a build without git metadata; there is no dirty flag) and the asset, project and index schema versions it writes, for example `cc-uax 2.0.0 (rev 9af329f…; asset schema 16, project schema 17, index schema 30)`. Keep that line with any report you save so it can be traced to its binary.
+
 When a consumer's context window is limited, pass `--max-output-bytes <N>` to cap rendered JSON at N UTF-8 bytes. Output stays valid JSON with the top-level evidence skeleton intact and a top-level `output` block recording `truncated` and every elided section. `output.truncated=true` is a render budget, not incomplete evidence.
 
 Field-level meaning, the two documented budget limits, and the exit-code contract live in [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md); see also [Reports](./reports.md) and [Tutorials](./tutorials.md).
@@ -22,10 +24,10 @@ cc-uax asset <FILE> [--view summary|logic|properties|references|full]
 | View | Use when you need | Typical sections |
 |---|---|---|
 | `summary` | Identity, versions, coverage, capabilities | `summary`, `coverage`, `capabilities`, `diagnostics` |
-| `logic` | Blueprint / Niagara / RigVM / StateTree / PCG graphs and compiled script | `graphs`, `rigvm_graphs`, `state_tree_graphs`, `pcg_graphs`, `exports[].script` |
+| `logic` | Blueprint / Niagara / RigVM / StateTree / PCG graphs, the compiled script summary (opcode histogram and references, not ordered operations) and derived `blueprint_semantics` | `graphs`, `rigvm_graphs`, `state_tree_graphs`, `pcg_graphs`, `blueprint_semantics`, `exports[].script` |
 | `properties` | Tagged properties, class defaults, and metadata | `exports[].properties`, `exports[].metadata`, `exports[].source_files`, `package_metadata` |
 | `references` | This file's imports and soft paths | `references`, `imports` |
-| `full` | One bounded asset, including export `serialization` and `reference_evidence` | all of the above + `exports[].serialization`, `reference_evidence` |
+| `full` | One bounded asset, including export `serialization` and `reference_evidence` | all of the above + ordered bytecode `exports[].script.bytecode.operations` (and the `blueprint_bytecode_operations` capability), `exports[].serialization`, `reference_evidence` |
 
 ```powershell
 # High-level identity, status, coverage, and capabilities
@@ -60,7 +62,8 @@ cc-uax project <PROJECT_OR_CONTENT_DIR>
 cc-uax project D:/Games/MyGame --output project-report.json
 cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
 
-# Add full analyses for matching packages while retaining one shared project index
+# Add full analyses for matching packages while retaining one shared project index.
+# --focus also adds focused_defaults and macro_closures for the focused Blueprints.
 cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/**"
 
 # Add explicit package mounts
@@ -75,6 +78,13 @@ The default mounts are `/Game` plus every plugin content root under `Plugins/`, 
 
 `--mount` adds other content roots or redirects one of the discovered roots. The path after `=` is project-relative, or absolute for a directory outside the project (for example one listed in the `.uproject`'s `AdditionalPluginDirectories`); report paths under such a mount are written as `<mount /Name>/…`, never as the absolute directory. An explicit mount is added to the discovered set (naming an existing root replaces just that one). A malformed `--mount` exits `1` and produces no report.
 
+Macro closures load their dependency packages from the mounts, so a Blueprint that uses Unreal's standard macros (`/Engine/EditorBlueprintResources/StandardMacros`) has an incomplete closure unless that package is mounted. A nested package root with an absolute disk path works, and mounting only that directory avoids scanning the whole engine:
+
+```powershell
+cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/**" `
+  --mount "/Engine/EditorBlueprintResources=C:/UE/Engine/Content/EditorBlueprintResources"
+```
+
 ### Configured roots
 
 Configured roots come from `GameMapsSettings` and from the `ProjectPackagingSettings` cook lists (`+MapsToCook`, `+DirectoriesToAlwaysCook`). `GameDefaultMap` is frequently a developer map; the cook list is what a build actually ships. A `+DirectoriesToAlwaysCook` directory is reported as one configured root with `matched_packages` (the number of indexed packages beneath it); every one of those packages seeds reachability.
@@ -85,4 +95,4 @@ Project analysis is **strict by default**. A mapped asset that cannot be read, i
 
 `--allow-partial` downgrades a hard scan failure to a zero exit. It does not rewrite `status`, `failures`, or coverage. Exit `1` means no report could be produced at all (unreadable asset, undiscoverable project, malformed `--mount`, failed write).
 
-Project cache data defaults to the operating system's cache directory, never the analyzed project. Fresh cache entries reuse validated references and compact per-asset analysis summaries for unchanged packages. A scan reads only each package's header tables and export data, not the bulk data after the last export; `stats.bytes_read` records the bytes actually read, and a cache hit reads nothing. Use `--cache-file` for an explicit location or `--no-cache` for a cache-free run. Setting `CC_UAX_CACHE_ROOT` redirects the default location's root (for CI or sandboxed runs); the per-project subdirectory beneath it is unchanged.
+Project cache data defaults to the operating system's cache directory, never the analyzed project. Fresh cache entries reuse validated references and compact per-asset analysis summaries, including the resolution evidence behind `dependency_resolutions`, `focused_defaults` and `macro_closures`, for unchanged packages; the cache is invalidated whenever the index schema version changes. Focused analyses run in parallel on up to 8 threads. A scan reads only each package's header tables and export data, not the bulk data after the last export; `stats.bytes_read` records the bytes actually read, and a cache hit reads nothing. Use `--cache-file` for an explicit location or `--no-cache` for a cache-free run. Setting `CC_UAX_CACHE_ROOT` redirects the default location's root (for CI or sandboxed runs); the per-project subdirectory beneath it is unchanged.

@@ -7,6 +7,8 @@ description: cc-uax 的两个工作流——分析单个资产，或扫描整个
 
 CLI 使用两个明确的工作流。两个命令共用的全局参数：`--compact`、`--max-output-bytes <BYTES>`、`-o` / `--output <FILE>`。完整参数以 `cc-uax asset --help` 和 `cc-uax project --help` 为准。
 
+`cc-uax --version` 会输出包版本、二进制所构建自的 git 提交的 12 位十六进制修订号（没有 git 元数据的构建显示为 `unknown`；不带 dirty 标记），以及它所写出的资产、项目和索引 schema 版本，例如 `cc-uax 2.0.0 (rev 9af329f…; asset schema 16, project schema 17, index schema 30)`。保存报告时请一并保留这一行，以便把报告追溯到对应的二进制。
+
 当调用方上下文窗口有限时，用 `--max-output-bytes <N>` 把渲染出的 JSON 限制在 N 个 UTF-8 字节内。输出仍是合法 JSON，保留顶层证据骨架，并在顶层 `output` 块记录 `truncated` 及每个被省略的区段。`output.truncated=true` 只表示渲染预算，不表示证据不完整。
 
 字段级含义、两条已知预算限制以及退出码契约见 [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)；另见[报告](./reports.md)与[教程](./tutorials.md)。
@@ -22,10 +24,10 @@ cc-uax asset <FILE> [--view summary|logic|properties|references|full]
 | View | 适用场景 | 主要区段 |
 |---|---|---|
 | `summary` | 身份、版本、coverage、capabilities | `summary`、`coverage`、`capabilities`、`diagnostics` |
-| `logic` | 蓝图 / Niagara / RigVM / StateTree / PCG 图与编译脚本 | `graphs`、`rigvm_graphs`、`state_tree_graphs`、`pcg_graphs`、`exports[].script` |
+| `logic` | 蓝图 / Niagara / RigVM / StateTree / PCG 图、编译脚本摘要（opcode 直方图与引用，不含有序 operations）以及派生的 `blueprint_semantics` | `graphs`、`rigvm_graphs`、`state_tree_graphs`、`pcg_graphs`、`blueprint_semantics`、`exports[].script` |
 | `properties` | 带标签属性、类默认值与元数据 | `exports[].properties`、`exports[].metadata`、`exports[].source_files`、`package_metadata` |
 | `references` | 该文件的 import 与 soft path | `references`、`imports` |
-| `full` | 单个体积可控的资产，含 export `serialization` 与 `reference_evidence` | 以上全部 + `exports[].serialization`、`reference_evidence` |
+| `full` | 单个体积可控的资产，含 export `serialization` 与 `reference_evidence` | 以上全部 + 有序字节码 `exports[].script.bytecode.operations`（及 `blueprint_bytecode_operations` capability）、`exports[].serialization`、`reference_evidence` |
 
 ```powershell
 # 资产身份、状态、coverage 和 capabilities
@@ -60,7 +62,8 @@ cc-uax project <PROJECT_OR_CONTENT_DIR>
 cc-uax project D:/Games/MyGame --output project-report.json
 cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
 
-# 复用同一项目索引，并为匹配包附加完整分析
+# 复用同一项目索引，并为匹配包附加完整分析。
+# --focus 还会为 focus 的 Blueprint 附加 focused_defaults 和 macro_closures。
 cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/**"
 
 # 添加显式 package mount
@@ -75,6 +78,13 @@ cc-uax project D:/Games/MyGame --mount "/Plugin=Plugins/MyPlugin/Content"
 
 `--mount` 用于追加其他 content root，或重定向其中一个。`=` 后面的路径相对项目根；项目之外的目录（例如 `.uproject` 的 `AdditionalPluginDirectories` 里列出的目录）可以写绝对路径，报告里该 mount 下的路径写成 `<mount /Name>/…`，不会出现绝对目录。显式 mount 是在自动发现的集合上追加（指定同名根时只替换那一个）。`--mount` 语法错误会以退出码 `1` 结束，且不会产出报告。
 
+macro closure 会从 mount 中加载依赖包，因此使用 Unreal 标准 macro（`/Engine/EditorBlueprintResources/StandardMacros`）的 Blueprint，除非挂载了该包，否则其 closure 不完整。带绝对磁盘路径的嵌套 package root 可以使用，只挂载该目录即可避免扫描整个引擎：
+
+```powershell
+cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/**" `
+  --mount "/Engine/EditorBlueprintResources=C:/UE/Engine/Content/EditorBlueprintResources"
+```
+
 ### Configured roots
 
 Configured root 同时来自 `GameMapsSettings` 和 `ProjectPackagingSettings` 的 cook 列表（`+MapsToCook`、`+DirectoriesToAlwaysCook`）。`GameDefaultMap` 经常是开发者地图，cook 列表才是真正会打包发布的内容。`+DirectoriesToAlwaysCook` 目录会作为一个 configured root 报告，并带 `matched_packages`（该目录下已索引包的数量）；这些包都会作为可达性的起点。
@@ -85,4 +95,4 @@ Configured root 同时来自 `GameMapsSettings` 和 `ProjectPackagingSettings` �
 
 `--allow-partial` 只是把 hard scan failure 降级为零退出，不会改写 `status`、`failures` 或 coverage。退出码 `1` 表示根本没能产出报告（资产不可读、项目无法发现、`--mount` 语法错误、写出失败）。
 
-项目缓存默认放在操作系统缓存目录，不写入被分析项目。对未变化的包，fresh cache entry 会复用已验证的引用列表和紧凑逐资产分析摘要。扫描只读取每个包的头部表和 export 数据，不读最后一个 export 之后的 bulk 数据；`stats.bytes_read` 记录实际读取的字节数，缓存命中不读任何字节。使用 `--cache-file` 指定位置，或用 `--no-cache` 完全禁用缓存。设置环境变量 `CC_UAX_CACHE_ROOT` 可以改写默认位置的根目录（适用于 CI 或沙箱运行），其下按项目划分的子目录保持不变。
+项目缓存默认放在操作系统缓存目录，不写入被分析项目。对未变化的包，fresh cache entry 会复用已验证的引用列表和紧凑逐资产分析摘要（包括支撑 `dependency_resolutions`、`focused_defaults` 和 `macro_closures` 的解析证据）；索引 schema 版本一变，缓存即失效。focus 的分析最多在 8 个线程上并行运行。扫描只读取每个包的头部表和 export 数据，不读最后一个 export 之后的 bulk 数据；`stats.bytes_read` 记录实际读取的字节数，缓存命中不读任何字节。使用 `--cache-file` 指定位置，或用 `--no-cache` 完全禁用缓存。设置环境变量 `CC_UAX_CACHE_ROOT` 可以改写默认位置的根目录（适用于 CI 或沙箱运行），其下按项目划分的子目录保持不变。

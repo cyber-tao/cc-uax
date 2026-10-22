@@ -37,6 +37,9 @@ UE4 格式的包（`FileVersionUE5` = 0，`FileVersionUE4` 为 214–522）不�
 - 布局依赖 UE 反射或类注册表的 payload
 - 无法由序列化图、属性、配置或引用证明的运行时行为
 - 尚未内置 `cc-uax` 专用解码器的引擎或插件原生序列化 struct（`TStructOpsTypeTraits` 声明 `WithSerializer` / `WithStructuredSerializer`，或在 `≥1012` tag 上带原生标志）；其 payload 会报告为 `@opaque: "native_serializer_undecoded"`（`type` 指明 struct 名）并附带 `native_struct_undecoded` 警告，因此项目报告的 opaque 分组会直接列出缺少哪些原生 struct
+- 项目自定义的 `UBlueprintGeneratedClass` 子类的 sparse class data：只识别依据 UE 源码生成的引擎和插件子类，因此项目自己 C++ 中定义的类，其 CDO 尾部仍是 class payload
+- macro closure 止步于所提供 mount 之外的库：定义在未挂载包中的 macro（例如未挂载 `EditorBlueprintResources` 时的引擎标准 macro）会让 closure 保持不完整，而不是被猜测
+- 原生 C++ 类默认值不在资产里：对没有任何已索引 Blueprint 类声明的属性，`focused_defaults` 报告 `native_default_unknown`；对 Blueprint 声明但其 CDO 省略的属性，则报告 `declared_default_omitted`，且不会生成取值
 - 单个超大资产的内存：tagged 数据达到数百 MB 的包（Chaos 缓存、长动画序列）会解码成数倍于其大小的值树。项目扫描同一时间最多只在内存中保留两个这样的包，但对这类资产执行 `cc-uax asset --view full`（尤其是加 `--max-output-bytes` 时）可能需要数 GB 内存
 
 编译后的 Blueprint 字节码已经不在这个清单里：`UStruct`、`UFunction` 和 `UClass` 按结构化字段解码，Kismet 指令流也会反汇编，因此 Blueprint 的函数、变量以及编译代码触及的目标都是可报告的证据。linker 表仍然装不下的，是以字符串形式填进图 pin 的资源路径，`reference_evidence` 会按资产逐个度量这部分残差，而不是留一句没有边界的免责声明。
