@@ -1186,6 +1186,7 @@ fn decoded_export(index: i32, name: &str, pins: Option<Vec<Pin>>) -> DecodedExpo
         property_block_closed: true,
         property_block_end: None,
         pins_failed: false,
+        sparse_class_data_failed: false,
         pins_incomplete: false,
         decoded_spans: Vec::new(),
         decoded_gaps: Vec::new(),

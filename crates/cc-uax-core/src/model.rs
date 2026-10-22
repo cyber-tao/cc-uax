@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 16 for the `not_serialized` sparse class data storage state,
+/// decoded external sparse structs and the sparse-failure tail reason.
 /// Bumped to 15 for ordered bytecode operations, saved CDO sparse data,
 /// redirector destinations and the derived Blueprint semantic view.
 /// Bumped to 14 when a struct Unreal serializes natively that has no decoder here
@@ -34,7 +36,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 15;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 16;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.
@@ -987,6 +989,10 @@ pub enum SparseClassDataStorage {
     Absent,
     Empty,
     Serialized,
+    /// A valid struct pointer with no payload after it: the editor-only
+    /// `bIsSparseClassDataSerializable` flag was unset when the class was saved,
+    /// so UE wrote the pointer and skipped the struct's tagged block.
+    NotSerialized,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1338,7 +1344,6 @@ impl CapabilityKind {
             self,
             Self::BlueprintBytecode
                 | Self::BlueprintBytecodeOperations
-                | Self::BlueprintSparseClassData
                 | Self::NiagaraCompiled
                 | Self::RigVmBytecode
                 | Self::RigHierarchy

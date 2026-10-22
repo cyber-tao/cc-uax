@@ -38,6 +38,9 @@ pub(super) fn tail_reason(export: &DecodedExport) -> &'static str {
     if !export.property_block_closed {
         return "bytes follow a tagged-property block that did not close cleanly, so they cannot be attributed";
     }
+    if export.sparse_class_data_failed {
+        return "saved CDO sparse class data written after the tagged properties (UBlueprintGeneratedClass::SerializeDefaultObject) could not be decoded";
+    }
     if is_script_bytecode_class(&export.identity.class) {
         // `UStruct::Serialize`, including the compiled script, is decoded; what
         // can be left is the concrete class's own block, which for a generated

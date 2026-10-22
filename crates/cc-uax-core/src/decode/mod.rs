@@ -132,6 +132,9 @@ pub(crate) struct DecodedExport {
     /// The pin decoder ran on a graph node and could not decode its region. The
     /// bytes are then unattributed even though the property block closed.
     pub(crate) pins_failed: bool,
+    /// The CDO's saved sparse-class region was attempted and rejected, so its
+    /// bytes stay a post-property tail.
+    pub(crate) sparse_class_data_failed: bool,
     /// The node's pins came from separate pin objects and at least one of them
     /// could not be built, so the pin list is a subset of what the node has.
     pub(crate) pins_incomplete: bool,
@@ -483,6 +486,7 @@ impl Package {
             property_block_closed: false,
             property_block_end: None,
             pins_failed: false,
+            sparse_class_data_failed: false,
             pins_incomplete: false,
             decoded_spans: Vec::new(),
             decoded_gaps: Vec::new(),
@@ -666,14 +670,17 @@ impl Package {
                     export.claim_span(start, sparse.end);
                     export.sparse_class_data = Some(sparse);
                 }
-                Err(error) => diagnostics.push(
-                    Diagnostic::warning(
-                        DiagnosticCode::SparseClassDataUndecoded,
-                        format!("{export_path}/sparse_class_data"),
-                        format!("saved CDO sparse-class payload remains opaque: {error:#}"),
-                    )
-                    .with_offset(start),
-                ),
+                Err(error) => {
+                    export.sparse_class_data_failed = true;
+                    diagnostics.push(
+                        Diagnostic::warning(
+                            DiagnosticCode::SparseClassDataUndecoded,
+                            format!("{export_path}/sparse_class_data"),
+                            format!("saved CDO sparse-class payload remains opaque: {error:#}"),
+                        )
+                        .with_offset(start),
+                    );
+                }
             }
         }
 

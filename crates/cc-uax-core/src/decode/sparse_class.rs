@@ -4,6 +4,7 @@ use crate::object::ObjectExport;
 use crate::package::Package;
 use crate::property::{
     ParseCtx, PropertyEntry, PropertyParseStatus, parse_reflected_struct_properties_report,
+    parse_struct_properties_report,
 };
 use crate::reader::Reader;
 use crate::structured_value::Value;
@@ -108,7 +109,10 @@ pub(super) fn decode_sparse_class_data(
         });
     }
     if struct_index < 0 {
-        bail!("sparse struct declaration is external; its saved fields are unavailable");
+        let mut sparse =
+            decode_imported_sparse_struct(reader, end, package, ctx, path, struct_index, start)?;
+        sparse.handlers = input_handlers(&sparse.properties, class_index, reflection);
+        return Ok(sparse);
     }
     let struct_export = package
         .exports
@@ -124,6 +128,9 @@ pub(super) fn decode_sparse_class_data(
         bail!("sparse struct is not declared by this CDO's saved class");
     }
     let struct_name = package.resolve_full_name(struct_index);
+    if reader.pos() == end {
+        return Ok(not_serialized(struct_index, Some(struct_name), start, end));
+    }
     let declarations = reflection
         .class_handle(struct_index)
         .ok_or_else(|| anyhow::anyhow!("sparse struct ChildProperties were not decoded"))?;
@@ -179,6 +186,86 @@ pub(super) fn decode_sparse_class_data(
         end,
         properties: parsed.entries,
         handlers,
+    })
+}
+
+/// UBlueprintGeneratedClass::SerializeDefaultObject (BlueprintGeneratedClass.cpp)
+/// always writes the struct pointer but writes the tagged payload only inside
+/// `#if WITH_EDITORONLY_DATA if (bIsSparseClassDataSerializable || cooked)`. A
+/// tagged block is never shorter than its None terminator, so zero bytes after a
+/// valid pointer can only be that "payload not serialized" branch: the exact
+/// window decides, not the class's bIsSparseClassDataSerializable.
+fn not_serialized(
+    struct_index: i32,
+    struct_name: Option<String>,
+    start: u64,
+    end: u64,
+) -> DecodedSparseClassData {
+    DecodedSparseClassData {
+        struct_index,
+        struct_name,
+        storage: SparseClassDataStorage::NotSerialized,
+        start,
+        end,
+        properties: Vec::new(),
+        handlers: Vec::new(),
+    }
+}
+
+/// An imported (native) sparse struct has no local declarations, so its tagged
+/// block is read without them and held to the same exact-window acceptance.
+fn decode_imported_sparse_struct(
+    reader: &mut Reader,
+    end: u64,
+    package: &Package,
+    ctx: &ParseCtx,
+    path: &str,
+    struct_index: i32,
+    start: u64,
+) -> Result<DecodedSparseClassData> {
+    let import = struct_index
+        .checked_neg()
+        .and_then(|value| value.checked_sub(1))
+        .and_then(|value| usize::try_from(value).ok())
+        .and_then(|index| package.imports.get(index))
+        .ok_or_else(|| {
+            anyhow::anyhow!("sparse struct index {struct_index} is outside the import table")
+        })?;
+    if package.names.resolve_raw(import.class_name) != "ScriptStruct" {
+        bail!("sparse struct reference does not identify a ScriptStruct import");
+    }
+    let struct_name = package.resolve_full_name(struct_index);
+    if reader.pos() == end {
+        return Ok(not_serialized(struct_index, Some(struct_name), start, end));
+    }
+    let sink_length = ctx.nested_diagnostics.borrow().len();
+    let parsed = parse_struct_properties_report(reader, ctx, end, path, &struct_name);
+    ctx.nested_diagnostics.borrow_mut().truncate(sink_length);
+    if !matches!(
+        parsed.status,
+        PropertyParseStatus::Complete | PropertyParseStatus::Empty
+    ) || parsed.decoded_end != Some(end)
+        || reader.pos() != end
+        || !parsed.diagnostics.is_empty()
+        || parsed
+            .entries
+            .iter()
+            .any(|property| contains_opaque(&property.value))
+    {
+        bail!("sparse tagged block did not decode completely within its exact export window");
+    }
+    Ok(DecodedSparseClassData {
+        struct_index,
+        struct_name: Some(struct_name),
+        storage: if parsed.entries.is_empty() {
+            SparseClassDataStorage::Empty
+        } else {
+            SparseClassDataStorage::Serialized
+        },
+        start,
+        end,
+        properties: parsed.entries,
+        handlers: Vec::new(),
     })
 }
 
@@ -266,6 +353,19 @@ mod tests {
     use crate::version::{FCoreObjectVersion, FFrameworkObjectVersion, ue5};
 
     fn fixture(pointer: i32, value: Option<i32>, extra: bool, version: i32) -> (Package, Vec<u8>) {
+        fixture_with(pointer, value, extra, version, true, None)
+    }
+
+    /// `write_payload` false leaves nothing after the pointer; `import_class`
+    /// adds a `/Script` struct import (index -6) whose class is that name.
+    fn fixture_with(
+        pointer: i32,
+        value: Option<i32>,
+        extra: bool,
+        version: i32,
+        write_payload: bool,
+        import_class: Option<&str>,
+    ) -> (Package, Vec<u8>) {
         let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 7));
         builder.package_flags = 0;
         builder.custom_versions = vec![
@@ -279,6 +379,26 @@ mod tests {
         let none = builder.name("None") as i32;
         let generated = builder.script_class("/Script/Engine", "BlueprintGeneratedClass");
         let script_struct = builder.script_class("/Script/CoreUObject", "ScriptStruct");
+        if let Some(import_class) = import_class {
+            let package_class = builder.name("Package");
+            let core = builder.name("/Script/CoreUObject");
+            let native_module = builder.name("/Script/Native");
+            let native_class = builder.name(import_class);
+            let native_struct = builder.name("NativeSparse");
+            builder.imports.push(ImportSpec {
+                class_package: core,
+                class_name: package_class,
+                outer_index: 0,
+                object_name: native_module,
+            });
+            let module_index = -(builder.imports.len() as i32);
+            builder.imports.push(ImportSpec {
+                class_package: core,
+                class_name: native_class,
+                outer_index: module_index,
+                object_name: native_struct,
+            });
+        }
         let int_type = builder.name("IntProperty") as i32;
         let scale = builder.name("Scale") as i32;
         let cdo_name = builder.name("Default__BP_Test_C");
@@ -293,7 +413,7 @@ mod tests {
         let mut cdo = tags();
         let property_end = cdo.len() as u64;
         push_i32(&mut cdo, pointer);
-        if pointer != 0 {
+        if pointer != 0 && write_payload {
             if let Some(value) = value {
                 push_raw_name(&mut cdo, scale);
                 push_raw_name(&mut cdo, int_type);
@@ -496,6 +616,117 @@ mod tests {
         );
         package.exports[0].object_flags = 0;
         assert!(!supports_sparse_cdo(&package, &package.exports[0]));
+    }
+
+    fn undecoded_diagnostic(diagnostic: &crate::model::AnalysisDiagnostic) -> bool {
+        diagnostic.code == crate::diagnostic::DiagnosticCode::SparseClassDataUndecoded.as_str()
+    }
+
+    #[test]
+    fn pointer_without_payload_is_complete_not_serialized_evidence() {
+        let (package, bytes) = fixture_with(
+            3,
+            None,
+            false,
+            FUE5MainStreamObjectVersion::SparseClassDataStructSerialization,
+            false,
+            None,
+        );
+        let report = package.decode(&bytes, &DecodeOptions::full());
+        let cdo = &report.exports[0];
+        let sparse = cdo.sparse_class_data.as_ref().unwrap();
+        assert_eq!(sparse.storage, SparseClassDataStorage::NotSerialized);
+        assert_eq!(sparse.struct_index, 3);
+        assert!(sparse.properties.is_empty());
+        assert!(sparse.handlers.is_empty());
+        assert!(cdo.post_property_tail.is_none());
+        assert_eq!(cdo.unclassified_bytes, 0);
+        assert!(!report.diagnostics.iter().any(|diagnostic| diagnostic.code
+            == crate::diagnostic::DiagnosticCode::SparseClassDataUndecoded));
+
+        let analysis =
+            crate::analysis::analyze_package(&package, &bytes, crate::model::AssetView::Full);
+        assert_eq!(analysis.status, crate::model::AnalysisStatus::Complete);
+        assert!(analysis.capabilities.iter().any(|capability| {
+            capability.kind == crate::model::CapabilityKind::BlueprintSparseClassData
+                && capability.status == crate::model::AnalysisStatus::Complete
+        }));
+    }
+
+    #[test]
+    fn imported_script_struct_is_decoded_without_local_declarations() {
+        let version = FUE5MainStreamObjectVersion::SparseClassDataStructSerialization;
+        let (package, bytes) =
+            fixture_with(-6, Some(37), false, version, true, Some("ScriptStruct"));
+        let report = package.decode(&bytes, &DecodeOptions::full());
+        let cdo = &report.exports[0];
+        let sparse = cdo.sparse_class_data.as_ref().expect("imported sparse");
+        assert_eq!(sparse.storage, SparseClassDataStorage::Serialized);
+        assert_eq!(sparse.struct_index, -6);
+        assert_eq!(
+            sparse.struct_name.as_deref(),
+            Some("/Script/Native.NativeSparse")
+        );
+        assert_eq!(sparse.properties[0].name, "Scale");
+        assert_eq!(sparse.properties[0].value, 37_i32);
+        assert!(cdo.post_property_tail.is_none());
+        assert_eq!(cdo.unclassified_bytes, 0);
+
+        let (package, bytes) = fixture_with(-6, None, false, version, false, Some("ScriptStruct"));
+        let report = package.decode(&bytes, &DecodeOptions::full());
+        let sparse = report.exports[0].sparse_class_data.as_ref().unwrap();
+        assert_eq!(sparse.storage, SparseClassDataStorage::NotSerialized);
+        assert!(report.exports[0].post_property_tail.is_none());
+    }
+
+    #[test]
+    fn imported_non_script_struct_stays_opaque() {
+        let version = FUE5MainStreamObjectVersion::SparseClassDataStructSerialization;
+        let (package, bytes) = fixture_with(-6, Some(37), false, version, true, Some("Class"));
+        let report = package.decode(&bytes, &DecodeOptions::full());
+        let cdo = &report.exports[0];
+        assert!(cdo.sparse_class_data.is_none());
+        assert!(cdo.post_property_tail.is_some());
+        assert_eq!(cdo.unclassified_bytes, 0);
+        assert!(report.diagnostics.iter().any(|diagnostic| diagnostic.code
+            == crate::diagnostic::DiagnosticCode::SparseClassDataUndecoded));
+    }
+
+    #[test]
+    fn missing_custom_version_attempts_no_sparse_decode() {
+        let (mut package, bytes) = fixture_with(0, None, false, 0, false, None);
+        package
+            .summary
+            .custom_versions
+            .retain(|version| version.key != FUE5MainStreamObjectVersion::GUID);
+        assert!(!has_sparse_struct_pointer(&package));
+        let analysis =
+            crate::analysis::analyze_package(&package, &bytes, crate::model::AssetView::Full);
+        assert!(analysis.exports[0].sparse_class_data.is_none());
+        assert!(!analysis.diagnostics.iter().any(undecoded_diagnostic));
+    }
+
+    #[test]
+    fn failed_sparse_decode_names_the_sparse_region_in_its_tail_reason() {
+        let (package, bytes) = fixture(
+            3,
+            Some(37),
+            true,
+            FUE5MainStreamObjectVersion::SparseClassDataStructSerialization,
+        );
+        let analysis =
+            crate::analysis::analyze_package(&package, &bytes, crate::model::AssetView::Full);
+        assert!(analysis.diagnostics.iter().any(undecoded_diagnostic));
+        let tail = analysis
+            .known_opaque
+            .iter()
+            .find(|opaque| opaque.path.ends_with("/post_property_tail"))
+            .expect("post-property tail");
+        assert!(
+            tail.reason.contains("saved CDO sparse class data"),
+            "{}",
+            tail.reason
+        );
     }
 
     #[test]

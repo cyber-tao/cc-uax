@@ -17,6 +17,9 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 26: cached summaries' sparse class data capability, coverage and opaque
+/// reasons change.
+///
 /// 25: summaries with nonfinite saved defaults are reparsed instead of cached as
 /// JSON null values.
 ///
@@ -90,7 +93,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 25;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 26;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,
