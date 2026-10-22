@@ -7,4 +7,5 @@ mod layout;
 mod model;
 mod mount;
 mod package_file;
+mod resolution;
 mod scanner;

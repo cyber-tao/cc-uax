@@ -1,4 +1,7 @@
 use super::common::*;
+use crate::model::{
+    ScriptBytecodeOperandValue, ScriptCodeOffsetRole, ScriptIntegerRole, ScriptPropertyReference,
+};
 use crate::name::NameMap;
 use crate::object::{ObjectImport, PackageIndex};
 use crate::package::Package;
@@ -87,6 +90,7 @@ fn editor_struct_ctx(package: &Package) -> ScriptStructContext<'_> {
 fn bytecode_ctx<'a>(package: &'a Package, file_version_ue5: i32) -> BytecodeContext<'a> {
     BytecodeContext {
         package,
+        capture_operations: false,
         file_version_ue5,
         release_object_version: FReleaseObjectVersion::FFieldPathOwnerSerialization,
         fortnite_main_version: -1,
@@ -917,4 +921,325 @@ fn release_ue4_latest(release: (u16, u16)) -> i32 {
         .position(|candidate| *candidate == release)
         .unwrap();
     ue4::LATEST_BY_RELEASE[position]
+}
+
+fn detailed_run(script: &[u8], package: &Package) -> crate::script::bytecode::BytecodeSummary {
+    let ctx = BytecodeContext {
+        capture_operations: true,
+        ..bytecode_ctx(package, ue5::AUTOMATIC_VERSION)
+    };
+    run_with(script, &ctx)
+}
+
+#[test]
+fn ordered_bytecode_distinguishes_three_saved_ubergraph_entrypoints() {
+    let package = package();
+    let streams: Vec<_> = [3713, 3483, 3232]
+        .into_iter()
+        .map(|entrypoint| {
+            let mut script = vec![
+                expr_token::EX_Tracepoint,
+                expr_token::EX_WireTracepoint,
+                expr_token::EX_Tracepoint,
+                expr_token::EX_LocalFinalFunction,
+            ];
+            push_i32(&mut script, -1);
+            script.push(EX_IntConst);
+            push_i32(&mut script, entrypoint);
+            script.extend([
+                EX_EndFunctionParms,
+                expr_token::EX_WireTracepoint,
+                EX_Return,
+                EX_Nothing,
+                EX_EndOfScript,
+            ]);
+            detailed_run(&script, &package)
+        })
+        .collect();
+    for stream in &streams {
+        assert_eq!(stream.opcodes, streams[0].opcodes);
+        assert_eq!(stream.references, streams[0].references);
+        assert_eq!(stream.expressions, 10);
+        assert_eq!(stream.icode, 22);
+    }
+    let constants: Vec<_> = streams
+        .iter()
+        .map(|stream| {
+            let operations = stream.operations.as_ref().unwrap();
+            let call = &operations[3];
+            assert_eq!(
+                (call.serialized_offset, call.vm_offset, call.depth),
+                (3, 3, 0)
+            );
+            assert_eq!((call.serialized_end_offset, call.vm_end_offset), (14, 18));
+            let constant = &operations[4];
+            assert_eq!(
+                (
+                    constant.serialized_offset,
+                    constant.vm_offset,
+                    constant.depth
+                ),
+                (8, 12, 1)
+            );
+            assert_eq!(
+                (
+                    constant.operands[0].serialized_offset,
+                    constant.operands[0].vm_offset
+                ),
+                (9, 13)
+            );
+            match &constant.operands[0].value {
+                ScriptBytecodeOperandValue::Integer {
+                    value,
+                    bits: 32,
+                    signed: true,
+                    role: ScriptIntegerRole::Constant,
+                } => value.clone(),
+                other => panic!("expected an exact entrypoint literal: {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(constants, ["3713", "3483", "3232"]);
+}
+
+#[test]
+fn ordered_bytecode_preserves_sequence_when_histograms_are_identical() {
+    let package = package();
+    let build = |values: [i32; 2]| {
+        let mut script = Vec::new();
+        for value in values {
+            script.push(EX_IntConst);
+            push_i32(&mut script, value);
+        }
+        script.push(EX_EndOfScript);
+        detailed_run(&script, &package)
+    };
+    let first = build([4, 9]);
+    let second = build([9, 4]);
+    assert_eq!(first.opcodes, second.opcodes);
+    assert_eq!(first.references, second.references);
+    assert_eq!(first.icode, second.icode);
+    assert_ne!(first.operations, second.operations);
+}
+
+#[test]
+fn ordered_bytecode_marks_branch_roles_without_inventing_dynamic_targets() {
+    let package = package();
+    let mut script = vec![expr_token::EX_Jump];
+    push_u32(&mut script, 5);
+    script.push(expr_token::EX_ComputedJump);
+    script.push(EX_LocalVariable);
+    push_field_path(&mut script, &[2]);
+    script.push(EX_EndOfScript);
+    let first = detailed_run(&script, &package);
+    let mut changed = script.clone();
+    changed[1..5].copy_from_slice(&6u32.to_le_bytes());
+    let second = detailed_run(&changed, &package);
+    assert_eq!(first.opcodes, second.opcodes);
+    assert_ne!(first.operations, second.operations);
+    let operations = first.operations.unwrap();
+    assert_eq!(
+        operations[0].operands[0].value,
+        ScriptBytecodeOperandValue::CodeOffset {
+            value: 5,
+            role: ScriptCodeOffsetRole::AbsoluteTarget,
+        }
+    );
+    assert_eq!(operations[1].opcode, "EX_ComputedJump");
+    assert!(operations[1].operands.is_empty());
+    assert_eq!(operations[2].depth, 1);
+    assert_eq!(
+        operations[2].operands[0].value,
+        ScriptBytecodeOperandValue::PropertyReference {
+            reference: ScriptPropertyReference::FieldPath {
+                path: vec!["Target".into()],
+                owner_index: Some(0),
+                owner: None
+            }
+        }
+    );
+}
+
+#[test]
+fn detailed_float_constants_preserve_nan_payloads_and_negative_zero() {
+    let package = package();
+    let mut script = vec![expr_token::EX_FloatConst];
+    push_u32(&mut script, 0x7fc0_1234);
+    script.push(expr_token::EX_DoubleConst);
+    script.extend_from_slice(&0x8000_0000_0000_0000u64.to_le_bytes());
+    script.push(EX_EndOfScript);
+    let operations = detailed_run(&script, &package).operations.unwrap();
+    assert_eq!(
+        operations[0].operands[0].value,
+        ScriptBytecodeOperandValue::Float {
+            bits: 32,
+            value: "NaN".into(),
+            raw_bits: "7fc01234".into(),
+        }
+    );
+    assert_eq!(
+        operations[1].operands[0].value,
+        ScriptBytecodeOperandValue::Float {
+            bits: 64,
+            value: "-0".into(),
+            raw_bits: "8000000000000000".into(),
+        }
+    );
+}
+
+#[test]
+fn detailed_capture_is_optional_and_does_not_change_summary_evidence() {
+    let package = package();
+    let mut script = vec![EX_ObjectConst];
+    push_i32(&mut script, -1);
+    script.push(EX_EndOfScript);
+    let summary = run(&script, &package, ue5::AUTOMATIC_VERSION);
+    let details = detailed_run(&script, &package);
+    assert!(summary.operations.is_none());
+    assert_eq!(summary.icode, details.icode);
+    assert_eq!(summary.expressions, details.expressions);
+    assert_eq!(summary.opcodes, details.opcodes);
+    assert_eq!(summary.references, details.references);
+    assert_eq!(details.operations.unwrap().len(), 2);
+}
+
+#[test]
+fn detailed_partial_operations_stop_at_unknown_and_truncated_payloads() {
+    let package = package();
+    let ctx = BytecodeContext {
+        capture_operations: true,
+        ..bytecode_ctx(&package, ue5::AUTOMATIC_VERSION)
+    };
+    let script = [EX_IntOne, 0x03, EX_ObjectConst, 0xff, 0xff, 0xff, 0xff];
+    let mut reader = Reader::new(&script);
+    let (summary, failure) = disassemble(&mut reader, script.len() as u64, &ctx);
+    assert!(failure.unwrap().contains("unknown script opcode 0x03"));
+    assert_eq!(reader.pos(), 2);
+    assert!(summary.references.is_empty());
+    let operations = summary.operations.unwrap();
+    assert_eq!(operations.len(), 2);
+    assert!(operations[0].complete);
+    assert!(!operations[1].complete);
+    assert_eq!(operations[1].opcode_value, 0x03);
+    let script = [EX_Return, EX_IntConst, 1, 2];
+    let mut reader = Reader::new(&script);
+    let (summary, failure) = disassemble(&mut reader, script.len() as u64, &ctx);
+    assert!(failure.is_some());
+    let operations = summary.operations.unwrap();
+    assert_eq!(operations.len(), 2);
+    assert!(operations.iter().all(|operation| !operation.complete));
+    assert_eq!(operations[1].depth, 1);
+    assert_eq!(operations[1].serialized_end_offset, 2);
+}
+
+#[test]
+fn detailed_ue4_operands_preserve_legacy_property_indices_and_name_widths() {
+    let package = package();
+    let mut script = vec![EX_LocalVariable];
+    push_i32(&mut script, -1);
+    script.push(EX_NameConst);
+    push_raw_name(&mut script, 2);
+    script.push(EX_EndOfScript);
+    let ctx = BytecodeContext {
+        capture_operations: true,
+        ..layout_ctx(
+            &package,
+            release_ue4_latest((4, 4)),
+            FCoreObjectVersion::FProperties - 1,
+        )
+    };
+    let operations = run_with(&script, &ctx).operations.unwrap();
+    assert_eq!(
+        (
+            operations[0].serialized_end_offset,
+            operations[0].vm_end_offset
+        ),
+        (5, 9)
+    );
+    assert_eq!(
+        operations[0].operands[0].value,
+        ScriptBytecodeOperandValue::PropertyReference {
+            reference: ScriptPropertyReference::LegacyObject {
+                package_index: -1,
+                target: Some("/Game/Fx/NS_Spark".into())
+            }
+        }
+    );
+    assert_eq!(
+        (
+            operations[1].serialized_end_offset,
+            operations[1].vm_end_offset
+        ),
+        (14, 18)
+    );
+    assert_eq!(
+        operations[1].operands[0].value,
+        ScriptBytecodeOperandValue::Name {
+            value: "Target".into()
+        }
+    );
+}
+
+#[test]
+fn detailed_string_constants_retain_raw_bytes_when_display_is_lossy() {
+    let package = package();
+    let mut script = vec![EX_StringConst, 0xff, 0, EX_UnicodeStringConst];
+    push_u16(&mut script, 0xd800);
+    push_u16(&mut script, 0);
+    script.push(EX_EndOfScript);
+    let operations = detailed_run(&script, &package).operations.unwrap();
+    assert!(matches!(&operations[0].operands[0].value,
+        ScriptBytecodeOperandValue::String { encoding: crate::model::ScriptStringEncoding::Ansi,
+            value, bytes_hex } if value == "\u{fffd}" && bytes_hex == "ff"));
+    assert!(matches!(&operations[1].operands[0].value,
+        ScriptBytecodeOperandValue::String { encoding: crate::model::ScriptStringEncoding::Utf16Le,
+            value, bytes_hex } if value == "\u{fffd}" && bytes_hex == "00d8"));
+    assert_eq!(
+        (
+            operations[1].serialized_offset,
+            operations[1].serialized_end_offset
+        ),
+        (3, 8)
+    );
+}
+
+#[test]
+fn detailed_offsets_are_relative_to_the_script_region_not_the_package() {
+    let package = package();
+    let mut data = vec![0xff, 0xff];
+    data.push(EX_LocalVariable);
+    push_i32(&mut data, 1);
+    push_raw_name(&mut data, 2);
+    push_i32(&mut data, -1);
+    data.push(EX_EndOfScript);
+    let ctx = BytecodeContext {
+        capture_operations: true,
+        ..bytecode_ctx(&package, ue5::AUTOMATIC_VERSION)
+    };
+    let mut reader = Reader::new(&data);
+    reader.seek(2).unwrap();
+    let (summary, failure) = disassemble(&mut reader, data.len() as u64, &ctx);
+    assert!(failure.is_none());
+    let operations = summary.operations.unwrap();
+    assert_eq!(
+        (operations[0].serialized_offset, operations[0].vm_offset),
+        (0, 0)
+    );
+    assert_eq!(
+        (
+            operations[0].serialized_end_offset,
+            operations[0].vm_end_offset
+        ),
+        (17, 9)
+    );
+    assert_eq!(
+        operations[0].operands[0].value,
+        ScriptBytecodeOperandValue::PropertyReference {
+            reference: ScriptPropertyReference::FieldPath {
+                path: vec!["Target".into()],
+                owner_index: Some(-1),
+                owner: Some("/Game/Fx/NS_Spark".into()),
+            }
+        }
+    );
 }

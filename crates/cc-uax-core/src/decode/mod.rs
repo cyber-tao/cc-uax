@@ -3,8 +3,10 @@ mod import_data;
 mod member;
 pub(crate) mod pins;
 mod properties;
+mod redirector;
 mod reflection;
 pub(crate) mod rigvm;
+mod sparse_class;
 mod uproperty;
 mod window;
 
@@ -54,6 +56,8 @@ pub(crate) struct DecodeOptions {
     pub(crate) exports: bool,
     pub(crate) pins: bool,
     pub(crate) properties: bool,
+    pub(crate) capture_bytecode_operations: bool,
+    pub(crate) blueprint_semantics: bool,
 }
 
 impl DecodeOptions {
@@ -62,6 +66,8 @@ impl DecodeOptions {
             exports: false,
             pins: false,
             properties: false,
+            capture_bytecode_operations: false,
+            blueprint_semantics: false,
         }
     }
 
@@ -70,6 +76,8 @@ impl DecodeOptions {
             exports: true,
             pins: true,
             properties: true,
+            capture_bytecode_operations: true,
+            blueprint_semantics: true,
         }
     }
 }
@@ -96,6 +104,8 @@ pub(crate) struct DecodedExport {
     pub(crate) post_property_tail: Option<ByteRangePreview>,
     pub(crate) object_guid: Option<String>,
     pub(crate) metadata: Option<Value>,
+    pub(crate) redirector_destination: Option<Value>,
+    pub(crate) sparse_class_data: Option<sparse_class::DecodedSparseClassData>,
     pub(crate) pins: Option<Vec<Pin>>,
     pub(crate) user_defined_pins: Option<Vec<UserDefinedPin>>,
     /// The `UProperty` block of a property export, in a package that stores
@@ -337,7 +347,8 @@ impl Package {
             nested_diagnostics: Default::default(),
             nesting_depth: Default::default(),
         };
-        let script_ctx = ScriptStructContext::new(self);
+        let mut script_ctx = ScriptStructContext::new(self);
+        script_ctx.capture_bytecode_operations = options.capture_bytecode_operations;
         let mut reader = Reader::new(data);
         let env = ExportDecodeEnv {
             options,
@@ -427,6 +438,8 @@ impl Package {
         } = *env;
         let pkg_index = (i as i32) + 1;
         let is_node = is_graph_node_class(class_full);
+        let is_sparse_cdo = sparse_class::supports_sparse_cdo(self, exp)
+            && sparse_class::has_sparse_struct_pointer(self);
         let is_rigvm_link = is_rigvm_link_class(class_full);
         // Before `EdGraphPinOptimized` a node's pins are separate objects: the
         // node's pin list and each pin object's properties are the evidence.
@@ -437,11 +450,13 @@ impl Package {
             && ((is_rigvm_model_object_class(class_full) && !is_rigvm_link)
                 || is_pcg_model_object_class(class_full)
                 || is_state_tree_model_object_class(class_full))
-            || deprecated_pin_object;
+            || deprecated_pin_object
+            || (options.blueprint_semantics && is_blueprint_semantic_class(class_full));
         // `account_export_tail` finds the `UStruct`/`UProperty` block where the tagged
         // block ends, so a view that captures no properties still has to walk it.
         let walks_block_for_tail = is_script_bytecode_class(class_full)
-            || (!script_ctx.has_child_properties() && is_uproperty_class(class_full));
+            || (!script_ctx.has_child_properties() && is_uproperty_class(class_full))
+            || is_sparse_cdo;
         let mut export = DecodedExport {
             identity: DecodedExportIdentity {
                 index: pkg_index,
@@ -457,6 +472,8 @@ impl Package {
             post_property_tail: None,
             object_guid: None,
             metadata: None,
+            redirector_destination: None,
+            sparse_class_data: None,
             pins: None,
             user_defined_pins: None,
             uproperty: None,
@@ -622,6 +639,44 @@ impl Package {
             });
         }
 
+        if let Some(window) = serial_window
+            && is_sparse_cdo
+            && let Some(reflection) = reflection
+            && matches!(
+                export.property_status,
+                Some(PropertyParseStatus::Complete | PropertyParseStatus::Empty)
+            )
+            && let Some(start) = export.property_block_end
+            && start <= window.serial_end
+            && (!window.has_declared_property_range || start == window.property_end)
+            && reader.seek(start).is_ok()
+        {
+            match reader.with_limit(window.serial_end, |reader| {
+                sparse_class::decode_sparse_class_data(
+                    reader,
+                    window.serial_end,
+                    self,
+                    exp.class_index.0,
+                    ctx,
+                    reflection,
+                    &format!("{export_path}/sparse_class_data/properties"),
+                )
+            }) {
+                Ok(sparse) => {
+                    export.claim_span(start, sparse.end);
+                    export.sparse_class_data = Some(sparse);
+                }
+                Err(error) => diagnostics.push(
+                    Diagnostic::warning(
+                        DiagnosticCode::SparseClassDataUndecoded,
+                        format!("{export_path}/sparse_class_data"),
+                        format!("saved CDO sparse-class payload remains opaque: {error:#}"),
+                    )
+                    .with_offset(start),
+                ),
+            }
+        }
+
         if let Some(window) = serial_window {
             reader.with_limit(window.serial_end, |reader| {
                 account_export_tail(
@@ -645,6 +700,20 @@ fn decodes_before_reflection(class_full: &str, has_property_objects: bool) -> bo
     is_reflected_class(class_full)
         || (has_property_objects
             && (is_uproperty_class(class_full) || is_function_class(class_full)))
+}
+
+fn is_blueprint_semantic_class(class: &str) -> bool {
+    class.starts_with("/Script/AnimGraph.")
+        || class.ends_with("Blueprint")
+        || matches!(
+            class.rsplit(['.', '/']).next().unwrap_or(class),
+            "K2Node_MacroInstance"
+                | "K2Node_Timeline"
+                | "TimelineTemplate"
+                | "CurveFloat"
+                | "CurveVector"
+                | "CurveLinearColor"
+        )
 }
 
 /// Registers every export byte that no decoder claimed as classified opaque so
@@ -693,7 +762,13 @@ fn account_export_tail(
     ) && (!window.has_declared_property_range
         || export.property_block_end == Some(window.property_end));
     export.property_block_closed = property_block_closed;
-    if export.object_guid.is_none()
+    let is_cdo = script_ctx
+        .package
+        .exports
+        .get((export.identity.index - 1).max(0) as usize)
+        .is_some_and(|raw| raw.object_flags & sparse_class::RF_CLASS_DEFAULT_OBJECT != 0);
+    if !is_cdo
+        && export.object_guid.is_none()
         && export.pins.is_none()
         && decoded_end < window.serial_end
         && property_block_closed
@@ -703,6 +778,30 @@ fn account_export_tail(
         let guid_end = reader.pos().clamp(decoded_end, window.serial_end);
         export.claim_span(decoded_end, guid_end);
         decoded_end = guid_end;
+    }
+    if property_block_closed
+        && redirector::is_object_redirector_class(class_full)
+        && reader.seek(decoded_end).is_ok()
+    {
+        match redirector::decode_redirector_destination(
+            reader,
+            script_ctx.package,
+            window.serial_end,
+        ) {
+            Ok(destination) => {
+                export.redirector_destination = Some(destination);
+                export.claim_span(decoded_end, reader.pos());
+                decoded_end = reader.pos();
+            }
+            Err(error) => diagnostics.push(
+                Diagnostic::warning(
+                    DiagnosticCode::RedirectorDestinationUndecoded,
+                    format!("{export_path}/redirector_destination"),
+                    format!("saved redirector destination remains opaque: {error:#}"),
+                )
+                .with_offset(decoded_end),
+            ),
+        }
     }
     // `UStruct::Serialize` resumes exactly here: everything before it belongs to
     // `UObject`, and the compiled script sits a few fixed fields further on.

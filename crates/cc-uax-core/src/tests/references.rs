@@ -36,6 +36,8 @@ fn export_with_property(name: &str, value: DecodedValue) -> AssetExport {
         }],
         source_files: None,
         metadata: None,
+        redirector_destination: None,
+        sparse_class_data: None,
         member: None,
         script: None,
     }
@@ -223,6 +225,38 @@ fn user_defined_pin_defaults_are_a_reference_source() {
     let evidence = build_reference_evidence("/Game/Self", &tables(&[], &[]), &[], &[graph]);
 
     assert_eq!(evidence.value_only_packages, vec!["/Game/Widgets/W_Popup"]);
+}
+
+#[test]
+fn sparse_properties_and_native_redirectors_contribute_decoded_reference_evidence() {
+    let mut sparse = export_with_property(
+        "Sequence",
+        DecodedValue::String("/Game/Anim/Idle.Idle".into()),
+    );
+    sparse.sparse_class_data = Some(SparseClassDataInfo {
+        struct_index: 1,
+        struct_name: Some("Constants".into()),
+        storage: SparseClassDataStorage::Serialized,
+        byte_range: SparseClassDataRange {
+            start: 0,
+            end: 4,
+            size: 4,
+        },
+        properties: std::mem::take(&mut sparse.properties),
+        handlers: Vec::new(),
+    });
+    let mut redirector = export_with_property("Unused", DecodedValue::Null);
+    redirector.properties.clear();
+    redirector.redirector_destination = Some(DecodedValue::String(
+        "/Game/Actors/NewActor.NewActor".into(),
+    ));
+    let evidence =
+        build_reference_evidence("/Game/Self", &tables(&[], &[]), &[sparse, redirector], &[]);
+    assert_eq!(
+        evidence.value_only_packages,
+        ["/Game/Actors/NewActor", "/Game/Anim/Idle"]
+    );
+    assert_eq!(evidence.sources.property_values, 2);
 }
 
 #[test]

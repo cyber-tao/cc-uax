@@ -25,6 +25,10 @@
 //! carries no version of its own, so [`BytecodeLayout`] is chosen from
 //! `FileVersionUE4` and, between two releases, confirmed by the declared sizes.
 
+use crate::model::{
+    ScriptBytecodeOperand, ScriptBytecodeOperandValue, ScriptBytecodeOperation,
+    ScriptCodeOffsetRole, ScriptIntegerRole, ScriptPropertyReference, ScriptStringEncoding,
+};
 use crate::package::Package;
 use crate::reader::{RAW_NAME_BYTES, Reader};
 use crate::script::expr_token::{
@@ -114,6 +118,65 @@ pub(crate) struct BytecodeSummary {
     pub(crate) icode: u64,
     pub(crate) opcodes: BTreeMap<&'static str, usize>,
     pub(crate) references: BTreeSet<(ScriptRefKind, String)>,
+    pub(crate) operations: Option<Vec<ScriptBytecodeOperation>>,
+    serialized_start: u64,
+    operation_stack: Vec<usize>,
+}
+
+impl BytecodeSummary {
+    fn begin_operation(
+        &mut self,
+        serialized: u64,
+        vm: u64,
+        depth: u32,
+        token: u8,
+    ) -> Option<usize> {
+        let operations = self.operations.as_mut()?;
+        let index = operations.len();
+        operations.push(ScriptBytecodeOperation {
+            serialized_offset: serialized - self.serialized_start,
+            vm_offset: vm,
+            serialized_end_offset: serialized - self.serialized_start,
+            vm_end_offset: vm,
+            depth,
+            opcode: opcode_name(token).to_owned(),
+            opcode_value: token,
+            complete: false,
+            operands: Vec::new(),
+        });
+        self.operation_stack.push(index);
+        Some(index)
+    }
+
+    fn finish_operation(&mut self, index: Option<usize>, serialized_end: u64, complete: bool) {
+        if let Some(index) = index {
+            self.operation_stack.pop();
+            let operation = &mut self.operations.as_mut().expect("capture enabled")[index];
+            operation.serialized_end_offset = serialized_end - self.serialized_start;
+            operation.vm_end_offset = self.icode;
+            operation.complete = complete;
+        }
+    }
+
+    fn operand(
+        &mut self,
+        serialized: u64,
+        vm: u64,
+        serialized_end: u64,
+        value: impl FnOnce() -> ScriptBytecodeOperandValue,
+    ) {
+        if let Some(&index) = self.operation_stack.last() {
+            self.operations.as_mut().expect("capture enabled")[index]
+                .operands
+                .push(ScriptBytecodeOperand {
+                    serialized_offset: serialized - self.serialized_start,
+                    vm_offset: vm,
+                    serialized_end_offset: serialized_end - self.serialized_start,
+                    vm_end_offset: self.icode,
+                    value: value(),
+                });
+        }
+    }
 }
 
 /// Which numbering of `EBlueprintTextLiteralType` (`Script.h`) the stream uses.
@@ -285,6 +348,7 @@ pub(crate) fn layout_candidates(
 
 pub(crate) struct BytecodeContext<'a> {
     pub(crate) package: &'a Package,
+    pub(crate) capture_operations: bool,
     pub(crate) file_version_ue5: i32,
     /// `FReleaseObjectVersion` and `FFortniteMainBranchObjectVersion`, which decide
     /// whether an `FFieldPath` carries its owner. Missing (`-1`) selects the
@@ -319,7 +383,11 @@ pub(crate) fn disassemble(
     end: u64,
     ctx: &BytecodeContext<'_>,
 ) -> (BytecodeSummary, Option<String>) {
-    let mut summary = BytecodeSummary::default();
+    let mut summary = BytecodeSummary {
+        operations: ctx.capture_operations.then(Vec::new),
+        serialized_start: reader.pos(),
+        ..BytecodeSummary::default()
+    };
     while reader.pos() < end {
         if let Err(error) = read_expr(reader, end, ctx, &mut summary, 0) {
             return (summary, Some(format!("{error:#}")));
@@ -350,8 +418,14 @@ fn read_expr(
     if depth > MAX_EXPR_DEPTH {
         bail!("script expression nesting exceeded {MAX_EXPR_DEPTH}");
     }
-    let token = xfer_u8(reader, end, ctx, summary)?;
-    let expr = read_expr_payload(token, reader, end, ctx, summary, depth)?;
+    let serialized = reader.pos();
+    let vm = summary.icode;
+    let token = reader.read_u8_within(end, "script opcode")?;
+    summary.icode += 1;
+    let operation = summary.begin_operation(serialized, vm, depth, token);
+    let result = read_expr_payload(token, reader, end, ctx, summary, depth);
+    summary.finish_operation(operation, reader.pos(), result.is_ok());
+    let expr = result?;
     // Counted only once the whole expression decoded, so a partial summary
     // describes what was read, not what was attempted.
     summary.expressions += 1;
@@ -373,7 +447,7 @@ fn read_expr_payload(
     match token {
         // XFER(uint8) for the conversion kind, then the value.
         EX_Cast => {
-            xfer_u8(reader, end, ctx, summary)?;
+            xfer_integer(reader, end, summary, 8, false, ScriptIntegerRole::CastKind)?;
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
         EX_ObjToInterfaceCast
@@ -407,8 +481,11 @@ fn read_expr_payload(
             xfer_property(reader, end, ctx, summary)?;
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
-        EX_Jump | EX_PushExecutionFlow | EX_SkipOffsetConst => {
-            xfer_code_skip(reader, end, ctx, summary)?;
+        EX_Jump | EX_PushExecutionFlow => {
+            xfer_code_skip(reader, end, summary, ScriptCodeOffsetRole::AbsoluteTarget)?;
+        }
+        EX_SkipOffsetConst => {
+            xfer_code_skip(reader, end, summary, ScriptCodeOffsetRole::OffsetConstant)?;
         }
         EX_ComputedJump
         | EX_InterfaceContext
@@ -428,7 +505,7 @@ fn read_expr_payload(
             xfer_property(reader, end, ctx, summary)?;
         }
         EX_NothingInt32 | EX_IntConst => {
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
+            xfer_integer(reader, end, summary, 32, true, ScriptIntegerRole::Constant)?;
         }
         // Zero-payload opcodes. EX_Breakpoint is rewritten to EX_Tracepoint on
         // load and carries nothing either way.
@@ -457,18 +534,36 @@ fn read_expr_payload(
         }
         EX_ClassContext | EX_Context | EX_Context_FailSilent => {
             read_expr(reader, end, ctx, summary, depth + 1)?;
-            xfer_code_skip(reader, end, ctx, summary)?;
+            xfer_code_skip(
+                reader,
+                end,
+                summary,
+                ScriptCodeOffsetRole::NullContextSkipSize,
+            )?;
             xfer_property(reader, end, ctx, summary)?;
             if ctx.layout.context_type_byte {
-                xfer_u8(reader, end, ctx, summary)?;
+                xfer_integer(
+                    reader,
+                    end,
+                    summary,
+                    8,
+                    false,
+                    ScriptIntegerRole::ContextType,
+                )?;
             }
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
-        EX_Int64Const | EX_UInt64Const | EX_DoubleConst => {
-            xfer_bytes(reader, end, ctx, summary, 8, 8)?;
+        EX_Int64Const => {
+            xfer_integer(reader, end, summary, 64, true, ScriptIntegerRole::Constant)?;
+        }
+        EX_UInt64Const => {
+            xfer_integer(reader, end, summary, 64, false, ScriptIntegerRole::Constant)?;
+        }
+        EX_DoubleConst => {
+            xfer_float(reader, end, summary, 64)?;
         }
         EX_FloatConst => {
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
+            xfer_float(reader, end, summary, 32)?;
         }
         EX_StringConst => {
             text = Some(xfer_ansi_string(reader, end, ctx, summary)?);
@@ -493,25 +588,42 @@ fn read_expr_payload(
         EX_NameConst => {
             xfer_name(reader, end, ctx, summary)?;
         }
-        EX_RotationConst => {
-            let width = if ctx.large_world_coordinates() { 8 } else { 4 };
-            xfer_bytes(reader, end, ctx, summary, width * 3, width * 3)?;
-        }
-        EX_VectorConst => {
-            let width = if ctx.large_world_coordinates() { 8 } else { 4 };
-            xfer_bytes(reader, end, ctx, summary, width * 3, width * 3)?;
+        EX_RotationConst | EX_VectorConst => {
+            let bits = if ctx.large_world_coordinates() {
+                64
+            } else {
+                32
+            };
+            for _ in 0..3 {
+                xfer_float(reader, end, summary, bits)?;
+            }
         }
         EX_Vector3fConst => {
-            xfer_bytes(reader, end, ctx, summary, 12, 12)?;
+            for _ in 0..3 {
+                xfer_float(reader, end, summary, 32)?;
+            }
         }
         EX_TransformConst => {
             // Rotation (4) + Translation (3) + Scale (3).
-            let width = if ctx.large_world_coordinates() { 8 } else { 4 };
-            xfer_bytes(reader, end, ctx, summary, width * 10, width * 10)?;
+            let bits = if ctx.large_world_coordinates() {
+                64
+            } else {
+                32
+            };
+            for _ in 0..10 {
+                xfer_float(reader, end, summary, bits)?;
+            }
         }
         EX_StructConst => {
             xfer_object(reader, end, ctx, summary, ScriptRefKind::Struct)?;
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                32,
+                true,
+                ScriptIntegerRole::StructSize,
+            )?;
             read_until(reader, end, ctx, summary, depth, EX_EndStructConst)?;
         }
         // Below `VER_UE4_CHANGE_SETARRAY_BYTECODE` the inner property stands in
@@ -526,44 +638,90 @@ fn read_expr_payload(
         }
         EX_SetSet => {
             read_expr(reader, end, ctx, summary, depth + 1)?;
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                32,
+                true,
+                ScriptIntegerRole::ElementCount,
+            )?;
             read_until(reader, end, ctx, summary, depth, EX_EndSet)?;
         }
         EX_SetMap => {
             read_expr(reader, end, ctx, summary, depth + 1)?;
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                32,
+                true,
+                ScriptIntegerRole::ElementCount,
+            )?;
             read_until(reader, end, ctx, summary, depth, EX_EndMap)?;
         }
         EX_ArrayConst => {
             xfer_property(reader, end, ctx, summary)?;
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                32,
+                true,
+                ScriptIntegerRole::ElementCount,
+            )?;
             read_until(reader, end, ctx, summary, depth, EX_EndArrayConst)?;
         }
         EX_SetConst => {
             xfer_property(reader, end, ctx, summary)?;
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                32,
+                true,
+                ScriptIntegerRole::ElementCount,
+            )?;
             read_until(reader, end, ctx, summary, depth, EX_EndSetConst)?;
         }
         EX_MapConst => {
             xfer_property(reader, end, ctx, summary)?;
             xfer_property(reader, end, ctx, summary)?;
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                32,
+                true,
+                ScriptIntegerRole::ElementCount,
+            )?;
             read_until(reader, end, ctx, summary, depth, EX_EndMapConst)?;
         }
         EX_BitFieldConst => {
             xfer_property(reader, end, ctx, summary)?;
-            xfer_u8(reader, end, ctx, summary)?;
+            xfer_integer(reader, end, summary, 8, false, ScriptIntegerRole::BitValue)?;
         }
         EX_ByteConst | EX_IntConstByte => {
-            xfer_u8(reader, end, ctx, summary)?;
+            xfer_integer(reader, end, summary, 8, false, ScriptIntegerRole::Constant)?;
         }
-        EX_JumpIfNot | EX_Skip => {
-            xfer_code_skip(reader, end, ctx, summary)?;
+        EX_JumpIfNot => {
+            xfer_code_skip(reader, end, summary, ScriptCodeOffsetRole::AbsoluteTarget)?;
+            read_expr(reader, end, ctx, summary, depth + 1)?;
+        }
+        EX_Skip => {
+            xfer_code_skip(reader, end, summary, ScriptCodeOffsetRole::RelativeSkipSize)?;
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
         EX_Assert => {
-            xfer_bytes(reader, end, ctx, summary, 2, 2)?;
-            xfer_u8(reader, end, ctx, summary)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                16,
+                false,
+                ScriptIntegerRole::LineNumber,
+            )?;
+            xfer_integer(reader, end, summary, 8, false, ScriptIntegerRole::DebugMode)?;
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
         EX_InstanceDelegate => {
@@ -581,24 +739,55 @@ fn read_expr_payload(
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
         EX_SwitchValue => {
-            let cases = read_u16_tracked(reader, end, ctx, summary)?;
-            xfer_code_skip(reader, end, ctx, summary)?;
+            let cases = xfer_integer(
+                reader,
+                end,
+                summary,
+                16,
+                false,
+                ScriptIntegerRole::CaseCount,
+            )?;
+            xfer_code_skip(
+                reader,
+                end,
+                summary,
+                ScriptCodeOffsetRole::AbsoluteSwitchEnd,
+            )?;
             read_expr(reader, end, ctx, summary, depth + 1)?;
             for _ in 0..cases {
                 read_expr(reader, end, ctx, summary, depth + 1)?;
-                xfer_code_skip(reader, end, ctx, summary)?;
+                xfer_code_skip(reader, end, summary, ScriptCodeOffsetRole::AbsoluteNextCase)?;
                 read_expr(reader, end, ctx, summary, depth + 1)?;
             }
             read_expr(reader, end, ctx, summary, depth + 1)?;
         }
         EX_AutoRtfmTransact => {
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
-            xfer_code_skip(reader, end, ctx, summary)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                32,
+                true,
+                ScriptIntegerRole::TransactionId,
+            )?;
+            xfer_code_skip(
+                reader,
+                end,
+                summary,
+                ScriptCodeOffsetRole::AbsoluteTransactionTarget,
+            )?;
             read_until(reader, end, ctx, summary, depth, EX_AutoRtfmStopTransact)?;
         }
         EX_AutoRtfmStopTransact => {
-            xfer_bytes(reader, end, ctx, summary, 4, 4)?;
-            xfer_u8(reader, end, ctx, summary)?;
+            xfer_integer(
+                reader,
+                end,
+                summary,
+                32,
+                true,
+                ScriptIntegerRole::TransactionId,
+            )?;
+            xfer_integer(reader, end, summary, 8, true, ScriptIntegerRole::StopMode)?;
         }
         // UE logs and carries on, but it cannot: an unknown opcode has an unknown
         // payload, so the rest of the stream is no longer addressable.
@@ -635,41 +824,73 @@ fn read_until(
     }
 }
 
-fn xfer_bytes(
+fn xfer_integer(
     reader: &mut Reader,
     end: u64,
-    _ctx: &BytecodeContext<'_>,
     summary: &mut BytecodeSummary,
-    disk: u64,
-    icode: u64,
+    bits: u8,
+    signed: bool,
+    role: ScriptIntegerRole,
+) -> Result<u64> {
+    let serialized = reader.pos();
+    let vm = summary.icode;
+    let raw = match bits {
+        8 => u64::from(reader.read_u8_within(end, "script integer")?),
+        16 => u64::from(reader.read_u16_within(end, "script integer")?),
+        32 => u64::from(reader.read_u32_within(end, "script integer")?),
+        64 => reader.read_u64_within(end, "script integer")?,
+        _ => unreachable!("script integers have a fixed supported width"),
+    };
+    summary.icode += u64::from(bits / 8);
+    summary.operand(serialized, vm, reader.pos(), || {
+        let value = if signed {
+            match bits {
+                8 => (raw as i8).to_string(),
+                16 => (raw as i16).to_string(),
+                32 => (raw as i32).to_string(),
+                64 => (raw as i64).to_string(),
+                _ => unreachable!(),
+            }
+        } else {
+            raw.to_string()
+        };
+        ScriptBytecodeOperandValue::Integer {
+            signed,
+            bits,
+            value,
+            role,
+        }
+    });
+    Ok(raw)
+}
+
+fn xfer_float(
+    reader: &mut Reader,
+    end: u64,
+    summary: &mut BytecodeSummary,
+    bits: u8,
 ) -> Result<()> {
-    reader.ensure_within(end, disk, "script expression payload")?;
-    reader.skip(disk)?;
-    summary.icode += icode;
+    let serialized = reader.pos();
+    let vm = summary.icode;
+    let raw = match bits {
+        32 => u64::from(reader.read_u32_within(end, "script float")?),
+        64 => reader.read_u64_within(end, "script double")?,
+        _ => unreachable!("script floating-point values are f32 or f64"),
+    };
+    summary.icode += u64::from(bits / 8);
+    summary.operand(serialized, vm, reader.pos(), || {
+        let (value, raw_bits) = if bits == 32 {
+            (f32::from_bits(raw as u32).to_string(), format!("{raw:08x}"))
+        } else {
+            (f64::from_bits(raw).to_string(), format!("{raw:016x}"))
+        };
+        ScriptBytecodeOperandValue::Float {
+            bits,
+            value,
+            raw_bits,
+        }
+    });
     Ok(())
-}
-
-fn xfer_u8(
-    reader: &mut Reader,
-    end: u64,
-    _ctx: &BytecodeContext<'_>,
-    summary: &mut BytecodeSummary,
-) -> Result<u8> {
-    let value = reader.read_u8_within(end, "script opcode")?;
-    summary.icode += 1;
-    Ok(value)
-}
-
-fn read_u16_tracked(
-    reader: &mut Reader,
-    end: u64,
-    _ctx: &BytecodeContext<'_>,
-    summary: &mut BytecodeSummary,
-) -> Result<u16> {
-    reader.ensure_within(end, 2, "script uint16")?;
-    let value = reader.read_u16()?;
-    summary.icode += 2;
-    Ok(value)
 }
 
 /// `XFER(CodeSkipSizeType)`. `SCRIPT_LIMIT_BYTECODE_TO_64KB` is 0 in every
@@ -677,10 +898,17 @@ fn read_u16_tracked(
 fn xfer_code_skip(
     reader: &mut Reader,
     end: u64,
-    ctx: &BytecodeContext<'_>,
     summary: &mut BytecodeSummary,
+    role: ScriptCodeOffsetRole,
 ) -> Result<()> {
-    xfer_bytes(reader, end, ctx, summary, 4, 4)
+    let serialized = reader.pos();
+    let vm = summary.icode;
+    let value = reader.read_u32_within(end, "script code offset")?;
+    summary.icode += 4;
+    summary.operand(serialized, vm, reader.pos(), || {
+        ScriptBytecodeOperandValue::CodeOffset { value, role }
+    });
+    Ok(())
 }
 
 /// `XFERNAME`: an 8-byte linker `FName` on disk standing in for a 12-byte
@@ -691,10 +919,18 @@ fn xfer_name(
     ctx: &BytecodeContext<'_>,
     summary: &mut BytecodeSummary,
 ) -> Result<String> {
+    let serialized = reader.pos();
+    let vm = summary.icode;
     reader.ensure_within(end, RAW_NAME_BYTES, "script name")?;
     let raw = reader.read_raw_name()?;
     summary.icode += ctx.layout.name_icode_bytes;
-    Ok(ctx.package.names.resolve_raw(raw))
+    let value = ctx.package.names.resolve_raw(raw);
+    summary.operand(serialized, vm, reader.pos(), || {
+        ScriptBytecodeOperandValue::Name {
+            value: value.clone(),
+        }
+    });
+    Ok(value)
 }
 
 /// `XFERPTR`/`XFERTOBJPTR` for a `UObject`-derived pointer: an `FPackageIndex`.
@@ -705,13 +941,21 @@ fn xfer_object(
     summary: &mut BytecodeSummary,
     kind: ScriptRefKind,
 ) -> Result<()> {
+    let serialized = reader.pos();
+    let vm = summary.icode;
     reader.ensure_within(end, PACKAGE_INDEX_BYTES, "script object reference")?;
     let index = reader.read_i32()?;
     summary.icode += SCRIPT_POINTER_ICODE_BYTES;
-    if index != 0 {
-        summary
-            .references
-            .insert((kind, ctx.package.resolve_full_name(index)));
+    let target = (index != 0).then(|| ctx.package.resolve_full_name(index));
+    summary.operand(serialized, vm, reader.pos(), || {
+        ScriptBytecodeOperandValue::ObjectReference {
+            reference_kind: kind.as_str().to_owned(),
+            package_index: index,
+            target: target.clone(),
+        }
+    });
+    if let Some(target) = target {
+        summary.references.insert((kind, target));
     }
     Ok(())
 }
@@ -726,9 +970,19 @@ fn xfer_property(
     match ctx.layout.property_pointer {
         PropertyPointer::FieldPath => xfer_field_path(reader, end, ctx, summary),
         PropertyPointer::Object => {
+            let serialized = reader.pos();
+            let vm = summary.icode;
             reader.ensure_within(end, PACKAGE_INDEX_BYTES, "script property pointer")?;
-            reader.read_i32()?;
+            let index = reader.read_i32()?;
             summary.icode += SCRIPT_POINTER_ICODE_BYTES;
+            summary.operand(serialized, vm, reader.pos(), || {
+                ScriptBytecodeOperandValue::PropertyReference {
+                    reference: ScriptPropertyReference::LegacyObject {
+                        package_index: index,
+                        target: (index != 0).then(|| ctx.package.resolve_full_name(index)),
+                    },
+                }
+            });
             Ok(())
         }
     }
@@ -744,6 +998,8 @@ fn xfer_field_path(
     ctx: &BytecodeContext<'_>,
     summary: &mut BytecodeSummary,
 ) -> Result<()> {
+    let serialized = reader.pos();
+    let vm = summary.icode;
     let count = reader.read_i32_within(end, "script field path length")?;
     if count < 0 {
         bail!("script field path length out of range: {count}");
@@ -754,14 +1010,31 @@ fn xfer_field_path(
         names.saturating_mul(RAW_NAME_BYTES),
         "script field path",
     )?;
+    let mut path = ctx.capture_operations.then(Vec::new);
     for _ in 0..names {
-        reader.read_raw_name()?;
+        let name = reader.read_raw_name()?;
+        if let Some(path) = &mut path {
+            path.push(ctx.package.names.resolve_raw(name));
+        }
     }
-    if ctx.field_path_has_owner() {
+    let owner_index = if ctx.field_path_has_owner() {
         reader.ensure_within(end, PACKAGE_INDEX_BYTES, "script field path owner")?;
-        reader.read_i32()?;
-    }
+        Some(reader.read_i32()?)
+    } else {
+        None
+    };
     summary.icode += SCRIPT_POINTER_ICODE_BYTES;
+    summary.operand(serialized, vm, reader.pos(), || {
+        ScriptBytecodeOperandValue::PropertyReference {
+            reference: ScriptPropertyReference::FieldPath {
+                path: path.unwrap_or_default(),
+                owner_index,
+                owner: owner_index
+                    .filter(|&index| index != 0)
+                    .map(|index| ctx.package.resolve_full_name(index)),
+            },
+        }
+    });
     Ok(())
 }
 
@@ -772,6 +1045,8 @@ fn xfer_ansi_string(
     _ctx: &BytecodeContext<'_>,
     summary: &mut BytecodeSummary,
 ) -> Result<String> {
+    let serialized = reader.pos();
+    let vm = summary.icode;
     let mut bytes = Vec::new();
     loop {
         let byte = reader.read_u8_within(end, "script string constant")?;
@@ -781,7 +1056,15 @@ fn xfer_ansi_string(
         }
         bytes.push(byte);
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let value = String::from_utf8_lossy(&bytes).into_owned();
+    summary.operand(serialized, vm, reader.pos(), || {
+        ScriptBytecodeOperandValue::String {
+            encoding: ScriptStringEncoding::Ansi,
+            value: value.clone(),
+            bytes_hex: hex_bytes(bytes.iter().copied()),
+        }
+    });
+    Ok(value)
 }
 
 /// `XFERUNICODESTRING`: UTF-16 code units up to and including the terminator.
@@ -791,6 +1074,8 @@ fn xfer_utf16_string(
     _ctx: &BytecodeContext<'_>,
     summary: &mut BytecodeSummary,
 ) -> Result<String> {
+    let serialized = reader.pos();
+    let vm = summary.icode;
     let mut units = Vec::new();
     loop {
         reader.ensure_within(end, 2, "script unicode string constant")?;
@@ -801,7 +1086,25 @@ fn xfer_utf16_string(
         }
         units.push(unit);
     }
-    Ok(String::from_utf16_lossy(&units))
+    let value = String::from_utf16_lossy(&units);
+    summary.operand(serialized, vm, reader.pos(), || {
+        ScriptBytecodeOperandValue::String {
+            encoding: ScriptStringEncoding::Utf16Le,
+            value: value.clone(),
+            bytes_hex: hex_bytes(units.iter().flat_map(|unit| unit.to_le_bytes())),
+        }
+    });
+    Ok(value)
+}
+
+fn hex_bytes(bytes: impl Iterator<Item = u8>) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut result = String::new();
+    for byte in bytes {
+        result.push(char::from(HEX[usize::from(byte >> 4)]));
+        result.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    result
 }
 
 /// `XFERTEXT`: a literal-kind byte selecting how many sub-expressions follow.
@@ -820,7 +1123,14 @@ fn xfer_text(
         }
         return Ok(());
     }
-    let literal = xfer_u8(reader, end, ctx, summary)?;
+    let literal = xfer_integer(
+        reader,
+        end,
+        summary,
+        8,
+        false,
+        ScriptIntegerRole::TextLiteralKind,
+    )? as u8;
     let Some(literal) = ctx.text_literals.literal(literal) else {
         bail!(
             "unknown EBlueprintTextLiteralType {literal} for {:?}",

@@ -1175,6 +1175,8 @@ fn decoded_export(index: i32, name: &str, pins: Option<Vec<Pin>>) -> DecodedExpo
         post_property_tail: None,
         object_guid: None,
         metadata: None,
+        redirector_destination: None,
+        sparse_class_data: None,
         pins,
         user_defined_pins: None,
         uproperty: None,

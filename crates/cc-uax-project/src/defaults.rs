@@ -1,0 +1,311 @@
+use crate::resolution::{ReferenceResolver, qualify_object};
+use crate::{ProjectIndex, RedirectStep, ReferenceResolutionStatus};
+use cc_uax_core::{DecodedValue, PropertyDecodeStatus, package_path_from_object_path};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultValueSource {
+    ExplicitSerialized,
+    InheritedParentCdo,
+    NativeDefaultUnknown,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultUnresolvedReason {
+    NativeClassDefaultsUnavailable,
+    ClassUnavailable,
+    ClassDefaultObjectUnavailable,
+    IncompleteSavedProperties,
+    InheritanceCycle,
+    NoParentClass,
+    AmbiguousSavedProperty,
+    SavedValueOpaque,
+    InvalidArrayIndex,
+    ArchetypeIsNotParentCdo,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DefaultValueResolution {
+    pub class: String,
+    pub property: String,
+    pub array_index: i32,
+    pub source: DefaultValueSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<DecodedValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_object: Option<String>,
+    pub inheritance_chain: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redirect_chain: Vec<RedirectStep>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unresolved_reason: Option<DefaultUnresolvedReason>,
+}
+
+impl ProjectIndex {
+    /// Resolves fields named by saved Blueprint declarations and CDO overrides,
+    /// including declarations inherited from indexed Blueprint parents.
+    pub fn resolve_class_default_fields(
+        &self,
+        classes: &[String],
+    ) -> BTreeMap<String, Vec<DefaultValueResolution>> {
+        if classes.is_empty() {
+            return BTreeMap::new();
+        }
+        let resolver = ReferenceResolver::new(&self.assets, &self.mounts, &self.failures);
+        classes
+            .iter()
+            .map(|class| {
+                let mut fields = BTreeSet::new();
+                let mut current = class.clone();
+                let mut visited = BTreeSet::new();
+                while visited.insert(current.to_ascii_lowercase()) {
+                    let Some(package) = package_path_from_object_path(&current) else {
+                        break;
+                    };
+                    let resolution = resolver.resolve(&package, &current);
+                    if resolution.status != ReferenceResolutionStatus::Resolved {
+                        break;
+                    }
+                    let resolved = resolution.resolved_target.expect("resolved class target");
+                    let Some(package) = package_path_from_object_path(&resolved) else {
+                        break;
+                    };
+                    let Some(asset) = self.asset(&package) else {
+                        break;
+                    };
+                    let Some(defaults) = asset.analysis.resolution.classes.iter().find(|d| {
+                        qualify_object(&asset.package_path, &d.class)
+                            .eq_ignore_ascii_case(&resolved)
+                    }) else {
+                        break;
+                    };
+                    for declaration in &defaults.declared_properties {
+                        for array_index in 0..declaration.array_dim.max(1) {
+                            fields.insert((declaration.name.clone(), array_index));
+                        }
+                    }
+                    fields.extend(
+                        defaults
+                            .saved_properties
+                            .iter()
+                            .map(|p| (p.name.clone(), p.array_index)),
+                    );
+                    let Some(parent) = &defaults.parent_class else {
+                        break;
+                    };
+                    current = qualify_object(&asset.package_path, parent);
+                }
+                let values = fields
+                    .iter()
+                    .map(|(property, index)| {
+                        self.resolve_default_using(class, property, *index, &resolver)
+                    })
+                    .collect();
+                (class.clone(), values)
+            })
+            .collect()
+    }
+
+    pub fn resolve_class_defaults(
+        &self,
+        queries: &BTreeMap<String, Vec<(String, i32)>>,
+    ) -> BTreeMap<String, Vec<DefaultValueResolution>> {
+        if queries.is_empty() {
+            return BTreeMap::new();
+        }
+        let resolver = ReferenceResolver::new(&self.assets, &self.mounts, &self.failures);
+        queries
+            .iter()
+            .map(|(class, properties)| {
+                let values = properties
+                    .iter()
+                    .map(|(property, index)| {
+                        self.resolve_default_using(class, property, *index, &resolver)
+                    })
+                    .collect();
+                (class.clone(), values)
+            })
+            .collect()
+    }
+
+    pub fn resolve_default(
+        &self,
+        class: &str,
+        property: &str,
+        array_index: i32,
+    ) -> DefaultValueResolution {
+        let resolver = ReferenceResolver::new(&self.assets, &self.mounts, &self.failures);
+        self.resolve_default_using(class, property, array_index, &resolver)
+    }
+
+    pub fn resolve_defaults(
+        &self,
+        class: &str,
+        properties: &[(String, i32)],
+    ) -> Vec<DefaultValueResolution> {
+        if properties.is_empty() {
+            return Vec::new();
+        }
+        let resolver = ReferenceResolver::new(&self.assets, &self.mounts, &self.failures);
+        properties
+            .iter()
+            .map(|(property, index)| self.resolve_default_using(class, property, *index, &resolver))
+            .collect()
+    }
+
+    fn resolve_default_using(
+        &self,
+        class: &str,
+        property: &str,
+        array_index: i32,
+        resolver: &ReferenceResolver<'_>,
+    ) -> DefaultValueResolution {
+        let mut result = DefaultValueResolution {
+            class: class.to_owned(),
+            property: property.to_owned(),
+            array_index,
+            source: DefaultValueSource::Unresolved,
+            value: None,
+            source_class: None,
+            source_object: None,
+            inheritance_chain: Vec::new(),
+            redirect_chain: Vec::new(),
+            unresolved_reason: None,
+        };
+        if array_index < 0 {
+            result.unresolved_reason = Some(DefaultUnresolvedReason::InvalidArrayIndex);
+            return result;
+        }
+        let mut current = class.to_owned();
+        let mut visited = BTreeSet::new();
+        let mut expected_cdo: Option<String> = None;
+        loop {
+            if !visited.insert(current.to_ascii_lowercase()) {
+                result.unresolved_reason = Some(DefaultUnresolvedReason::InheritanceCycle);
+                return result;
+            }
+            result.inheritance_chain.push(current.clone());
+            if current
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("/Script/"))
+            {
+                result.source = DefaultValueSource::NativeDefaultUnknown;
+                result.source_class = Some(current);
+                result.unresolved_reason =
+                    Some(DefaultUnresolvedReason::NativeClassDefaultsUnavailable);
+                return result;
+            }
+            let Some(package) = package_path_from_object_path(&current) else {
+                result.unresolved_reason = Some(DefaultUnresolvedReason::ClassUnavailable);
+                return result;
+            };
+            let resolution = resolver.resolve(&package, &current);
+            result.redirect_chain.extend(resolution.redirect_chain);
+            if resolution.status != ReferenceResolutionStatus::Resolved {
+                result.unresolved_reason = Some(DefaultUnresolvedReason::ClassUnavailable);
+                return result;
+            }
+            let resolved_class = resolution.resolved_target.expect("resolved class target");
+            let package =
+                package_path_from_object_path(&resolved_class).expect("resolved class package");
+            let Some(asset) = self.asset(&package) else {
+                result.unresolved_reason = Some(DefaultUnresolvedReason::ClassUnavailable);
+                return result;
+            };
+            let Some(defaults) = asset.analysis.resolution.classes.iter().find(|defaults| {
+                qualify_object(&asset.package_path, &defaults.class)
+                    .eq_ignore_ascii_case(&resolved_class)
+            }) else {
+                result.unresolved_reason = Some(DefaultUnresolvedReason::ClassUnavailable);
+                return result;
+            };
+            let Some(cdo) = &defaults.default_object else {
+                result.unresolved_reason =
+                    Some(DefaultUnresolvedReason::ClassDefaultObjectUnavailable);
+                return result;
+            };
+            let cdo = qualify_object(&asset.package_path, cdo);
+            if let Some(expected) = expected_cdo.take() {
+                let expected = resolver.resolve(&asset.package_path, &expected);
+                result.redirect_chain.extend(expected.redirect_chain);
+                if expected.status != ReferenceResolutionStatus::Resolved
+                    || expected.resolved_target.as_deref() != Some(cdo.as_str())
+                {
+                    result.unresolved_reason =
+                        Some(DefaultUnresolvedReason::ArchetypeIsNotParentCdo);
+                    return result;
+                }
+            }
+            if !asset.analysis.resolution.objects.iter().any(|object| {
+                qualify_object(&asset.package_path, object).eq_ignore_ascii_case(&cdo)
+            }) {
+                result.unresolved_reason =
+                    Some(DefaultUnresolvedReason::ClassDefaultObjectUnavailable);
+                return result;
+            }
+            let mut values = defaults.saved_properties.iter().filter(|saved| {
+                saved.name.eq_ignore_ascii_case(property) && saved.array_index == array_index
+            });
+            if let Some(saved) = values.next() {
+                if values.next().is_some() {
+                    result.unresolved_reason =
+                        Some(DefaultUnresolvedReason::AmbiguousSavedProperty);
+                    return result;
+                }
+                result.source = if result.inheritance_chain.len() == 1 {
+                    DefaultValueSource::ExplicitSerialized
+                } else {
+                    DefaultValueSource::InheritedParentCdo
+                };
+                result.value = Some(saved.value.clone());
+                result.source_class = Some(resolved_class);
+                result.source_object = Some(cdo);
+                if contains_opaque(&saved.value) {
+                    result.unresolved_reason = Some(DefaultUnresolvedReason::SavedValueOpaque);
+                }
+                return result;
+            }
+            if !matches!(
+                defaults.property_status,
+                Some(PropertyDecodeStatus::Complete | PropertyDecodeStatus::Empty)
+            ) {
+                result.unresolved_reason = Some(DefaultUnresolvedReason::IncompleteSavedProperties);
+                return result;
+            }
+            if let Some(declaration) = defaults
+                .declared_properties
+                .iter()
+                .find(|declaration| declaration.name.eq_ignore_ascii_case(property))
+                && array_index >= declaration.array_dim
+            {
+                result.unresolved_reason = Some(DefaultUnresolvedReason::InvalidArrayIndex);
+                return result;
+            }
+            let Some(parent) = &defaults.parent_class else {
+                result.unresolved_reason = Some(DefaultUnresolvedReason::NoParentClass);
+                return result;
+            };
+            current = qualify_object(&asset.package_path, parent);
+            expected_cdo = defaults
+                .archetype
+                .as_ref()
+                .map(|object| qualify_object(&asset.package_path, object));
+        }
+    }
+}
+
+fn contains_opaque(value: &DecodedValue) -> bool {
+    value.is_opaque()
+        || value
+            .as_array()
+            .is_some_and(|values| values.iter().any(contains_opaque))
+        || value
+            .as_object()
+            .is_some_and(|values| values.values().any(contains_opaque))
+}

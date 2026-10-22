@@ -1,11 +1,14 @@
 mod analysis_summary;
 mod cache;
+mod defaults;
 mod entry_points;
 mod isolation;
 mod layout;
+mod macro_closure;
 mod model;
 mod mount;
 mod package_file;
+mod resolution;
 mod scanner;
 
 /// Shape version of the scanned index and its per-asset summaries.
@@ -13,6 +16,16 @@ mod scanner;
 /// Distinct from the CLI's report schema: this one also gates cache reuse, so any
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
+///
+/// 25: summaries with nonfinite saved defaults are reparsed instead of cached as
+/// JSON null values.
+///
+/// 24: resolution summaries omit verified local and native-module references;
+/// cached typed float values round-trip without changing their bits.
+///
+/// 23: cached summaries retain saved Blueprint CDO defaults, object identities,
+/// bounded reference-source examples and decoded redirector destinations.
+/// Saved sparse CDO payloads are decoded and change opaque/coverage accounting.
 ///
 /// 22: natively serialized structs without a decoder are reported as
 /// `native_serializer_undecoded` opaque values, so cached opaque groups, diagnostic
@@ -77,7 +90,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 22;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 25;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,
@@ -85,9 +98,11 @@ pub use analysis_summary::{
     ProjectCapabilityCount, ProjectReferenceEvidence, RigVmGraphSummary, StateTreeGraphSummary,
 };
 pub use cache::{CACHE_ROOT_ENV, CachePathError, CachePathPolicy};
+pub use defaults::{DefaultUnresolvedReason, DefaultValueResolution, DefaultValueSource};
 pub use entry_points::{ConfigReference, ProjectEntryPoints};
 pub use isolation::catch_decoder_panic;
 pub use layout::{PluginContentRoot, ProjectLayout, ProjectLayoutError};
+pub use macro_closure::{MacroClosure, resolve_macro_closure};
 pub use model::{
     Adjacency, AssetKind, AssetOwnership, AssetRecord, ExternalPackageKind, ProjectIndex,
     ProjectReachability, ProjectReachabilityRoot, RootResolution, ScanDiagnostic,
@@ -97,6 +112,11 @@ pub use mount::{
     MountSpec, MountTable, MountTableError, package_path_from_relative, strip_asset_extension,
 };
 pub use package_file::{PackageBytes, read_package_file};
+pub use resolution::{
+    AssetResolutionEvidence, DefaultPropertyDeclaration, DependencyResolution,
+    ObjectReferenceEvidence, ObjectReferenceResolution, RedirectStep, ReferenceResolutionStatus,
+    SerializedClassDefaults, SerializedRedirector,
+};
 pub use scanner::{ProjectScanError, ProjectScanner, ScanMode, ScanOptions};
 
 #[cfg(test)]

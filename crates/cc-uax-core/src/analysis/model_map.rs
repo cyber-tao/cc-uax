@@ -128,6 +128,44 @@ pub(super) fn export_to_model(
                 .collect()
         }),
         metadata: export.metadata.take(),
+        redirector_destination: export.redirector_destination.take(),
+        sparse_class_data: export
+            .sparse_class_data
+            .take()
+            .map(|sparse| SparseClassDataInfo {
+                struct_index: sparse.struct_index,
+                struct_name: sparse.struct_name,
+                storage: sparse.storage,
+                byte_range: SparseClassDataRange {
+                    start: sparse.start,
+                    end: sparse.end,
+                    size: sparse.end.saturating_sub(sparse.start),
+                },
+                properties: sparse
+                    .properties
+                    .into_iter()
+                    .map(property_to_model)
+                    .collect(),
+                handlers: sparse
+                    .handlers
+                    .into_iter()
+                    .map(|handler| AnimationInputHandler {
+                        node_property: handler.node_property,
+                        handler_struct: handler.handler_struct,
+                        bound_function: handler.bound_function,
+                        function_target: handler.function_target,
+                        copy_records: handler
+                            .copy_records
+                            .into_iter()
+                            .map(|copy| AnimationInputCopyRecord {
+                                copy_index: copy.copy_index,
+                                post_copy_operation: copy.post_copy_operation,
+                                only_update_when_active: copy.only_update_when_active,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            }),
         member: export.member.as_ref().map(|member| MemberReference {
             name: member.name.clone(),
             parent: member.parent.clone(),
@@ -191,6 +229,7 @@ fn script_struct_to_model(script: &DecodedScriptStruct) -> ScriptStructInfo {
                             .collect()
                     })
                     .unwrap_or_default(),
+                operations: summary.and_then(|summary| summary.operations.clone()),
             }
         }),
     }

@@ -414,6 +414,8 @@ mod tests {
             properties,
             source_files: None,
             metadata: None,
+            redirector_destination: None,
+            sparse_class_data: None,
             member: None,
             script: None,
         }

@@ -629,6 +629,8 @@ mod tests {
             post_property_tail: None,
             object_guid: None,
             metadata: None,
+            redirector_destination: None,
+            sparse_class_data: None,
             pins: None,
             user_defined_pins: None,
             uproperty: None,

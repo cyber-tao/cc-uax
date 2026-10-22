@@ -34,11 +34,11 @@ pub(crate) fn is_script_bytecode_class(class: &str) -> bool {
     };
     matches!(
         simple,
-        "Function" | "DelegateFunction" | "SparseDelegateFunction" | "Class"
+        "Function" | "DelegateFunction" | "SparseDelegateFunction" | "Class" | "ScriptStruct"
     ) || simple.ends_with("GeneratedClass")
 }
 
-/// Whether the export is a reflected class: a `UClass` or generated class, whose
+/// Whether the export is a reflected class or script struct, whose
 /// `ChildProperties` declare the type of every variable an instance of it holds.
 /// Its declarations are what a legacy set/map tag on such an instance cannot say.
 pub(crate) fn is_reflected_class(class: &str) -> bool {
@@ -134,6 +134,7 @@ const FUNC_NET: u32 = 0x0000_0040;
 
 pub(crate) struct ScriptStructContext<'a> {
     pub(crate) package: &'a Package,
+    pub(crate) capture_bytecode_operations: bool,
     pub(crate) filter_editor_only: bool,
     /// `FFrameworkObjectVersion`; below `RemoveUField_Next` both `UField::Next`
     /// and a single-pointer `Children` list head are still written; from it on,
@@ -154,6 +155,7 @@ impl<'a> ScriptStructContext<'a> {
     pub(crate) fn new(package: &'a Package) -> Self {
         Self {
             package,
+            capture_bytecode_operations: false,
             text_literals: bytecode::TextLiteralLayout::for_package(
                 package.summary.engine_version.major,
                 package.summary.engine_version.minor,
@@ -250,7 +252,8 @@ pub(crate) fn decode_script_struct(
     } else {
         None
     };
-    let class = if function.is_none() {
+    let is_script_struct = class_full.rsplit(['.', '/']).next() == Some("ScriptStruct");
+    let class = if function.is_none() && !is_script_struct {
         Some(decode_class(reader, end, ctx)?)
     } else {
         None
@@ -297,6 +300,7 @@ fn decode_bytecode(
         reader.seek(start)?;
         let bytecode_ctx = BytecodeContext {
             package: ctx.package,
+            capture_operations: ctx.capture_bytecode_operations,
             file_version_ue5: ctx.file_version_ue5,
             release_object_version: ctx.release_object_version,
             fortnite_main_version: ctx.fortnite_main_version,

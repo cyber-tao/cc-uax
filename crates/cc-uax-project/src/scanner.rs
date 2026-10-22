@@ -10,14 +10,13 @@ use crate::{
 };
 use rayon::prelude::*;
 
-use cc_uax_core::{
-    AnalysisStatus, AssetAnalysis, AssetView, PackageView, collect_package_paths_from_value,
-};
+use cc_uax_core::{AnalysisStatus, AssetAnalysis, PackageView, collect_package_paths_from_value};
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 // Run options are inputs, never part of a report or a cache row, so they carry
@@ -149,8 +148,8 @@ impl ProjectScanner {
                 // a hit made warm-cache stats claim work that did not happen.
                 match entry.parse {
                     CachedParse::Ok => {
-                        if let Some(analysis) = entry.analysis.clone() {
-                            let record = AssetRecord {
+                        if let Some(analysis) = &entry.analysis {
+                            let record = ScanRecord {
                                 package_path,
                                 mount_root: file.package_root,
                                 file_path: file.path,
@@ -165,7 +164,7 @@ impl ProjectScanner {
                                     .iter()
                                     .cloned()
                                     .collect(),
-                                analysis,
+                                analysis: Arc::clone(analysis),
                             };
                             steps.push(ScanStep::settled(
                                 SettledStep::record(record)
@@ -179,14 +178,14 @@ impl ProjectScanner {
                         // A row that carries its summary replays exactly what the
                         // cold scan recorded; one without falls back to the reason.
                         let analysis = entry.analysis.clone().unwrap_or_else(|| {
-                            AssetAnalysisSummary::unsupported(
+                            Arc::new(AssetAnalysisSummary::unsupported(
                                 entry
                                     .reason
                                     .clone()
                                     .unwrap_or_else(unsupported_package_fallback_reason),
-                            )
+                            ))
                         });
-                        let record = AssetRecord {
+                        let record = ScanRecord {
                             package_path,
                             mount_root: file.package_root,
                             file_path: file.path,
@@ -313,7 +312,7 @@ impl ProjectScanner {
                 // `unsupported` evidence about a real asset, not a scan failure,
                 // so it is indexed instead of aborting a strict scan.
                 Err(ParseFileError::Unsupported { reason }) => {
-                    let analysis = AssetAnalysisSummary::unsupported(reason.clone());
+                    let analysis = Arc::new(AssetAnalysisSummary::unsupported(reason.clone()));
                     if caching {
                         current_cache.insert(
                             cache_key.clone(),
@@ -324,12 +323,12 @@ impl ProjectScanner {
                                 references: Vec::new(),
                                 owned_sublevels: Vec::new(),
                                 editor_only_references: Vec::new(),
-                                analysis: Some(analysis.clone()),
+                                analysis: Some(Arc::clone(&analysis)),
                                 reason: Some(reason),
                             },
                         );
                     }
-                    records.push(AssetRecord {
+                    records.push(ScanRecord {
                         package_path,
                         mount_root: file.package_root,
                         file_path: file.path,
@@ -345,6 +344,7 @@ impl ProjectScanner {
                     continue;
                 }
             };
+            let analysis = Arc::new(parsed.analysis);
             if caching {
                 current_cache.insert(
                     cache_key,
@@ -355,12 +355,12 @@ impl ProjectScanner {
                         references: parsed.references.clone(),
                         owned_sublevels: parsed.owned_sublevels.iter().cloned().collect(),
                         editor_only_references: parsed.editor_only_references.clone(),
-                        analysis: Some(parsed.analysis.clone()),
+                        analysis: Some(Arc::clone(&analysis)),
                         reason: None,
                     },
                 );
             }
-            records.push(AssetRecord {
+            records.push(ScanRecord {
                 package_path,
                 mount_root: file.package_root,
                 file_path: file.path,
@@ -368,10 +368,10 @@ impl ProjectScanner {
                 asset_kind,
                 ownership: classify_ownership(&file.relative_path),
                 forward_references: parsed.references.into_iter().collect(),
-                value_references: parsed.analysis.value_only_packages(),
+                value_references: analysis.value_only_packages(),
                 owned_sublevels: parsed.owned_sublevels,
                 editor_only_references: parsed.editor_only_references.into_iter().collect(),
-                analysis: parsed.analysis,
+                analysis,
             });
         }
 
@@ -387,6 +387,9 @@ impl ProjectScanner {
             );
         }
 
+        drop(cache);
+        drop(current_cache);
+        let records = records.into_iter().map(ScanRecord::into_record).collect();
         let mut index = build_project_index(
             self.layout.clone(),
             self.mounts.clone(),
@@ -430,7 +433,7 @@ impl ScanStep {
 /// from the cache.
 #[derive(Default)]
 struct SettledStep {
-    record: Option<AssetRecord>,
+    record: Option<ScanRecord>,
     failure: Option<ScanFailure>,
     cache: Option<(String, CacheEntry)>,
     cache_hit: bool,
@@ -438,7 +441,7 @@ struct SettledStep {
 }
 
 impl SettledStep {
-    fn record(record: AssetRecord) -> Self {
+    fn record(record: ScanRecord) -> Self {
         Self {
             record: Some(record),
             ..Self::default()
@@ -465,6 +468,38 @@ impl SettledStep {
     fn with_cached_parse_failure(mut self) -> Self {
         self.cached_parse_failure = true;
         self
+    }
+}
+
+struct ScanRecord {
+    package_path: String,
+    mount_root: String,
+    file_path: PathBuf,
+    relative_path: String,
+    asset_kind: AssetKind,
+    ownership: AssetOwnership,
+    forward_references: BTreeSet<String>,
+    value_references: BTreeSet<String>,
+    owned_sublevels: BTreeSet<String>,
+    editor_only_references: BTreeSet<String>,
+    analysis: Arc<AssetAnalysisSummary>,
+}
+
+impl ScanRecord {
+    fn into_record(self) -> AssetRecord {
+        AssetRecord {
+            package_path: self.package_path,
+            mount_root: self.mount_root,
+            file_path: self.file_path,
+            relative_path: self.relative_path,
+            asset_kind: self.asset_kind,
+            ownership: self.ownership,
+            forward_references: self.forward_references,
+            value_references: self.value_references,
+            owned_sublevels: self.owned_sublevels,
+            editor_only_references: self.editor_only_references,
+            analysis: Arc::unwrap_or_clone(self.analysis),
+        }
     }
 }
 
@@ -738,6 +773,8 @@ pub(crate) fn build_project_index(
         assets.values().map(|record| &record.analysis),
         failures.len(),
     );
+    let dependency_resolutions =
+        crate::resolution::dependency_resolutions(&assets, &mounts, &failures);
 
     ProjectIndex {
         layout,
@@ -749,6 +786,7 @@ pub(crate) fn build_project_index(
         reverse,
         value_references,
         editor_only_references,
+        dependency_resolutions,
         ownership,
         ownership_closure,
         reachability,
@@ -1340,7 +1378,7 @@ fn analyze_package_bytes(package: &PackageBytes) -> Result<ParsedAsset, ParseFil
     let asset_references = view.references();
     let editor_only_references = asset_references.editor_only.clone();
     let references = flatten_references(asset_references);
-    let analysis = view.analyze(AssetView::Full);
+    let analysis = view.analyze_for_index();
     let owned_sublevels = collect_owned_sublevels(&analysis);
     Ok(ParsedAsset {
         references,

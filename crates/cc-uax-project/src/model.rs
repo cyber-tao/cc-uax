@@ -31,7 +31,7 @@ pub enum AssetOwnership {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssetRecord {
     pub package_path: String,
     pub mount_root: String,
@@ -268,7 +268,7 @@ pub struct ScanStats {
     pub bytes_read: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectIndex {
     pub layout: ProjectLayout,
     pub mounts: MountTable,
@@ -283,6 +283,8 @@ pub struct ProjectIndex {
     /// The `forward` edges UE recorded as not used in game (`AssetReferences::editor_only`),
     /// kept inside `forward` and repeated here so the build-only subset is visible.
     pub editor_only_references: Adjacency,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependency_resolutions: Vec<crate::DependencyResolution>,
     pub ownership: BTreeMap<String, BTreeSet<String>>,
     pub ownership_closure: BTreeMap<String, BTreeSet<String>>,
     pub reachability: ProjectReachability,

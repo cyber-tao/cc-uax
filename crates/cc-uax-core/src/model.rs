@@ -1,9 +1,12 @@
+use crate::blueprint_models::BlueprintSemantics;
 use crate::graph_models::{LogicGraph, PcgGraph, RigVmGraph, StateTreeGraph};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 15 for ordered bytecode operations, saved CDO sparse data,
+/// redirector destinations and the derived Blueprint semantic view.
 /// Bumped to 14 when a struct Unreal serializes natively that has no decoder here
 /// started producing the `native_struct_undecoded` diagnostic and a
 /// `native_serializer_undecoded` opaque value naming the struct, where it used to
@@ -31,7 +34,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 14;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 15;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.
@@ -108,6 +111,8 @@ pub struct AssetAnalysis {
     pub package_metadata: Option<DecodedValue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub graphs: Vec<LogicGraph>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blueprint_semantics: Option<BlueprintSemantics>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rigvm_graphs: Vec<RigVmGraph>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -935,6 +940,11 @@ pub struct AssetExport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<DecodedValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirector_destination: Option<DecodedValue>,
+    /// Saved CDO sparse-class sidecar; inherited or loader-generated values are not synthesized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sparse_class_data: Option<SparseClassDataInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member: Option<MemberReference>,
     /// The `UStruct`/`UFunction` serializer block, present on the classes that
     /// carry compiled script: Blueprint functions, delegate signatures, and
@@ -956,6 +966,58 @@ pub struct ImportSourceFile {
     pub file_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SparseClassDataInfo {
+    pub struct_index: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub struct_name: Option<String>,
+    pub storage: SparseClassDataStorage,
+    pub byte_range: SparseClassDataRange,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub properties: Vec<AssetProperty>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handlers: Vec<AnimationInputHandler>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SparseClassDataStorage {
+    Absent,
+    Empty,
+    Serialized,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SparseClassDataRange {
+    pub start: u64,
+    pub end: u64,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnimationInputHandler {
+    pub node_property: String,
+    pub handler_struct: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_function: Option<String>,
+    /// Resolved only through the saved class FuncMap, never through an engine load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copy_records: Vec<AnimationInputCopyRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnimationInputCopyRecord {
+    /// None means the saved struct did not write this field; no loaded value is substituted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_index: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_copy_operation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_update_when_active: Option<bool>,
 }
 
 /// `UStruct::Serialize`: the reflected shape of a function or generated class,
@@ -1060,6 +1122,125 @@ pub struct ScriptBytecodeInfo {
     /// a target, these say which compiled function reaches it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub references: Vec<ScriptBytecodeReference>,
+    /// Ordered saved-script evidence, requested by detailed logic/full analysis.
+    /// Offsets are relative to the serialized stream and reconstructed VM buffer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operations: Option<Vec<ScriptBytecodeOperation>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptBytecodeOperation {
+    pub serialized_offset: u64,
+    pub vm_offset: u64,
+    pub serialized_end_offset: u64,
+    pub vm_end_offset: u64,
+    pub depth: u32,
+    pub opcode: String,
+    pub opcode_value: u8,
+    pub complete: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operands: Vec<ScriptBytecodeOperand>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptBytecodeOperand {
+    pub serialized_offset: u64,
+    pub vm_offset: u64,
+    pub serialized_end_offset: u64,
+    pub vm_end_offset: u64,
+    #[serde(flatten)]
+    pub value: ScriptBytecodeOperandValue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScriptBytecodeOperandValue {
+    Integer {
+        signed: bool,
+        bits: u8,
+        value: String,
+        role: ScriptIntegerRole,
+    },
+    Float {
+        bits: u8,
+        value: String,
+        raw_bits: String,
+    },
+    Name {
+        value: String,
+    },
+    String {
+        encoding: ScriptStringEncoding,
+        value: String,
+        bytes_hex: String,
+    },
+    ObjectReference {
+        reference_kind: String,
+        package_index: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    },
+    PropertyReference {
+        #[serde(flatten)]
+        reference: ScriptPropertyReference,
+    },
+    CodeOffset {
+        value: u32,
+        role: ScriptCodeOffsetRole,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptIntegerRole {
+    Constant,
+    CastKind,
+    TextLiteralKind,
+    StructSize,
+    ElementCount,
+    CaseCount,
+    BitValue,
+    LineNumber,
+    DebugMode,
+    ContextType,
+    TransactionId,
+    StopMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptStringEncoding {
+    Ansi,
+    Utf16Le,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "representation", rename_all = "snake_case")]
+pub enum ScriptPropertyReference {
+    LegacyObject {
+        package_index: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    },
+    FieldPath {
+        path: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner_index: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptCodeOffsetRole {
+    AbsoluteTarget,
+    OffsetConstant,
+    RelativeSkipSize,
+    NullContextSkipSize,
+    AbsoluteSwitchEnd,
+    AbsoluteNextCase,
+    AbsoluteTransactionTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1134,10 +1315,12 @@ pub enum CapabilityKind {
     RigHierarchy,
     StateTreeSemantics,
     PcgSemantics,
-    /// Compiled Blueprint bytecode (`UStruct::Serialize`'s `Script`). Named for
-    /// the same reason as `RigVmBytecode`: the source-level graph is decoded but
-    /// the compiled form is not, and a consumer must be told so.
+    /// Saved bytecode decoding and statistics; ordered operations have their own
+    /// capability because project indexing does not materialize those details.
     BlueprintBytecode,
+    BlueprintBytecodeOperations,
+    BlueprintSparseClassData,
+    RedirectorDestination,
     /// Compiled Niagara VM/GPU payloads. Niagara editor graphs decode through the
     /// EdGraph model; the compiled representation does not.
     NiagaraCompiled,
@@ -1154,6 +1337,8 @@ impl CapabilityKind {
         matches!(
             self,
             Self::BlueprintBytecode
+                | Self::BlueprintBytecodeOperations
+                | Self::BlueprintSparseClassData
                 | Self::NiagaraCompiled
                 | Self::RigVmBytecode
                 | Self::RigHierarchy

@@ -5,6 +5,7 @@ use std::env;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const CACHE_NAMESPACE: &str = "cc-uax/projects";
 // A fixed name (no embedded version) so a `user_version`/`tool_version` mismatch
@@ -99,7 +100,7 @@ impl CachedParse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CacheEntry {
     pub(crate) mtime: i64,
     pub(crate) size: i64,
@@ -108,7 +109,7 @@ pub(crate) struct CacheEntry {
     pub(crate) owned_sublevels: Vec<String>,
     /// The editor-only subset of `references`.
     pub(crate) editor_only_references: Vec<String>,
-    pub(crate) analysis: Option<AssetAnalysisSummary>,
+    pub(crate) analysis: Option<Arc<AssetAnalysisSummary>>,
     /// Message for a non-`Ok` parse: the scan failure text for `Failed`, or the
     /// out-of-scope explanation for `Unsupported`.
     pub(crate) reason: Option<String>,
@@ -124,6 +125,21 @@ impl CacheEntry {
             && self.mtime != UNKNOWN_MTIME
             && self.mtime == mtime
             && self.size == size
+    }
+
+    fn unchanged(&self, other: &Self) -> bool {
+        self.mtime == other.mtime
+            && self.size == other.size
+            && self.parse == other.parse
+            && self.references == other.references
+            && self.owned_sublevels == other.owned_sublevels
+            && self.editor_only_references == other.editor_only_references
+            && self.reason == other.reason
+            && match (&self.analysis, &other.analysis) {
+                (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 
@@ -249,9 +265,9 @@ impl ProjectCache {
                     row.map_err(|error| format!("decode cache entry: {error}"))?;
                 if let Some(analysis) = analysis {
                     entry.analysis =
-                        Some(serde_json::from_str(&analysis).map_err(|error| {
-                            format!("decode cache analysis for {path}: {error}")
-                        })?);
+                        Some(Arc::new(serde_json::from_str(&analysis).map_err(
+                            |error| format!("decode cache analysis for {path}: {error}"),
+                        )?));
                 }
                 loaded.insert(path, entry);
             }
@@ -276,7 +292,13 @@ impl ProjectCache {
     }
 
     pub(crate) fn store(&mut self, current: &HashMap<String, CacheEntry>) -> Result<bool, String> {
-        if self.loaded == *current {
+        if self.loaded.len() == current.len()
+            && current.iter().all(|(path, entry)| {
+                self.loaded
+                    .get(path)
+                    .is_some_and(|loaded| loaded.unchanged(entry))
+            })
+        {
             return Ok(false);
         }
         let transaction = self
@@ -303,12 +325,17 @@ impl ProjectCache {
                 .map_err(|error| format!("prepare cache store: {error}"))?;
             for (path, entry) in current {
                 // Only rewrite rows that are new or actually changed.
-                if self.loaded.get(path) == Some(entry) {
+                if self
+                    .loaded
+                    .get(path)
+                    .is_some_and(|loaded| loaded.unchanged(entry))
+                {
                     continue;
                 }
                 let analysis = entry
                     .analysis
-                    .as_ref()
+                    .as_deref()
+                    .filter(|analysis| analysis.resolution.saved_values_are_finite())
                     .map(serde_json::to_string)
                     .transpose()
                     .map_err(|error| format!("encode cache analysis for {path}: {error}"))?;

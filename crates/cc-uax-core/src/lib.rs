@@ -1,5 +1,6 @@
 mod analysis;
 mod asset_registry;
+mod blueprint_models;
 mod decode;
 mod diagnostic;
 mod extent;
@@ -19,6 +20,7 @@ mod summary;
 mod version;
 
 pub use analysis::PackageView;
+pub use blueprint_models::*;
 pub use extent::{ReadExtent, package_read_extent};
 pub use graph_models::*;
 pub use model::*;

@@ -1,0 +1,711 @@
+use super::common::{minimal_package, temp_project};
+use crate::scanner::build_project_index;
+use crate::{
+    AssetAnalysisSummary, AssetKind, AssetOwnership, AssetRecord, DefaultPropertyDeclaration,
+    DefaultUnresolvedReason, DefaultValueSource, MountTable, ObjectReferenceEvidence,
+    ProjectEntryPoints, ProjectIndex, ProjectLayout, ReferenceResolutionStatus, ScanFailure,
+    ScanFailureStage, SerializedClassDefaults, SerializedRedirector,
+};
+use cc_uax_core::{AssetProperty, AssetView, DecodedValue, PackageView, PropertyDecodeStatus};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+fn record(root: &Path, package: &str, objects: &[&str]) -> AssetRecord {
+    let bytes = minimal_package();
+    let mut analysis = AssetAnalysisSummary::from_analysis(
+        &PackageView::parse(&bytes).unwrap().analyze(AssetView::Full),
+    );
+    analysis.resolution.objects = objects.iter().map(|name| (*name).to_owned()).collect();
+    AssetRecord {
+        package_path: package.to_owned(),
+        mount_root: "/Game".to_owned(),
+        file_path: root
+            .join("Content")
+            .join(format!("{}.uasset", package.trim_start_matches("/Game/"))),
+        relative_path: format!("{}.uasset", package.trim_start_matches("/Game/")),
+        asset_kind: AssetKind::Asset,
+        ownership: AssetOwnership::ProjectAsset,
+        forward_references: BTreeSet::new(),
+        value_references: BTreeSet::new(),
+        owned_sublevels: BTreeSet::new(),
+        editor_only_references: BTreeSet::new(),
+        analysis,
+    }
+}
+
+fn index(root: &Path, records: Vec<AssetRecord>, failures: Vec<ScanFailure>) -> ProjectIndex {
+    let layout = ProjectLayout::discover(root).unwrap();
+    let discovered = records.len() + failures.len();
+    build_project_index(
+        layout.clone(),
+        MountTable::default_for(&layout),
+        ProjectEntryPoints::default(),
+        records,
+        failures,
+        Vec::new(),
+        discovered,
+    )
+}
+
+fn redirect(root: &Path, package: &str, destination: Option<&str>, decoded: bool) -> AssetRecord {
+    let name = package.rsplit('/').next().unwrap();
+    let mut asset = record(root, package, &[name]);
+    asset
+        .analysis
+        .resolution
+        .redirectors
+        .push(SerializedRedirector {
+            object: name.to_owned(),
+            destination_decoded: decoded,
+            destination: destination.map(str::to_owned),
+        });
+    asset
+}
+
+fn reference(asset: &mut AssetRecord, target: &str) {
+    asset
+        .analysis
+        .resolution
+        .object_references
+        .push(ObjectReferenceEvidence {
+            target: target.to_owned(),
+            occurrences: 1,
+            source_paths: vec!["/exports/1/properties/0/value".to_owned()],
+            omitted_sources: 0,
+        });
+}
+
+#[test]
+fn redirect_resolution_keeps_the_saved_target_and_every_hop_without_rewriting_edges() {
+    let root = temp_project("redirect_chain");
+    let mut source = record(&root, "/Game/Source", &["Source"]);
+    source.forward_references.insert("/Game/A".to_owned());
+    reference(&mut source, "/game/a.a");
+    let project = index(
+        &root,
+        vec![
+            source,
+            redirect(&root, "/Game/A", Some("/Game/B.B"), true),
+            redirect(&root, "/Game/B", Some("/Game/C.C"), true),
+            record(&root, "/Game/C", &["C"]),
+        ],
+        Vec::new(),
+    );
+    let result = project
+        .dependency_resolutions
+        .iter()
+        .find(|item| item.source_package == "/Game/Source")
+        .unwrap();
+    assert_eq!(result.resolution.serialized_target, "/game/a.a");
+    assert_eq!(
+        result.resolution.status,
+        ReferenceResolutionStatus::Resolved
+    );
+    assert_eq!(
+        result.resolution.resolved_target.as_deref(),
+        Some("/Game/C.C")
+    );
+    assert_eq!(result.resolution.redirect_chain.len(), 2);
+    assert_eq!(result.resolution.redirect_chain[0].object, "/Game/A.A");
+    assert_eq!(
+        project.forward["/Game/Source"],
+        BTreeSet::from(["/Game/A".to_owned()])
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn missing_redirect_targets_cycles_null_and_undecoded_destinations_are_distinct() {
+    let root = temp_project("redirect_failures");
+    let mut source = record(&root, "/Game/Source", &["Source"]);
+    for target in [
+        "/Game/Notify.Notify",
+        "/Game/A.A",
+        "/Game/Null.Null",
+        "/Game/Unknown.Unknown",
+        "/Game/Exists.Absent",
+        "/Game/Broken.Broken",
+        "/Engine/Outside.Asset",
+    ] {
+        reference(&mut source, target);
+    }
+    let project = index(
+        &root,
+        vec![
+            source,
+            redirect(
+                &root,
+                "/Game/Notify",
+                Some("/Game/Moved/Notify.Notify"),
+                true,
+            ),
+            redirect(&root, "/Game/A", Some("/Game/B.B"), true),
+            redirect(&root, "/Game/B", Some("/Game/A.A"), true),
+            redirect(&root, "/Game/Null", None, true),
+            redirect(&root, "/Game/Unknown", None, false),
+            record(&root, "/Game/Exists", &["Exists"]),
+        ],
+        vec![ScanFailure::new(
+            std::fs::canonicalize(&root)
+                .unwrap()
+                .join("Content/Broken.uasset"),
+            ScanFailureStage::Parse,
+            "fixture parse failed",
+        )],
+    );
+    let results: Vec<_> = project
+        .dependency_resolutions
+        .iter()
+        .filter(|item| item.source_package == "/Game/Source")
+        .collect();
+    for (target, status) in [
+        (
+            "/Game/Notify.Notify",
+            ReferenceResolutionStatus::MissingPackage,
+        ),
+        ("/Game/A.A", ReferenceResolutionStatus::RedirectCycle),
+        (
+            "/Game/Null.Null",
+            ReferenceResolutionStatus::NullRedirectDestination,
+        ),
+        (
+            "/Game/Unknown.Unknown",
+            ReferenceResolutionStatus::RedirectDestinationUndecoded,
+        ),
+        (
+            "/Game/Exists.Absent",
+            ReferenceResolutionStatus::ObjectNotSerialized,
+        ),
+        (
+            "/Game/Broken.Broken",
+            ReferenceResolutionStatus::PackageUnavailable,
+        ),
+    ] {
+        let result = results
+            .iter()
+            .find(|item| item.resolution.serialized_target == target)
+            .unwrap();
+        assert_eq!(result.resolution.status, status, "{target}");
+        assert!(result.resolution.resolved_target.is_none());
+    }
+    assert!(
+        !results
+            .iter()
+            .any(|item| item.resolution.serialized_target.starts_with("/Engine/"))
+    );
+    let missing = results
+        .iter()
+        .find(|item| item.resolution.serialized_target == "/Game/Notify.Notify")
+        .unwrap();
+    assert_eq!(
+        missing.resolution.redirect_chain[0].destination.as_deref(),
+        Some("/Game/Moved/Notify.Notify")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn defaults(root: &Path, name: &str, parent: &str, saved: Option<i64>) -> AssetRecord {
+    let class = format!("{name}_C");
+    let cdo = format!("Default__{name}_C");
+    let mut asset = record(root, &format!("/Game/{name}"), &[&class, &cdo]);
+    asset
+        .analysis
+        .resolution
+        .classes
+        .push(SerializedClassDefaults {
+            class,
+            parent_class: Some(parent.to_owned()),
+            default_object: Some(cdo),
+            archetype: None,
+            declared_properties: vec![DefaultPropertyDeclaration {
+                name: "Count".to_owned(),
+                array_dim: 1,
+            }],
+            property_status: Some(PropertyDecodeStatus::Complete),
+            saved_properties: saved
+                .into_iter()
+                .map(|value| AssetProperty {
+                    name: "Count".to_owned(),
+                    type_name: "IntProperty".to_owned(),
+                    array_index: 0,
+                    value: DecodedValue::Integer(value),
+                    guid: None,
+                })
+                .collect(),
+        });
+    asset
+}
+
+#[test]
+fn cdo_default_queries_preserve_explicit_zero_inherit_saved_parent_and_leave_native_unknown() {
+    let root = temp_project("default_sources");
+    let project = index(
+        &root,
+        vec![
+            defaults(&root, "Parent", "/Script/Engine.Actor", Some(12)),
+            defaults(&root, "Inherited", "/Game/Parent.Parent_C", None),
+            defaults(&root, "ExplicitZero", "/Game/Parent.Parent_C", Some(0)),
+        ],
+        Vec::new(),
+    );
+    let inherited = project.resolve_default("/Game/Inherited.Inherited_C", "Count", 0);
+    assert_eq!(inherited.source, DefaultValueSource::InheritedParentCdo);
+    assert_eq!(inherited.value, Some(DecodedValue::Integer(12)));
+    assert_eq!(
+        inherited.source_object.as_deref(),
+        Some("/Game/Parent.Default__Parent_C")
+    );
+    assert_eq!(inherited.inheritance_chain.len(), 2);
+    let explicit = project.resolve_default("/Game/ExplicitZero.ExplicitZero_C", "Count", 0);
+    assert_eq!(explicit.source, DefaultValueSource::ExplicitSerialized);
+    assert_eq!(explicit.value, Some(DecodedValue::Integer(0)));
+    let native = project.resolve_default("/Game/Inherited.Inherited_C", "NotSaved", 0);
+    assert_eq!(native.source, DefaultValueSource::NativeDefaultUnknown);
+    assert!(native.value.is_none());
+    assert_eq!(
+        native.unresolved_reason,
+        Some(DefaultUnresolvedReason::NativeClassDefaultsUnavailable)
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn field_queries_include_parent_declarations_when_the_child_has_no_saved_override() {
+    let root = temp_project("inherited_field_queries");
+    let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", None);
+    child.analysis.resolution.classes[0]
+        .declared_properties
+        .clear();
+    let mut parent = defaults(&root, "Parent", "/Script/Engine.Actor", Some(12));
+    parent.analysis.resolution.classes[0]
+        .declared_properties
+        .push(DefaultPropertyDeclaration {
+            name: "NotSaved".to_owned(),
+            array_dim: 1,
+        });
+    let project = index(&root, vec![parent, child], Vec::new());
+    let resolved = project.resolve_class_default_fields(&["/Game/Child.Child_C".to_owned()]);
+    let fields = &resolved["/Game/Child.Child_C"];
+    assert_eq!(fields.len(), 2);
+    let inherited = fields
+        .iter()
+        .find(|field| field.property == "Count")
+        .unwrap();
+    assert_eq!(inherited.source, DefaultValueSource::InheritedParentCdo);
+    assert_eq!(inherited.value, Some(DecodedValue::Integer(12)));
+    assert_eq!(
+        inherited.source_class.as_deref(),
+        Some("/Game/Parent.Parent_C")
+    );
+    let native = fields
+        .iter()
+        .find(|field| field.property == "NotSaved")
+        .unwrap();
+    assert_eq!(native.source, DefaultValueSource::NativeDefaultUnknown);
+    assert!(native.value.is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn missing_or_incomplete_cdo_parent_and_inheritance_cycles_do_not_invent_defaults() {
+    let root = temp_project("default_gaps");
+    let mut incomplete = defaults(&root, "Incomplete", "/Game/Parent.Parent_C", None);
+    incomplete.analysis.resolution.classes[0].property_status =
+        Some(PropertyDecodeStatus::FailedAfterEntries);
+    let mut missing_cdo = defaults(&root, "MissingCdo", "/Game/Parent.Parent_C", None);
+    missing_cdo
+        .analysis
+        .resolution
+        .objects
+        .retain(|name| !name.starts_with("Default__"));
+    let project = index(
+        &root,
+        vec![
+            defaults(&root, "Parent", "/Script/Engine.Actor", Some(12)),
+            incomplete,
+            missing_cdo,
+            defaults(&root, "MissingParent", "/Game/Absent.Absent_C", None),
+            defaults(&root, "CycleA", "/Game/CycleB.CycleB_C", None),
+            defaults(&root, "CycleB", "/Game/CycleA.CycleA_C", None),
+        ],
+        Vec::new(),
+    );
+    for (class, reason) in [
+        (
+            "Incomplete",
+            DefaultUnresolvedReason::IncompleteSavedProperties,
+        ),
+        (
+            "MissingCdo",
+            DefaultUnresolvedReason::ClassDefaultObjectUnavailable,
+        ),
+        ("MissingParent", DefaultUnresolvedReason::ClassUnavailable),
+        ("CycleA", DefaultUnresolvedReason::InheritanceCycle),
+    ] {
+        let result = project.resolve_default(&format!("/Game/{class}.{class}_C"), "Count", 0);
+        assert_eq!(result.source, DefaultValueSource::Unresolved, "{class}");
+        assert_eq!(result.unresolved_reason, Some(reason), "{class}");
+        assert!(result.value.is_none(), "{class}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn summary_bounds_reference_samples_and_only_caches_generated_class_cdo_values() {
+    let bytes = minimal_package();
+    let mut analysis = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+    analysis.exports = serde_json::from_value(serde_json::json!([
+        {"index":1,"name":"Child_C","class":"/Script/Engine.BlueprintGeneratedClass","outer_index":0,"full_name":"Child_C",
+         "script":{"super_struct":"/Script/Engine.Actor","class":{"flags":0,"generated_by":"Child","default_object":"Default__Child_C"}}},
+        {"index":2,"name":"Default__Child_C","class":"Child_C","outer_index":0,"full_name":"Default__Child_C","property_status":"complete",
+         "properties":[{"name":"Count","type_name":"IntProperty","value":0}]},
+        {"index":3,"name":"NativeData","class":"/Script/Engine.DataAsset","outer_index":0,"full_name":"NativeData",
+         "properties":[{"name":"Targets","type_name":"ArrayProperty","value":[
+             {"ref":"/Game/Target.Target","index":-1},{"ref":"/Game/Target.Target","index":-1},
+             {"ref":"/Game/Target.Target","index":-1},{"ref":"/Game/Target.Target","index":-1},
+             {"ref":"/Game/Target.Target","index":-1},{"ref":"/Game/Target.Target","index":-1},
+             {"ref":"/Game/Target.Target","index":-1}]}]}
+    ])).unwrap();
+    let summary = AssetAnalysisSummary::from_analysis(&analysis);
+    assert_eq!(summary.resolution.classes.len(), 1);
+    assert_eq!(
+        summary.resolution.classes[0].saved_properties[0].value,
+        DecodedValue::Integer(0)
+    );
+    let reference = &summary.resolution.object_references[0];
+    assert_eq!(reference.occurrences, 7);
+    assert_eq!(reference.source_paths.len(), 4);
+    assert_eq!(reference.omitted_sources, 3);
+    let json = serde_json::to_vec(&summary).unwrap();
+    let restored: AssetAnalysisSummary = serde_json::from_slice(&json).unwrap();
+    assert_eq!(restored, summary);
+}
+
+#[test]
+fn field_paths_and_string_literals_are_not_misclassified_as_uobject_exports() {
+    let bytes = minimal_package();
+    let mut analysis = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+    analysis.exports = serde_json::from_value(serde_json::json!([
+        {"index":1,"name":"Data","class":"/Script/Engine.DataAsset","outer_index":0,"full_name":"Data",
+         "properties":[
+             {"name":"Field","type_name":"FieldPathProperty","value":{"path":["NativeField"],"owner":{"ref":"/Game/Owner.Owner_C","index":-1}}},
+             {"name":"Description","type_name":"StrProperty","value":"/Game/Missing.NotAnObjectReference"}
+         ],"script":{"bytecode":{"buffer_size":0,"serialized_size":0,"references":[
+             {"kind":"function_name","target":"VirtualName"},
+             {"kind":"property_reference","target":"/Game/Owner.Owner_C.NativeField"},
+             {"kind":"class","target":"/Game/Owner.Owner_C"}
+         ]}}}
+    ])).unwrap();
+    let summary = AssetAnalysisSummary::from_analysis(&analysis);
+    assert_eq!(summary.resolution.object_references.len(), 1);
+    assert_eq!(
+        summary.resolution.object_references[0].target,
+        "/Game/Owner.Owner_C"
+    );
+    assert_eq!(summary.resolution.object_references[0].occurrences, 2);
+}
+
+#[test]
+fn a_custom_archetype_cannot_be_treated_as_the_parent_cdo() {
+    let root = temp_project("default_archetype");
+    let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", None);
+    child.analysis.resolution.classes[0].archetype = Some("/Game/Other.Other".to_owned());
+    let project = index(
+        &root,
+        vec![
+            defaults(&root, "Parent", "/Script/Engine.Actor", Some(12)),
+            child,
+            record(&root, "/Game/Other", &["Other"]),
+        ],
+        Vec::new(),
+    );
+    let result = project.resolve_default("/Game/Child.Child_C", "Count", 0);
+    assert_eq!(result.source, DefaultValueSource::Unresolved);
+    assert_eq!(
+        result.unresolved_reason,
+        Some(DefaultUnresolvedReason::ArchetypeIsNotParentCdo)
+    );
+    assert!(result.value.is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn warm_cache_retains_typed_saved_defaults_and_redirector_evidence() {
+    use crate::cache::{CacheEntry, CachedParse, ProjectCache};
+    use std::collections::HashMap;
+
+    let root = temp_project("resolution_cache");
+    let path = root.join("cache.sqlite");
+    let mut asset = defaults(&root, "Child", "/Script/Engine.Actor", Some(0));
+    asset
+        .analysis
+        .resolution
+        .redirectors
+        .push(SerializedRedirector {
+            object: "OldName".to_owned(),
+            destination_decoded: true,
+            destination: Some("/Game/Child.Child_C".to_owned()),
+        });
+    let entry = CacheEntry {
+        mtime: 1,
+        size: 2,
+        parse: CachedParse::Ok,
+        references: Vec::new(),
+        owned_sublevels: Vec::new(),
+        editor_only_references: Vec::new(),
+        analysis: Some(std::sync::Arc::new(asset.analysis)),
+        reason: None,
+    };
+    {
+        let mut cache = ProjectCache::open(&path).unwrap();
+        cache
+            .store(&HashMap::from([("Child".to_owned(), entry.clone())]))
+            .unwrap();
+    }
+    let cache = ProjectCache::open(&path).unwrap();
+    assert_eq!(cache.lookup("Child", 1, 2), Some(&entry));
+    drop(cache);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn compact_evidence_omits_only_proven_local_objects_and_native_module_targets() {
+    let bytes = minimal_package();
+    let mut analysis = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+    analysis.exports = serde_json::from_value(serde_json::json!([
+        {"index":1,"name":"Data","class":"/Script/Engine.DataAsset","outer_index":0,"full_name":"Data",
+         "properties":[{"name":"Targets","type_name":"ArrayProperty","value":[
+             {"ref":"Data.Component","index":2}, {"ref":"MissingLocal","index":-1},
+             {"ref":"Old","index":3}, {"ref":"/Script/Engine.Actor","index":-2},
+             {"ref":"/Game/Other.Other","index":-3}
+         ]}]},
+        {"index":2,"name":"Component","class":"/Script/Engine.ActorComponent","outer_index":1,"full_name":"Data.Component"},
+        {"index":3,"name":"Old","class":"/Script/CoreUObject.ObjectRedirector","outer_index":0,"full_name":"Old",
+         "redirector_destination":{"ref":"/Game/New.New","index":-4}}
+    ])).unwrap();
+    let summary = AssetAnalysisSummary::from_analysis(&analysis);
+    let targets: BTreeSet<_> = summary
+        .resolution
+        .object_references
+        .iter()
+        .map(|reference| reference.target.as_str())
+        .collect();
+    assert_eq!(
+        targets,
+        BTreeSet::from(["MissingLocal", "Old", "/Game/Other.Other"])
+    );
+    assert_eq!(summary.resolution.objects.len(), 3);
+    assert_eq!(summary.resolution.redirectors.len(), 1);
+    let inventory = summary.inventory_summary();
+    assert!(inventory.resolution.is_empty());
+    assert_eq!(inventory.coverage, summary.coverage);
+    assert_eq!(inventory.status, summary.status);
+    assert!(!summary.resolution.is_empty());
+}
+
+#[test]
+fn indexed_external_objects_remain_addressable_under_their_owning_package() {
+    let root = temp_project("external_object_identity");
+    let mut source = record(&root, "/Game/Source", &["Source"]);
+    reference(&mut source, "/Game/Map.Map:PersistentLevel.Actor");
+    let project = index(
+        &root,
+        vec![
+            source,
+            record(&root, "/Game/Map", &["Map"]),
+            record(
+                &root,
+                "/Game/External",
+                &["/Game/Map.Map.PersistentLevel.Actor"],
+            ),
+        ],
+        Vec::new(),
+    );
+    assert!(
+        !project
+            .dependency_resolutions
+            .iter()
+            .any(|resolution| resolution.source_package == "/Game/Source")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn lazy_object_lookups_preserve_local_colon_names_and_external_duplicate_precedence() {
+    let root = temp_project("lazy_object_lookup");
+    let project = index(
+        &root,
+        vec![
+            record(&root, "/Game/Target", &["Target:Component"]),
+            record(&root, "/Game/Map", &["Map"]),
+            record(
+                &root,
+                "/Game/AExternal",
+                &["/Game/Map.Map.PersistentLevel.Actor"],
+            ),
+            record(
+                &root,
+                "/Game/ZExternal",
+                &["/game/map.map.persistentlevel.actor"],
+            ),
+        ],
+        Vec::new(),
+    );
+    let resolver = crate::resolution::ReferenceResolver::new(
+        &project.assets,
+        &project.mounts,
+        &project.failures,
+    );
+    for _ in 0..2 {
+        let local = resolver.resolve("/Game/Target", "/game/target.target.component");
+        assert_eq!(local.status, ReferenceResolutionStatus::Resolved);
+        assert_eq!(
+            local.resolved_target.as_deref(),
+            Some("/Game/Target.Target.Component")
+        );
+        let external = resolver.resolve("/Game/Map", "/Game/Map.Map:PersistentLevel.Actor");
+        assert_eq!(external.status, ReferenceResolutionStatus::Resolved);
+        assert_eq!(
+            external.resolved_target.as_deref(),
+            Some("/game/map.map.persistentlevel.actor")
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cached_default_floats_keep_their_exact_bits_and_public_json() {
+    use crate::cache::{CacheEntry, CachedParse, ProjectCache};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let root = temp_project("default_float_roundtrip");
+    let path = root.join("cache.sqlite");
+    let numbers = [
+        0.8745098114013672_f64,
+        f64::from_bits(1),
+        -0.0,
+        1e-300,
+        f64::MAX,
+        std::f32::consts::PI as f64,
+    ];
+    let mut asset = defaults(&root, "Child", "/Script/Engine.Actor", None);
+    asset.analysis.resolution.classes[0]
+        .saved_properties
+        .push(AssetProperty {
+            name: "Colors".to_owned(),
+            type_name: "ArrayProperty".to_owned(),
+            array_index: 0,
+            value: DecodedValue::Array(numbers.iter().copied().map(DecodedValue::Float).collect()),
+            guid: None,
+        });
+    let expected_json = serde_json::to_string(&asset.analysis).unwrap();
+    let entry = CacheEntry {
+        mtime: 1,
+        size: 2,
+        parse: CachedParse::Ok,
+        references: Vec::new(),
+        owned_sublevels: Vec::new(),
+        editor_only_references: Vec::new(),
+        analysis: Some(Arc::new(asset.analysis)),
+        reason: None,
+    };
+    {
+        let mut cache = ProjectCache::open(&path).unwrap();
+        cache
+            .store(&HashMap::from([("Child".to_owned(), entry)]))
+            .unwrap();
+    }
+    let cache = ProjectCache::open(&path).unwrap();
+    let actual = cache
+        .lookup("Child", 1, 2)
+        .unwrap()
+        .analysis
+        .as_ref()
+        .unwrap();
+    let values = actual.resolution.classes[0].saved_properties[0]
+        .value
+        .as_array()
+        .unwrap();
+    assert_eq!(values.len(), numbers.len());
+    for (actual, expected) in values.iter().zip(numbers) {
+        assert_eq!(actual.as_f64().unwrap().to_bits(), expected.to_bits());
+    }
+    assert_eq!(
+        serde_json::to_string(actual.as_ref()).unwrap(),
+        expected_json
+    );
+    drop(cache);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn nonfinite_saved_defaults_remain_in_memory_but_do_not_become_cached_nulls() {
+    use crate::cache::{CacheEntry, CachedParse, ProjectCache};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let root = temp_project("nonfinite_default_cache");
+    let path = root.join("cache.sqlite");
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            serde_json::to_value(DecodedValue::Float(value)).unwrap(),
+            serde_json::Value::Null
+        );
+        let mut asset = defaults(&root, "Child", "/Script/Engine.Actor", None);
+        let mut fields = cc_uax_core::ValueMap::new();
+        fields.insert("number".to_owned(), DecodedValue::Float(value));
+        asset.analysis.resolution.classes[0]
+            .saved_properties
+            .push(AssetProperty {
+                name: "Nested".to_owned(),
+                type_name: "ArrayProperty".to_owned(),
+                array_index: 0,
+                value: DecodedValue::Array(vec![DecodedValue::Object(fields)]),
+                guid: None,
+            });
+        assert!(!asset.analysis.resolution.saved_values_are_finite());
+        let entry = CacheEntry {
+            mtime: 1,
+            size: 2,
+            parse: CachedParse::Ok,
+            references: Vec::new(),
+            owned_sublevels: Vec::new(),
+            editor_only_references: Vec::new(),
+            analysis: Some(Arc::new(asset.analysis)),
+            reason: None,
+        };
+        let current = HashMap::from([("Child".to_owned(), entry)]);
+        let mut cache = ProjectCache::open(&path).unwrap();
+        assert!(cache.store(&current).unwrap());
+        assert!(!cache.store(&current).unwrap());
+        assert!(cache.lookup("Child", 1, 2).unwrap().analysis.is_some());
+        drop(cache);
+        let cache = ProjectCache::open(&path).unwrap();
+        let entry = cache.lookup("Child", 1, 2).unwrap();
+        assert_eq!(entry.parse, CachedParse::Ok);
+        assert!(entry.analysis.is_none());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn scalar_children_do_not_hide_nested_references_or_change_source_paths() {
+    let bytes = minimal_package();
+    let mut analysis = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+    analysis.exports = serde_json::from_value(serde_json::json!([
+        {"index":1,"name":"Data","class":"/Script/Engine.DataAsset","outer_index":0,"full_name":"Data",
+         "properties":[{"name":"Mixed","type_name":"StructProperty","value":{
+             "r/g~b": [0, false, "literal", {"ref":"/Game/Other.Other","index":-1}],
+             "number":2.5
+         }}]}
+    ])).unwrap();
+    let summary = AssetAnalysisSummary::from_analysis(&analysis);
+    let reference = &summary.resolution.object_references[0];
+    assert_eq!(summary.resolution.object_references.len(), 1);
+    assert_eq!(reference.target, "/Game/Other.Other");
+    assert_eq!(
+        reference.source_paths,
+        ["/exports/1/properties/0/value/r~1g~0b/3"]
+    );
+}

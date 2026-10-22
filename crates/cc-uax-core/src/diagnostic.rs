@@ -77,6 +77,8 @@ diagnostic_codes! {
     ScriptBytecodeSizeMismatch => "script_bytecode_size_mismatch",
     ScriptBytecodeUndecoded => "script_bytecode_undecoded",
     ScriptStructUndecoded => "script_struct_undecoded",
+    SparseClassDataUndecoded => "sparse_class_data_undecoded",
+    RedirectorDestinationUndecoded => "redirector_destination_undecoded",
     SerialWindowInvalid => "serial_window_invalid",
     SoftObjectPathTableError => "soft_object_path_table_error",
     SoftPackageReferenceTableError => "soft_package_reference_table_error",

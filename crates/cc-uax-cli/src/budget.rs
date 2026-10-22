@@ -31,7 +31,8 @@ const OUTPUT_BLOCK_RESERVE: usize = 512;
 /// upper bound when a tier is added. A flat guess was a compact-sized number
 /// applied to pretty output too, where the same block is roughly twice as large —
 /// which is how a pretty render could exceed the budget it was given.
-const ELISION_TIER_LABELS: [&str; 6] = [
+const ELISION_TIER_LABELS: [&str; 7] = [
+    "bytecode_operations",
     "property_values",
     "pins",
     "graph_elements",
@@ -90,7 +91,8 @@ pub(crate) fn render_within_budget<T: Serialize>(
     // and then lose more to a later one, which is not monotonic in the budget,
     // while a reserve smaller than the block actually written overshoots the cap.
     let target = budget.saturating_sub(worst_case_block_size(compact));
-    let detail_steps: [ElisionTier; 3] = [
+    let detail_steps: [ElisionTier; 4] = [
+        ("bytecode_operations", tier_bytecode_operations),
         ("property_values", tier_property_values),
         ("pins", tier_pins),
         ("graph_elements", tier_graph_elements),
@@ -215,7 +217,36 @@ fn is_elided(value: &Value) -> bool {
         .is_some_and(|object| object.contains_key("@elided"))
 }
 
-/// Tier 1: replace every tagged-property `value` payload with an elision marker,
+/// Shed ordered bytecode detail while retaining its sizes, histogram, references
+/// and decoding result. Presentation elision must not manufacture a decode error.
+fn tier_bytecode_operations(value: &mut Value) -> usize {
+    let mut dropped = 0;
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(bytecode)) = map.get_mut("bytecode")
+                && let Some(operations) = bytecode.get_mut("operations")
+                && let Value::Array(items) = operations
+                && !items.is_empty()
+            {
+                let count = items.len();
+                *operations = json!({ "@elided": count });
+                dropped += count;
+            }
+            for child in map.values_mut() {
+                dropped += tier_bytecode_operations(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                dropped += tier_bytecode_operations(item);
+            }
+        }
+        _ => {}
+    }
+    dropped
+}
+
+/// Replace every tagged-property `value` payload with an elision marker,
 /// at any nesting depth (decoded struct values also carry nested `properties`).
 fn tier_property_values(value: &mut Value) -> usize {
     let mut dropped = 0;
@@ -248,7 +279,7 @@ fn tier_property_values(value: &mut Value) -> usize {
     dropped
 }
 
-/// Tier 2: drop pin arrays (types, defaults, sub-pins), keeping their counts.
+/// Drop pin arrays (types, defaults, sub-pins), keeping their counts.
 fn tier_pins(value: &mut Value) -> usize {
     elide_keyed_collections(
         value,
@@ -257,7 +288,7 @@ fn tier_pins(value: &mut Value) -> usize {
     )
 }
 
-/// Tier 3: drop graph-internal element arrays (nodes/states/edges/links).
+/// Drop graph-internal element arrays (nodes/states/edges/links).
 fn tier_graph_elements(value: &mut Value) -> usize {
     elide_keyed_collections(value, &["nodes", "states", "edges", "links"], false)
 }
@@ -271,9 +302,10 @@ fn tier_graph_elements(value: &mut Value) -> usize {
 /// `forward`, so it goes right after the adjacency it annotates. `value_references`
 /// ranks last because it is both the smallest map and the one an "unreferenced"
 /// claim depends on.
-const DETAIL_SECTION_KEYS: [&str; 14] = [
+const DETAIL_SECTION_KEYS: [&str; 18] = [
     "exports",
     "graphs",
+    "blueprint_semantics",
     "rigvm_graphs",
     "pcg_graphs",
     "state_tree_graphs",
@@ -281,6 +313,9 @@ const DETAIL_SECTION_KEYS: [&str; 14] = [
     "references",
     "inventory",
     "focused",
+    "focused_defaults",
+    "macro_closures",
+    "dependency_resolutions",
     "forward",
     "reverse",
     "editor_only_references",
@@ -288,7 +323,7 @@ const DETAIL_SECTION_KEYS: [&str; 14] = [
     "value_references",
 ];
 
-/// Tier 4 (skeleton): drop whole top-level detail sections, keeping the evidence
+/// Drop whole top-level detail sections, keeping the evidence
 /// skeleton (status/coverage/capabilities/diagnostics/known_opaque/reachability).
 fn tier_sections(value: &mut Value) -> usize {
     elide_keyed_collections(value, &DETAIL_SECTION_KEYS, true)
@@ -421,7 +456,7 @@ fn tier_truncate_sections(root: &mut Value, target: usize, compact: bool) -> usi
     dropped
 }
 
-/// Tier 5 (deepest): drop the large project `reachability` package lists, keeping
+/// Finally drop the large project `reachability` package lists, keeping
 /// `configured_roots` and the numeric `failed_assets` count. These are the last
 /// to go because they summarize resource reachability.
 fn tier_reachability_sets(value: &mut Value) -> usize {
@@ -857,6 +892,147 @@ mod tests {
                 "under-filled at {budget}: got {}",
                 text.len()
             );
+        }
+    }
+
+    #[test]
+    fn bytecode_operations_are_elided_before_summaries_and_source_evidence() {
+        let operations: Vec<_> = (0..80)
+            .map(|offset| {
+                json!({
+                    "serialized_offset": offset * 5,
+                    "vm_offset": offset * 5,
+                    "opcode": "EX_IntConst",
+                    "complete": true,
+                    "operands": [{ "kind": "integer", "value": "x".repeat(300) }]
+                })
+            })
+            .collect();
+        let report = json!({
+            "schema_version": 1,
+            "status": "complete",
+            "coverage": { "exports_total": 1 },
+            "capabilities": [{ "kind": "blueprint_bytecode", "status": "complete" }],
+            "exports": [{ "name": "ReceiveBeginPlay", "properties": [{"name": "Important", "value": 42}],
+                "script": { "bytecode": {
+                    "buffer_size": 400, "serialized_size": 400, "expressions": 80,
+                    "opcodes": {"EX_IntConst": 80},
+                    "references": [{"kind": "function", "target": "ExecuteUbergraph_BP"}],
+                    "operations": operations
+                }}
+            }],
+            "graphs": [{"name": "EventGraph", "nodes": [{"id": 1}]}]
+        });
+        for compact in [true, false] {
+            let mut reduced = report.clone();
+            assert_eq!(tier_bytecode_operations(&mut reduced), 80);
+            assert_eq!(tier_bytecode_operations(&mut reduced), 0);
+            let budget = measure(&reduced, compact) + worst_case_block_size(compact) + 64;
+            let rendered = render_within_budget(&report, budget, compact).unwrap();
+            assert!(rendered.len() <= budget);
+            let parsed: Value = serde_json::from_str(&rendered).unwrap();
+            let code = &parsed["exports"][0]["script"]["bytecode"];
+            assert_eq!(code["operations"], json!({"@elided": 80}));
+            for field in [
+                "buffer_size",
+                "serialized_size",
+                "expressions",
+                "opcodes",
+                "references",
+            ] {
+                assert_eq!(
+                    code[field],
+                    report["exports"][0]["script"]["bytecode"][field]
+                );
+            }
+            assert!(code.get("undecoded_reason").is_none());
+            assert_eq!(parsed["status"], "complete");
+            assert_eq!(parsed["capabilities"], report["capabilities"]);
+            assert_eq!(parsed["graphs"], report["graphs"]);
+            assert_eq!(
+                parsed["exports"][0]["properties"],
+                report["exports"][0]["properties"]
+            );
+            assert_eq!(
+                parsed["output"]["elided"],
+                json!([{"section": "bytecode_operations", "dropped_elements": 80}])
+            );
+        }
+    }
+
+    #[test]
+    fn bytecode_elision_is_scoped_and_counts_all_nested_function_operations() {
+        let mut report = json!({
+            "operations": [{"unrelated": true}],
+            "focused": [{"exports": [
+                {"script": {"bytecode": {"operations": [1,2,3], "expressions": 3}}},
+                {"script": {"bytecode": {"operations": [4,5], "expressions": 2}}},
+                {"script": {"bytecode": {"operations": [], "expressions": 0}}}
+            ]}]
+        });
+        assert_eq!(tier_bytecode_operations(&mut report), 5);
+        assert_eq!(report["operations"], json!([{"unrelated": true}]));
+        assert_eq!(
+            report["focused"][0]["exports"][0]["script"]["bytecode"]["operations"],
+            json!({"@elided": 3})
+        );
+        assert_eq!(
+            report["focused"][0]["exports"][2]["script"]["bytecode"]["operations"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn blueprint_semantics_are_budget_managed_without_eliding_capabilities() {
+        let report = json!({
+            "schema_version": 1, "status": "complete",
+            "coverage": {"exports_total": 1},
+            "capabilities": [{"kind": "blueprint_logic", "status": "complete", "reason": "source evidence retained in full output"}],
+            "diagnostics": [{"code": "saved_evidence"}],
+            "blueprint_semantics": {
+                "macros": [{"name": "Macro", "details": "x".repeat(20_000)}],
+                "timelines": [{"name": "Timeline", "details": "y".repeat(20_000)}]
+            }
+        });
+        for compact in [true, false] {
+            let mut skeleton = report.clone();
+            assert_eq!(tier_sections(&mut skeleton), 2);
+            let budget = measure(&skeleton, compact) + worst_case_block_size(compact) + 64;
+            let text = render_within_budget(&report, budget, compact).unwrap();
+            assert!(text.len() <= budget);
+            let parsed: Value = serde_json::from_str(&text).unwrap();
+            assert!(parsed["blueprint_semantics"]["@elided"].is_number());
+            assert_eq!(parsed["capabilities"], report["capabilities"]);
+            assert_eq!(parsed["coverage"], report["coverage"]);
+            assert_eq!(parsed["diagnostics"], report["diagnostics"]);
+            assert_eq!(parsed["status"], "complete");
+            assert_eq!(parsed["output"]["truncated"], true);
+        }
+    }
+
+    #[test]
+    fn project_blueprint_details_honor_the_budget_and_record_elision() {
+        let report = json!({
+            "schema_version": 1, "status": "partial",
+            "analysis": {"status": "partial", "assets": 3},
+            "focused_defaults": {"/Game/Child.Child_C": [{"property":"Count", "value":"x".repeat(10000)}]},
+            "macro_closures": {"/Game/BP": {"complete":false,"unresolved_targets":["y".repeat(10000)]}},
+            "dependency_resolutions": [{"source_package":"/Game/Source","resolution":{"status":"missing_package","serialized_target":"z".repeat(10000)}}]
+        });
+        for compact in [true, false] {
+            let text = render_within_budget(&report, 3000, compact).unwrap();
+            assert!(text.len() <= 3000);
+            let parsed: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(parsed["status"], report["status"]);
+            assert_eq!(parsed["analysis"], report["analysis"]);
+            assert_eq!(parsed["output"]["truncated"], true);
+            for key in [
+                "focused_defaults",
+                "macro_closures",
+                "dependency_resolutions",
+            ] {
+                assert!(parsed[key]["@elided"].is_number(), "{key}: {parsed}");
+            }
         }
     }
 }

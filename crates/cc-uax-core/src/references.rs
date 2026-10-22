@@ -221,6 +221,14 @@ pub(crate) fn build_reference_evidence(
         for property in &export.properties {
             collect_package_paths_from_value(&property.value, &mut property_values);
         }
+        if let Some(sparse) = &export.sparse_class_data {
+            for property in &sparse.properties {
+                collect_package_paths_from_value(&property.value, &mut property_values);
+            }
+        }
+        if let Some(destination) = &export.redirector_destination {
+            collect_package_paths_from_value(destination, &mut property_values);
+        }
         // Disassembled script names its targets directly. An object or function
         // constant resolves through the import table and will simply confirm what
         // the tables already hold; a soft-object constant is a runtime path and is

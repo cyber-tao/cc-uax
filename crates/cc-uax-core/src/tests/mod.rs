@@ -1,6 +1,6 @@
 mod analysis;
 mod asset_registry;
-mod common;
+pub(crate) mod common;
 mod end_to_end;
 mod extent;
 mod model;

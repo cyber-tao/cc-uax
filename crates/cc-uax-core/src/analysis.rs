@@ -1,3 +1,4 @@
+mod blueprint;
 mod capability;
 mod coverage;
 mod ed_graph;
@@ -68,7 +69,19 @@ impl<'a> PackageView<'a> {
     }
 
     pub fn analyze(&self, view: AssetView) -> AssetAnalysis {
-        analyze_package_of_file(&self.package, self.bytes, self.file_len, view)
+        analyze_package_of_file(&self.package, self.bytes, self.file_len, view, true)
+    }
+
+    /// Retains full decoding and reference checks without materializing detailed
+    /// bytecode operations or duplicate semantic views for the project index.
+    pub fn analyze_for_index(&self) -> AssetAnalysis {
+        analyze_package_of_file(
+            &self.package,
+            self.bytes,
+            self.file_len,
+            AssetView::Full,
+            false,
+        )
     }
 
     pub fn package_name(&self) -> &str {
@@ -82,7 +95,7 @@ impl<'a> PackageView<'a> {
 
 #[cfg(test)]
 pub(crate) fn analyze_package(package: &Package, bytes: &[u8], view: AssetView) -> AssetAnalysis {
-    analyze_package_of_file(package, bytes, bytes.len() as u64, view)
+    analyze_package_of_file(package, bytes, bytes.len() as u64, view, true)
 }
 
 /// `bytes` bounds every read; `file_len` is only what the report says the file
@@ -93,11 +106,12 @@ fn analyze_package_of_file(
     bytes: &[u8],
     file_len: u64,
     view: AssetView,
+    detailed: bool,
 ) -> AssetAnalysis {
     let wants_logic = matches!(view, AssetView::Logic | AssetView::Full);
     let wants_properties = matches!(view, AssetView::Properties | AssetView::Full);
     let wants_references = matches!(view, AssetView::References | AssetView::Full);
-    let options = build_decode_options(view);
+    let options = build_decode_options(view, detailed);
     let mut report = package.decode(bytes, &options);
     let rigvm_adapter = if wants_logic {
         build_rigvm_graphs(&report)
@@ -127,6 +141,9 @@ fn analyze_package_of_file(
         .collect::<Vec<_>>();
     let pcg_adapter = build_pcg_graphs(if wants_logic { &exports } else { &[] });
     let state_tree_adapter = build_state_tree_graphs(if wants_logic { &exports } else { &[] });
+    let blueprint_semantics = (wants_logic && detailed)
+        .then(|| blueprint::build_blueprint_semantics(&exports, &graphs))
+        .flatten();
     known_opaque.extend(pcg_adapter.known_opaque.iter().cloned());
     known_opaque.extend(state_tree_adapter.known_opaque.iter().cloned());
     dedupe_known_opaque(&mut known_opaque);
@@ -181,7 +198,7 @@ fn analyze_package_of_file(
         || incomplete_property_values > 0;
     let graph_partial_reason = graph_coverage.partial_reason(&graphs);
 
-    let capabilities = build_capabilities(
+    let mut capabilities = build_capabilities(
         &report,
         package,
         CapabilityInputs {
@@ -206,6 +223,55 @@ fn analyze_package_of_file(
         &mut known_opaque,
     );
 
+    if detailed && wants_logic {
+        let bytecode: Vec<_> = exports
+            .iter()
+            .filter_map(|e| e.script.as_ref()?.bytecode.as_ref())
+            .collect();
+        if !bytecode.is_empty() {
+            let incomplete = bytecode
+                .iter()
+                .filter(|b| {
+                    b.undecoded_reason.is_some()
+                        || b.operations
+                            .as_ref()
+                            .is_none_or(|ops| ops.iter().any(|op| !op.complete))
+                })
+                .count();
+            capabilities.push(AnalysisCapability {
+                kind: CapabilityKind::BlueprintBytecodeOperations,
+                status: if incomplete == 0 { AnalysisStatus::Complete } else { AnalysisStatus::Partial },
+                detail: Some(format!("{} saved script streams requested ordered operations; {incomplete} incomplete; offsets distinguish serialized bytes and VM memory",bytecode.len())),
+            });
+        }
+    }
+    let sparse_count = exports
+        .iter()
+        .filter(|e| e.sparse_class_data.is_some())
+        .count();
+    let sparse_failures = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == DiagnosticCode::SparseClassDataUndecoded)
+        .count();
+    if sparse_count > 0 || sparse_failures > 0 {
+        capabilities.push(AnalysisCapability {
+            kind: CapabilityKind::BlueprintSparseClassData,
+            status: if sparse_failures == 0 { AnalysisStatus::Complete } else { AnalysisStatus::Partial },
+            detail: Some(format!("{sparse_count} saved CDO sparse-data records decoded; {sparse_failures} undecoded; omitted and inherited defaults are not synthesized")),
+        });
+    }
+    let redirectors = exports
+        .iter()
+        .filter(|e| e.class == "/Script/CoreUObject.ObjectRedirector")
+        .collect::<Vec<_>>();
+    if !redirectors.is_empty() {
+        capabilities.push(AnalysisCapability {
+            kind: CapabilityKind::RedirectorDestination,
+            status: if redirectors.iter().all(|e| e.redirector_destination.is_some()) { AnalysisStatus::Complete } else { AnalysisStatus::Partial },
+            detail: Some("Serialized destination only; project resolution reports missing packages and cycles separately".to_owned()),
+        });
+    }
     let known_opaque_regions = known_opaque.len();
     // Export-level regions partition export bytes; value-level ones sit inside
     // a decoded property's span, so summing both would count those bytes twice.
@@ -345,6 +411,7 @@ fn analyze_package_of_file(
             .then(|| package.package_metadata.clone())
             .flatten(),
         graphs,
+        blueprint_semantics,
         rigvm_graphs: rigvm_adapter.graphs,
         pcg_graphs: pcg_adapter.graphs,
         state_tree_graphs: state_tree_adapter.graphs,
@@ -355,8 +422,8 @@ fn analyze_package_of_file(
     }
 }
 
-fn build_decode_options(view: AssetView) -> DecodeOptions {
-    match view {
+fn build_decode_options(view: AssetView, detailed: bool) -> DecodeOptions {
+    let mut options = match view {
         AssetView::Summary | AssetView::References => DecodeOptions::none(),
         AssetView::Logic => {
             let mut options = DecodeOptions::none();
@@ -371,5 +438,9 @@ fn build_decode_options(view: AssetView) -> DecodeOptions {
             options
         }
         AssetView::Full => DecodeOptions::full(),
-    }
+    };
+    options.capture_bytecode_operations =
+        detailed && matches!(view, AssetView::Logic | AssetView::Full);
+    options.blueprint_semantics = detailed && matches!(view, AssetView::Logic | AssetView::Full);
+    options
 }

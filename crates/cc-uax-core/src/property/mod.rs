@@ -310,6 +310,26 @@ pub fn parse_struct_properties_report(
     parse_nested_report(r, ctx, end_limit, path, BlockOwner::Struct(struct_name))
 }
 
+pub(crate) fn parse_reflected_struct_properties_report(
+    r: &mut Reader,
+    ctx: &ParseCtx,
+    end_limit: u64,
+    path: &str,
+    struct_name: &str,
+    declarations: &dyn ContainerDeclarations,
+) -> PropertyParse {
+    parse_nested_report(
+        r,
+        ctx,
+        end_limit,
+        path,
+        BlockOwner::Class {
+            name: struct_name,
+            reflected: Some(declarations),
+        },
+    )
+}
+
 fn parse_nested_report(
     r: &mut Reader,
     ctx: &ParseCtx,

@@ -21,6 +21,7 @@ struct ReflectedStruct {
     /// reachable from here.
     super_struct: Option<i32>,
     fields: Vec<DecodedField>,
+    functions: HashMap<String, String>,
 }
 
 /// The `ChildProperties` of every reflected class export of a package, by
@@ -41,6 +42,11 @@ impl PackageReflection {
                         super_struct: (script_struct.super_struct_index > 0)
                             .then_some(script_struct.super_struct_index),
                         fields: script_struct.properties.clone(),
+                        functions: script_struct
+                            .class
+                            .as_ref()
+                            .map(|class| class.functions.iter().cloned().collect())
+                            .unwrap_or_default(),
                     },
                 ))
             })
@@ -55,6 +61,28 @@ impl PackageReflection {
             reflection: self,
             class: class_index,
         })
+    }
+
+    pub(super) fn field(&self, mut index: i32, name: &str) -> Option<&DecodedField> {
+        for _ in 0..MAX_SUPER_STRUCT_DEPTH {
+            let declaration = self.structs.get(&index)?;
+            if let Some(field) = declaration.fields.iter().find(|field| field.name == name) {
+                return Some(field);
+            }
+            index = declaration.super_struct?;
+        }
+        None
+    }
+
+    pub(super) fn function(&self, mut index: i32, name: &str) -> Option<&str> {
+        for _ in 0..MAX_SUPER_STRUCT_DEPTH {
+            let declaration = self.structs.get(&index)?;
+            if let Some(target) = declaration.functions.get(name) {
+                return Some(target);
+            }
+            index = declaration.super_struct?;
+        }
+        None
     }
 }
 

@@ -3,7 +3,10 @@ mod budget;
 
 use crate::args::{AssetArgs, AssetViewArg, Cli, Command, ProjectArgs};
 use anyhow::{Context, Result};
-use cc_uax_core::{AnalysisStatus, AssetAnalysis, AssetView, PackageView};
+use cc_uax_core::{
+    AnalysisStatus, AssetAnalysis, AssetView, BlueprintSemantics, PackageView,
+    package_path_from_object_path,
+};
 use cc_uax_project::{
     AssetKind, AssetOwnership, CachePathPolicy, MountTable, ProjectIndex, ProjectLayout,
     ProjectScanner, ScanDiagnosticSeverity, ScanFailureStage, ScanMode, ScanOptions,
@@ -16,6 +19,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Bumped to 16 for dependency resolutions, focused default provenance and
+/// explicit saved macro-body closures.
 /// Bumped to 15: the report gained `editor_only_references`, the `forward` edges UE
 /// recorded as not used in game, and `reachability.editor_only_reachable`, the
 /// packages only those edges keep in `reachable_runtime_packages`.
@@ -45,7 +50,7 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 15;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 16;
 
 pub fn run(cli: Cli) -> ExitCode {
     match execute(&cli) {
@@ -407,6 +412,12 @@ struct ProjectReport {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     ownership_closure: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    dependency_resolutions: Vec<cc_uax_project::DependencyResolution>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    focused_defaults: BTreeMap<String, Vec<cc_uax_project::DefaultValueResolution>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    macro_closures: BTreeMap<String, cc_uax_project::MacroClosure>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     failures: Vec<ProjectIssue>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     diagnostics: Vec<ProjectIssue>,
@@ -475,6 +486,28 @@ impl ProjectReport {
                 message: diagnostic.message.clone(),
             })
             .collect();
+        let focused_defaults = focused_defaults(index, &focused);
+        let (catalogs, macro_issues) = macro_catalogs(index, &focused);
+        let macro_closures = focused
+            .iter()
+            .filter_map(|(package, analysis)| {
+                let semantic = analysis.blueprint_semantics.as_ref()?;
+                (!semantic.macros.is_empty()).then(|| {
+                    (package.clone(), {
+                        let mut closure =
+                            cc_uax_project::resolve_macro_closure(package, semantic, &catalogs);
+                        for target in &closure.unresolved_targets {
+                            if let Some(dependency) = package_path_from_object_path(target)
+                                && let Some(issue) = macro_issues.get(&dependency)
+                            {
+                                closure.dependency_issues.insert(dependency, issue.clone());
+                            }
+                        }
+                        closure
+                    })
+                })
+            })
+            .collect();
         Self {
             schema_version: PROJECT_REPORT_SCHEMA_VERSION,
             status,
@@ -498,11 +531,106 @@ impl ProjectReport {
             value_references: index.value_references.clone(),
             editor_only_references: index.editor_only_references.clone(),
             ownership_closure: index.ownership_closure.clone(),
+            dependency_resolutions: index.dependency_resolutions.clone(),
+            focused_defaults,
+            macro_closures,
             failures,
             diagnostics,
             focused,
         }
     }
+}
+
+fn focused_defaults(
+    index: &ProjectIndex,
+    focused: &BTreeMap<String, AssetAnalysis>,
+) -> BTreeMap<String, Vec<cc_uax_project::DefaultValueResolution>> {
+    let mut classes = Vec::new();
+    for package in focused.keys() {
+        let Some(record) = index.assets.get(package) else {
+            continue;
+        };
+        for class in &record.analysis.resolution.classes {
+            let class_path = if class.class.starts_with('/') {
+                class.class.clone()
+            } else {
+                format!("{package}.{}", class.class)
+            };
+            classes.push(class_path);
+        }
+    }
+    index.resolve_class_default_fields(&classes)
+}
+
+fn macro_catalogs(
+    index: &ProjectIndex,
+    focused: &BTreeMap<String, AssetAnalysis>,
+) -> (
+    BTreeMap<String, BlueprintSemantics>,
+    BTreeMap<String, String>,
+) {
+    let mut issues = BTreeMap::new();
+    let mut catalogs: BTreeMap<_, _> = focused
+        .iter()
+        .filter_map(|(p, a)| {
+            a.blueprint_semantics
+                .as_ref()
+                .map(|s| (p.clone(), s.clone()))
+        })
+        .collect();
+    let mut visited: BTreeSet<_> = focused.keys().cloned().collect();
+    let mut queue: Vec<_> = catalogs
+        .values()
+        .flat_map(|s| s.macros.iter())
+        .filter_map(|m| m.target_graph.as_deref())
+        .filter_map(package_path_from_object_path)
+        .collect();
+    while let Some(package) = queue.pop() {
+        if !visited.insert(package.clone()) {
+            continue;
+        }
+        let Some(record) = index.assets.get(&package) else {
+            issues.insert(
+                package,
+                "Macro dependency is not indexed in the supplied mounts".to_owned(),
+            );
+            continue;
+        };
+        let path = &record.file_path;
+        let analysis = (|| -> std::result::Result<AssetAnalysis, String> {
+            let bytes = read_package_file(path)
+                .map_err(|e| format!("Failed to read macro dependency: {e}"))?;
+            let view = PackageView::parse_prefix(&bytes.bytes, bytes.file_len)
+                .map_err(|e| format!("Failed to parse macro dependency: {e}"))?;
+            catch_decoder_panic(|| view.analyze(AssetView::Logic))
+                .map_err(|e| format!("Failed to analyze macro dependency: {e}"))
+        })();
+        let semantic = match analysis {
+            Ok(analysis) => match analysis.blueprint_semantics {
+                Some(semantic) => semantic,
+                None => {
+                    issues.insert(
+                        package,
+                        "Dependency has no saved Blueprint semantic catalog".to_owned(),
+                    );
+                    continue;
+                }
+            },
+            Err(error) => {
+                issues.insert(package, error);
+                continue;
+            }
+        };
+        queue.extend(
+            semantic
+                .macros
+                .iter()
+                .filter_map(|m| m.target_graph.as_deref())
+                .filter_map(package_path_from_object_path),
+        );
+        catalogs.insert(package, semantic);
+    }
+    (catalogs, issues)
 }
 
 #[derive(Debug, Serialize)]
@@ -548,7 +676,7 @@ impl ProjectAsset {
             relative_path: record.relative_path.clone(),
             kind: record.asset_kind,
             ownership: record.ownership.clone(),
-            analysis: record.analysis.clone(),
+            analysis: record.analysis.inventory_summary(),
         }
     }
 }

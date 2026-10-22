@@ -177,7 +177,7 @@ pub struct KnownOpaqueGroup {
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssetAnalysisSummary {
     pub status: AnalysisStatus,
     /// `FileVersionUE5` of an analysed UE5-format package, or `None` when the
@@ -224,9 +224,34 @@ pub struct AssetAnalysisSummary {
     /// Absent for a package that was never parsed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_evidence: Option<ReferenceEvidence>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::AssetResolutionEvidence::is_empty"
+    )]
+    pub resolution: crate::AssetResolutionEvidence,
 }
 
 impl AssetAnalysisSummary {
+    pub fn inventory_summary(&self) -> Self {
+        Self {
+            status: self.status,
+            file_version_ue5: self.file_version_ue5,
+            file_version_ue4: self.file_version_ue4,
+            engine_release: self.engine_release,
+            unsupported_reason: self.unsupported_reason.clone(),
+            coverage: self.coverage.clone(),
+            capabilities: self.capabilities.clone(),
+            graphs: self.graphs.clone(),
+            rigvm_graphs: self.rigvm_graphs.clone(),
+            pcg_graphs: self.pcg_graphs.clone(),
+            state_tree_graphs: self.state_tree_graphs.clone(),
+            diagnostics: self.diagnostics.clone(),
+            known_opaque: self.known_opaque.clone(),
+            reference_evidence: self.reference_evidence.clone(),
+            resolution: crate::AssetResolutionEvidence::default(),
+        }
+    }
+
     /// Summary for a mapped package the parser deliberately does not target. The
     /// file is real evidence about the project, so it stays in the inventory as
     /// `unsupported` instead of being reduced to a scan failure.
@@ -247,6 +272,7 @@ impl AssetAnalysisSummary {
             diagnostics: AnalysisDiagnosticSummary::default(),
             known_opaque: KnownOpaqueSummary::default(),
             reference_evidence: None,
+            resolution: crate::AssetResolutionEvidence::default(),
         }
     }
 
@@ -333,6 +359,7 @@ impl AssetAnalysisSummary {
             diagnostics: AnalysisDiagnosticSummary::from_diagnostics(&analysis.diagnostics),
             known_opaque: KnownOpaqueSummary::from_regions(&analysis.known_opaque),
             reference_evidence: analysis.reference_evidence.clone(),
+            resolution: crate::AssetResolutionEvidence::from_analysis(analysis),
         }
     }
 }
