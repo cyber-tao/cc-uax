@@ -3,6 +3,7 @@ use super::typed::{
     string,
 };
 use crate::blueprint_models::*;
+use crate::decode::is_anim_graph_node_class;
 use crate::graph_models::LogicGraph;
 use crate::model::{AssetExport, AssetProperty};
 use std::collections::{BTreeSet, HashMap};
@@ -117,9 +118,7 @@ pub(super) fn build_blueprint_semantics(
         ) {
             result.curves.push(curve(export));
         }
-        if export.class.starts_with("/Script/AnimGraph.")
-            && (export.class.contains("AnimGraphNode_") || export.class.contains("AnimState"))
-        {
+        if is_anim_graph_node_class(&export.class) {
             result.animation_nodes.push(animation_node(export, graphs));
         }
     }
@@ -525,6 +524,29 @@ mod tests {
             result.animation_nodes[0].bound_graph.as_deref(),
             Some("BP.Transition")
         );
+    }
+
+    #[test]
+    fn plugin_module_animation_nodes_are_listed_but_graphs_are_not() {
+        let result = build_blueprint_semantics(
+            &[
+                export(
+                    1,
+                    "/Script/ControlRigDeveloper.AnimGraphNode_ControlRig",
+                    vec![],
+                ),
+                export(2, "/Script/IKRigDeveloper.AnimGraphNode_IKRig", vec![]),
+                export(3, "/Script/AnimGraph.AnimationStateMachineGraph", vec![]),
+            ],
+            &[],
+        )
+        .unwrap();
+        let listed: Vec<_> = result
+            .animation_nodes
+            .iter()
+            .map(|node| (node.node_index, node.role.as_str()))
+            .collect();
+        assert_eq!(listed, [(1, "animation"), (2, "animation")]);
     }
 
     #[test]

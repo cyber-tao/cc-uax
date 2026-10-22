@@ -709,8 +709,24 @@ fn decodes_before_reflection(class_full: &str, has_property_objects: bool) -> bo
             && (is_uproperty_class(class_full) || is_function_class(class_full)))
 }
 
+/// Every class deriving from a `UAnimGraphNode_*` class, engine or plugin, is itself
+/// named `UAnimGraphNode_*`, and the state-machine node family is exactly the five
+/// `UAnimState*Node` classes of the AnimGraph module (unchanged in UE 5.0-5.8).
+pub(crate) fn is_anim_graph_node_class(class: &str) -> bool {
+    let name = class.rsplit(['.', '/']).next().unwrap_or(class);
+    name.starts_with("AnimGraphNode_")
+        || matches!(
+            name,
+            "AnimStateNode"
+                | "AnimStateTransitionNode"
+                | "AnimStateEntryNode"
+                | "AnimStateConduitNode"
+                | "AnimStateAliasNode"
+        )
+}
+
 fn is_blueprint_semantic_class(class: &str) -> bool {
-    class.starts_with("/Script/AnimGraph.")
+    is_anim_graph_node_class(class)
         || class.ends_with("Blueprint")
         || matches!(
             class.rsplit(['.', '/']).next().unwrap_or(class),
@@ -1186,4 +1202,28 @@ pub(crate) fn is_niagara_compiled_class(class: &str) -> bool {
             simple,
             "NiagaraSystem" | "NiagaraScript" | "NiagaraEmitter" | "NiagaraSimulationStageBase"
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anim_graph_nodes_are_recognized_by_class_name_in_any_module() {
+        for class in [
+            "/Script/AnimGraph.AnimGraphNode_StateMachine",
+            "/Script/ControlRigDeveloper.AnimGraphNode_ControlRig",
+            "/Script/AnimGraph.AnimStateTransitionNode",
+        ] {
+            assert!(is_anim_graph_node_class(class), "{class}");
+            assert!(is_blueprint_semantic_class(class), "{class}");
+        }
+        for class in [
+            "/Script/AnimGraph.AnimationGraph",
+            "/Script/AnimGraph.AnimationStateMachineGraph",
+        ] {
+            assert!(!is_anim_graph_node_class(class), "{class}");
+            assert!(!is_blueprint_semantic_class(class), "{class}");
+        }
+    }
 }
