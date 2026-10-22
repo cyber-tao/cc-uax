@@ -1,6 +1,12 @@
-use cc_uax_core::{BlueprintMacroBody, BlueprintSemantics};
+use crate::isolation::catch_decoder_panic;
+use crate::package_file::read_package_file;
+use crate::{AssetRecord, ProjectIndex};
+use cc_uax_core::{
+    AssetAnalysis, AssetView, BlueprintMacroBody, BlueprintSemantics, PackageView,
+    package_path_from_object_path,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MacroClosure {
@@ -20,6 +26,104 @@ fn absolute(package: &str, path: &str) -> String {
     }
 }
 
+impl ProjectIndex {
+    /// Macro closures of the focused Blueprints. Dependency packages are looked up
+    /// case-insensitively, like UE package names, and loaded from disk through the
+    /// indexed record; a dependency that cannot be loaded is recorded as an issue on
+    /// every closure that needs it.
+    pub fn focused_macro_closures(
+        &self,
+        focused: &BTreeMap<String, AssetAnalysis>,
+    ) -> BTreeMap<String, MacroClosure> {
+        self.focused_macro_closures_with(focused, load_macro_dependency)
+    }
+
+    pub(crate) fn focused_macro_closures_with(
+        &self,
+        focused: &BTreeMap<String, AssetAnalysis>,
+        load: impl Fn(&AssetRecord) -> Result<BlueprintSemantics, String>,
+    ) -> BTreeMap<String, MacroClosure> {
+        let records: HashMap<String, &AssetRecord> = self
+            .assets
+            .iter()
+            .rev()
+            .map(|(package, record)| (package.to_ascii_lowercase(), record))
+            .collect();
+        let mut issues: HashMap<String, String> = HashMap::new();
+        let mut catalogs: BTreeMap<_, _> = focused
+            .iter()
+            .filter_map(|(p, a)| {
+                a.blueprint_semantics
+                    .as_ref()
+                    .map(|s| (p.clone(), s.clone()))
+            })
+            .collect();
+        let mut visited: BTreeSet<_> = focused.keys().map(|p| p.to_ascii_lowercase()).collect();
+        let mut queue: Vec<_> = catalogs
+            .values()
+            .flat_map(|s| s.macros.iter())
+            .filter_map(|m| m.target_graph.as_deref())
+            .filter_map(package_path_from_object_path)
+            .collect();
+        while let Some(package) = queue.pop() {
+            let key = package.to_ascii_lowercase();
+            if !visited.insert(key.clone()) {
+                continue;
+            }
+            let Some(record) = records.get(&key) else {
+                issues.insert(
+                    key,
+                    "Macro dependency is not indexed in the supplied mounts".to_owned(),
+                );
+                continue;
+            };
+            match load(record) {
+                Ok(semantic) => {
+                    queue.extend(
+                        semantic
+                            .macros
+                            .iter()
+                            .filter_map(|m| m.target_graph.as_deref())
+                            .filter_map(package_path_from_object_path),
+                    );
+                    catalogs.insert(package, semantic);
+                }
+                Err(error) => {
+                    issues.insert(key, error);
+                }
+            }
+        }
+        focused
+            .iter()
+            .filter_map(|(package, analysis)| {
+                let semantic = analysis.blueprint_semantics.as_ref()?;
+                (!semantic.macros.is_empty()).then(|| {
+                    let mut closure = resolve_macro_closure(package, semantic, &catalogs);
+                    for target in &closure.unresolved_targets {
+                        if let Some(dependency) = package_path_from_object_path(target)
+                            && let Some(issue) = issues.get(&dependency.to_ascii_lowercase())
+                        {
+                            closure.dependency_issues.insert(dependency, issue.clone());
+                        }
+                    }
+                    (package.clone(), closure)
+                })
+            })
+            .collect()
+    }
+}
+
+fn load_macro_dependency(record: &AssetRecord) -> Result<BlueprintSemantics, String> {
+    let bytes = read_package_file(&record.file_path)
+        .map_err(|e| format!("Failed to read macro dependency: {e}"))?;
+    let view = PackageView::parse_prefix(&bytes.bytes, bytes.file_len)
+        .map_err(|e| format!("Failed to parse macro dependency: {e}"))?;
+    catch_decoder_panic(|| view.analyze(AssetView::Logic))
+        .map_err(|e| format!("Failed to analyze macro dependency: {e}"))?
+        .blueprint_semantics
+        .ok_or_else(|| "Dependency has no saved Blueprint semantic catalog".to_owned())
+}
+
 /// Resolves only explicitly supplied saved graph catalogs; missing packages are
 /// evidence gaps, never a reason to start an engine or guess a macro body.
 pub fn resolve_macro_closure(
@@ -34,7 +138,10 @@ pub fn resolve_macro_closure(
         .chain(std::iter::once((package, roots)))
     {
         for body in &semantics.macro_bodies {
-            bodies.insert(absolute(source, &body.graph_path), (source, body));
+            bodies.insert(
+                absolute(source, &body.graph_path).to_ascii_lowercase(),
+                (source, body),
+            );
         }
     }
     let mut pending: Vec<_> = roots
@@ -43,7 +150,7 @@ pub fn resolve_macro_closure(
         .filter_map(|m| m.target_graph.as_ref())
         .map(|p| (absolute(package, p), false))
         .collect();
-    let mut active = Vec::new();
+    let mut active: Vec<String> = Vec::new();
     let mut visited = BTreeSet::new();
     let mut graphs = BTreeMap::new();
     let mut missing = BTreeSet::new();
@@ -61,20 +168,20 @@ pub fn resolve_macro_closure(
             active.pop();
             continue;
         }
-        if let Some(position) = active.iter().position(|p| p == &path) {
+        if let Some(position) = active.iter().position(|p| p.eq_ignore_ascii_case(&path)) {
             let mut cycle = active[position..].to_vec();
             cycle.push(path);
             cycles.insert(cycle);
             continue;
         }
-        if !visited.insert(path.clone()) {
+        if !visited.insert(path.to_ascii_lowercase()) {
             continue;
         }
-        let Some((source, body)) = bodies.get(&path) else {
+        let Some((source, body)) = bodies.get(&path.to_ascii_lowercase()) else {
             missing.insert(path);
             continue;
         };
-        let semantics = if *source == package {
+        let semantics = if source.eq_ignore_ascii_case(package) {
             Some(roots)
         } else {
             catalogs.get(*source)
@@ -155,6 +262,30 @@ mod tests {
         assert_eq!(result.graphs.len(), 2);
         assert!(!result.graphs.contains_key("/Engine/M.M.Unused"));
     }
+    #[test]
+    fn graph_paths_match_case_insensitively_and_keep_the_referenced_spelling() {
+        let roots = BlueprintSemantics {
+            macros: vec![call("/game/m.m.first")],
+            ..Default::default()
+        };
+        let catalogs = BTreeMap::from([(
+            "/Game/M".to_owned(),
+            BlueprintSemantics {
+                macro_bodies: vec![
+                    body("M.First", &["/GAME/M.M.Second"]),
+                    body("M.Second", &[]),
+                ],
+                ..Default::default()
+            },
+        )]);
+        let result = resolve_macro_closure("/Game/BP", &roots, &catalogs);
+        assert!(result.complete, "{:?}", result.unresolved_targets);
+        assert_eq!(
+            result.graphs.keys().collect::<Vec<_>>(),
+            ["/GAME/M.M.Second", "/game/m.m.first"]
+        );
+    }
+
     #[test]
     fn cycles_and_unavailable_dependencies_are_explicit() {
         let roots = BlueprintSemantics {

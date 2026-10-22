@@ -7,7 +7,7 @@ use crate::{
     ScanFailureStage, SerializedClassDefaults, SerializedRedirector,
 };
 use cc_uax_core::{AssetProperty, AssetView, DecodedValue, PackageView, PropertyDecodeStatus};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 fn record(root: &Path, package: &str, objects: &[&str]) -> AssetRecord {
@@ -791,4 +791,100 @@ fn scalar_children_do_not_hide_nested_references_or_change_source_paths() {
         reference.source_paths,
         ["/exports/1/properties/0/value/r~1g~0b/3"]
     );
+}
+
+fn macro_call(target: &str) -> cc_uax_core::BlueprintMacroInstance {
+    cc_uax_core::BlueprintMacroInstance {
+        node_index: 1,
+        node_path: "BP.Call".to_owned(),
+        owner_graph: "BP.Graph".to_owned(),
+        target_graph: Some(target.to_owned()),
+        target_blueprint: None,
+        target_guid: None,
+        resolution: cc_uax_core::MacroTargetResolution::ExternalPackage,
+        evidence: cc_uax_core::BlueprintEvidence {
+            export_index: 1,
+            property_path: "MacroGraphReference".to_owned(),
+        },
+    }
+}
+
+fn macro_body(path: &str, called: &[&str]) -> cc_uax_core::BlueprintMacroBody {
+    cc_uax_core::BlueprintMacroBody {
+        graph_index: 1,
+        graph_path: path.to_owned(),
+        node_indices: vec![2],
+        called_graphs: called.iter().map(|target| (*target).to_owned()).collect(),
+    }
+}
+
+fn macro_focus(caller_target: &str) -> BTreeMap<String, cc_uax_core::AssetAnalysis> {
+    let bytes = minimal_package();
+    let mut analysis = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+    analysis.blueprint_semantics = Some(cc_uax_core::BlueprintSemantics {
+        macros: vec![macro_call(caller_target)],
+        ..Default::default()
+    });
+    BTreeMap::from([("/Game/Caller".to_owned(), analysis)])
+}
+
+fn macro_project(root: &Path, packages: &[&str]) -> ProjectIndex {
+    let mut records = vec![record(root, "/Game/Caller", &["Caller"])];
+    records.extend(
+        packages
+            .iter()
+            .map(|package| record(root, package, &["Lib"])),
+    );
+    index(root, records, Vec::new())
+}
+
+#[test]
+fn macro_dependencies_are_found_case_insensitively_and_transitively() {
+    let root = temp_project("macro_dependency_case");
+    let project = macro_project(&root, &["/Game/Lib1", "/Game/Lib2"]);
+    let focused = macro_focus("/game/LIB1.Lib1.A");
+    let closures = project.focused_macro_closures_with(&focused, |record| {
+        Ok(match record.package_path.as_str() {
+            "/Game/Lib1" => cc_uax_core::BlueprintSemantics {
+                macros: vec![macro_call("/Game/Lib2.Lib2.B")],
+                macro_bodies: vec![macro_body("Lib1.A", &["/Game/Lib2.Lib2.B"])],
+                ..Default::default()
+            },
+            _ => cc_uax_core::BlueprintSemantics {
+                macro_bodies: vec![macro_body("Lib2.B", &[])],
+                ..Default::default()
+            },
+        })
+    });
+    let closure = &closures["/Game/Caller"];
+    assert!(closure.complete, "{:?}", closure.unresolved_targets);
+    assert_eq!(closure.graphs.len(), 2);
+    assert!(closure.dependency_issues.is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn unindexed_and_unloadable_macro_dependencies_are_recorded_as_issues() {
+    let root = temp_project("macro_dependency_issues");
+    let project = macro_project(&root, &["/Game/Broken"]);
+    let missing = project
+        .focused_macro_closures_with(&macro_focus("/Game/Absent.Absent.A"), |_| {
+            panic!("an unindexed dependency has nothing to load")
+        });
+    let closure = &missing["/Game/Caller"];
+    assert!(!closure.complete);
+    assert_eq!(
+        closure.dependency_issues["/Game/Absent"],
+        "Macro dependency is not indexed in the supplied mounts"
+    );
+    let broken = project.focused_macro_closures_with(&macro_focus("/Game/Broken.Broken.A"), |_| {
+        Err("Failed to read macro dependency: denied".to_owned())
+    });
+    let closure = &broken["/Game/Caller"];
+    assert!(!closure.complete);
+    assert_eq!(
+        closure.dependency_issues["/Game/Broken"],
+        "Failed to read macro dependency: denied"
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -3,10 +3,7 @@ mod budget;
 
 use crate::args::{AssetArgs, AssetViewArg, Cli, Command, ProjectArgs};
 use anyhow::{Context, Result};
-use cc_uax_core::{
-    AnalysisStatus, AssetAnalysis, AssetView, BlueprintSemantics, PackageView,
-    package_path_from_object_path,
-};
+use cc_uax_core::{AnalysisStatus, AssetAnalysis, AssetView, PackageView};
 use cc_uax_project::{
     AssetKind, AssetOwnership, CachePathPolicy, MountTable, ProjectIndex, ProjectLayout,
     ProjectScanner, ScanDiagnosticSeverity, ScanFailureStage, ScanMode, ScanOptions,
@@ -491,27 +488,7 @@ impl ProjectReport {
             })
             .collect();
         let focused_defaults = focused_defaults(index, &focused);
-        let (catalogs, macro_issues) = macro_catalogs(index, &focused);
-        let macro_closures = focused
-            .iter()
-            .filter_map(|(package, analysis)| {
-                let semantic = analysis.blueprint_semantics.as_ref()?;
-                (!semantic.macros.is_empty()).then(|| {
-                    (package.clone(), {
-                        let mut closure =
-                            cc_uax_project::resolve_macro_closure(package, semantic, &catalogs);
-                        for target in &closure.unresolved_targets {
-                            if let Some(dependency) = package_path_from_object_path(target)
-                                && let Some(issue) = macro_issues.get(&dependency)
-                            {
-                                closure.dependency_issues.insert(dependency, issue.clone());
-                            }
-                        }
-                        closure
-                    })
-                })
-            })
-            .collect();
+        let macro_closures = index.focused_macro_closures(&focused);
         Self {
             schema_version: PROJECT_REPORT_SCHEMA_VERSION,
             status,
@@ -564,77 +541,6 @@ fn focused_defaults(
         }
     }
     index.resolve_class_default_fields(&classes)
-}
-
-fn macro_catalogs(
-    index: &ProjectIndex,
-    focused: &BTreeMap<String, AssetAnalysis>,
-) -> (
-    BTreeMap<String, BlueprintSemantics>,
-    BTreeMap<String, String>,
-) {
-    let mut issues = BTreeMap::new();
-    let mut catalogs: BTreeMap<_, _> = focused
-        .iter()
-        .filter_map(|(p, a)| {
-            a.blueprint_semantics
-                .as_ref()
-                .map(|s| (p.clone(), s.clone()))
-        })
-        .collect();
-    let mut visited: BTreeSet<_> = focused.keys().cloned().collect();
-    let mut queue: Vec<_> = catalogs
-        .values()
-        .flat_map(|s| s.macros.iter())
-        .filter_map(|m| m.target_graph.as_deref())
-        .filter_map(package_path_from_object_path)
-        .collect();
-    while let Some(package) = queue.pop() {
-        if !visited.insert(package.clone()) {
-            continue;
-        }
-        let Some(record) = index.assets.get(&package) else {
-            issues.insert(
-                package,
-                "Macro dependency is not indexed in the supplied mounts".to_owned(),
-            );
-            continue;
-        };
-        let path = &record.file_path;
-        let analysis = (|| -> std::result::Result<AssetAnalysis, String> {
-            let bytes = read_package_file(path)
-                .map_err(|e| format!("Failed to read macro dependency: {e}"))?;
-            let view = PackageView::parse_prefix(&bytes.bytes, bytes.file_len)
-                .map_err(|e| format!("Failed to parse macro dependency: {e}"))?;
-            catch_decoder_panic(|| view.analyze(AssetView::Logic))
-                .map_err(|e| format!("Failed to analyze macro dependency: {e}"))
-        })();
-        let semantic = match analysis {
-            Ok(analysis) => match analysis.blueprint_semantics {
-                Some(semantic) => semantic,
-                None => {
-                    issues.insert(
-                        package,
-                        "Dependency has no saved Blueprint semantic catalog".to_owned(),
-                    );
-                    continue;
-                }
-            },
-            Err(error) => {
-                issues.insert(package, error);
-                continue;
-            }
-        };
-        queue.extend(
-            semantic
-                .macros
-                .iter()
-                .filter_map(|m| m.target_graph.as_deref())
-                .filter_map(package_path_from_object_path),
-        );
-        catalogs.insert(package, semantic);
-    }
-    (catalogs, issues)
 }
 
 #[derive(Debug, Serialize)]
