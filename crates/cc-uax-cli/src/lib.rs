@@ -323,7 +323,7 @@ fn glob_match(pattern: &str, value: &str) -> bool {
     prev[value_len]
 }
 
-fn write_json<T: Serialize>(
+fn write_json<T: budget::BudgetSource>(
     value: T,
     compact: bool,
     max_output_bytes: Option<usize>,

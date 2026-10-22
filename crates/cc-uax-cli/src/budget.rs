@@ -14,9 +14,11 @@
 //! priority order and an `output` block records exactly what was dropped so the
 //! caller can re-query a narrower `--focus`/`--view`.
 
+use crate::ProjectReport;
 use anyhow::{Context, Result};
+use cc_uax_core::AssetAnalysis;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::io;
 
 /// Fallback headroom for the `output` block when it cannot be measured at all.
@@ -42,6 +44,81 @@ const ELISION_TIER_LABELS: [&str; 7] = [
     "reachability_sets",
 ];
 
+/// A report that can become its JSON tree without both being alive at full size.
+///
+/// `serde_json::to_value(&report)` holds the typed report and the whole tree at
+/// once. Implementors move their heavy collections out first and convert them
+/// element by element while consuming them, so each typed element is freed as soon
+/// as its tree exists. The tree is the same one `to_value` would build.
+pub(crate) trait BudgetSource: Serialize + Sized {
+    fn into_budget_value(self) -> serde_json::Result<Value>;
+}
+
+impl<T: Serialize> BudgetSource for &T {
+    fn into_budget_value(self) -> serde_json::Result<Value> {
+        serde_json::to_value(self)
+    }
+}
+
+/// Converts `items` into a JSON array, freeing each element once it is converted.
+fn consume_into_array<T: Serialize>(items: Vec<T>) -> serde_json::Result<Value> {
+    let mut converted = Vec::with_capacity(items.len());
+    for item in items {
+        converted.push(serde_json::to_value(&item)?);
+    }
+    Ok(Value::Array(converted))
+}
+
+/// Inserts a collection that was taken out before conversion, but only when the
+/// original would have serialized it (the fields skip an empty collection).
+fn insert_taken(root: &mut Value, key: &str, taken: Option<Value>) {
+    if let (Some(value), Value::Object(map)) = (taken, root) {
+        map.insert(key.to_owned(), value);
+    }
+}
+
+impl BudgetSource for AssetAnalysis {
+    fn into_budget_value(mut self) -> serde_json::Result<Value> {
+        let exports = std::mem::take(&mut self.exports);
+        let graphs = std::mem::take(&mut self.graphs);
+        let mut root = serde_json::to_value(&self)?;
+        drop(self);
+        insert_taken(&mut root, "graphs", consume_graphs(graphs)?);
+        insert_taken(&mut root, "exports", consume_exports(exports)?);
+        Ok(root)
+    }
+}
+
+fn consume_exports(exports: Vec<cc_uax_core::AssetExport>) -> serde_json::Result<Option<Value>> {
+    if exports.is_empty() {
+        return Ok(None);
+    }
+    consume_into_array(exports).map(Some)
+}
+
+fn consume_graphs(graphs: Vec<cc_uax_core::LogicGraph>) -> serde_json::Result<Option<Value>> {
+    if graphs.is_empty() {
+        return Ok(None);
+    }
+    consume_into_array(graphs).map(Some)
+}
+
+impl BudgetSource for ProjectReport {
+    fn into_budget_value(mut self) -> serde_json::Result<Value> {
+        let focused = std::mem::take(&mut self.focused);
+        let mut root = serde_json::to_value(&self)?;
+        drop(self);
+        if !focused.is_empty() {
+            let mut analyses = Map::new();
+            for (package, analysis) in focused {
+                analyses.insert(package, analysis.into_budget_value()?);
+            }
+            insert_taken(&mut root, "focused", Some(Value::Object(analyses)));
+        }
+        Ok(root)
+    }
+}
+
 /// A named elision tier: a label plus the transform it applies to the report.
 type ElisionTier = (&'static str, fn(&mut Value) -> usize);
 
@@ -55,14 +132,14 @@ type ElisionTier = (&'static str, fn(&mut Value) -> usize);
 ///
 /// Takes the report by value and drops it as soon as its JSON tree exists, so the
 /// typed report and the tree are never alive together.
-pub(crate) fn render_within_budget<T: Serialize>(
+pub(crate) fn render_within_budget<T: BudgetSource>(
     value: T,
     budget: usize,
     compact: bool,
 ) -> Result<String> {
-    let converted = serde_json::to_value(&value);
-    drop(value);
-    let mut root = converted.context("failed to serialize report for budgeting")?;
+    let mut root = value
+        .into_budget_value()
+        .context("failed to serialize report for budgeting")?;
     if !root.is_object() {
         // Our reports are always JSON objects; anything else is emitted as-is.
         return render(&root, compact);
