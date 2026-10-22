@@ -15,5 +15,6 @@ anyhow.workspace = true
 cc-uax-core = { path = "../cc-uax-core" }
 cc-uax-project = { path = "../cc-uax-project" }
 clap.workspace = true
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -9,6 +9,7 @@ use cc_uax_project::{
     ProjectScanner, ScanDiagnosticSeverity, ScanFailureStage, ScanMode, ScanOptions,
     catch_decoder_panic, read_package_file, strip_asset_extension,
 };
+use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -199,36 +200,78 @@ fn analyze_focused_assets(
             });
         }
     }
-    for package in selected {
-        let record = &index.assets[&package];
-        match read_package_file(&record.file_path) {
-            Ok(read) => match catch_decoder_panic(|| {
-                PackageView::parse_prefix(&read.bytes, read.file_len)
-                    .map(|view| view.analyze(AssetView::Full))
-            }) {
-                Ok(Ok(analysis)) => {
-                    analyses.insert(package, analysis);
-                }
-                // A focused package the parser deliberately does not target has no
-                // full analysis to attach; the inventory record already reports it
-                // as `unsupported`, so this is not a focus failure.
-                Ok(Err(error)) if error.is_out_of_scope() => {}
-                Ok(Err(error)) => issues.push(FocusIssue {
-                    path: package.clone(),
-                    message: format!("failed to parse focused package {package}: {error}"),
-                }),
-                Err(message) => issues.push(FocusIssue {
-                    path: package.clone(),
-                    message: format!("failed to analyze focused package {package}: {message}"),
-                }),
-            },
-            Err(error) => issues.push(FocusIssue {
-                path: package.clone(),
-                message: format!("failed to read focused package {package}: {error}"),
-            }),
+    let selected: Vec<String> = selected.into_iter().collect();
+    let outcomes = match rayon::ThreadPoolBuilder::new()
+        .num_threads(focus_analysis_threads())
+        .build()
+    {
+        Ok(pool) => pool.install(|| {
+            selected
+                .par_iter()
+                .map(|package| analyze_focused_package(index, package))
+                .collect::<Vec<_>>()
+        }),
+        Err(_) => selected
+            .iter()
+            .map(|package| analyze_focused_package(index, package))
+            .collect(),
+    };
+    for (package, outcome) in selected.into_iter().zip(outcomes) {
+        match outcome {
+            FocusOutcome::Analyzed(analysis) => {
+                analyses.insert(package, *analysis);
+            }
+            FocusOutcome::Skipped => {}
+            FocusOutcome::Issue(issue) => issues.push(issue),
         }
     }
     (analyses, issues)
+}
+
+/// Most threads the focused analysis uses. Every focused analysis is kept for the
+/// report anyway; the bound limits the transient decode memory of the packages
+/// being analyzed at the same time.
+const FOCUS_ANALYSIS_THREADS: usize = 8;
+
+fn focus_analysis_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(FOCUS_ANALYSIS_THREADS)
+}
+
+enum FocusOutcome {
+    Analyzed(Box<AssetAnalysis>),
+    Skipped,
+    Issue(FocusIssue),
+}
+
+fn analyze_focused_package(index: &ProjectIndex, package: &str) -> FocusOutcome {
+    let record = &index.assets[package];
+    let issue = |message: String| {
+        FocusOutcome::Issue(FocusIssue {
+            path: package.to_owned(),
+            message,
+        })
+    };
+    match read_package_file(&record.file_path) {
+        Ok(read) => match catch_decoder_panic(|| {
+            PackageView::parse_prefix(&read.bytes, read.file_len)
+                .map(|view| view.analyze(AssetView::Full))
+        }) {
+            Ok(Ok(analysis)) => FocusOutcome::Analyzed(Box::new(analysis)),
+            // A focused package the parser deliberately does not target has no
+            // full analysis to attach; the inventory record already reports it
+            // as `unsupported`, so this is not a focus failure.
+            Ok(Err(error)) if error.is_out_of_scope() => FocusOutcome::Skipped,
+            Ok(Err(error)) => issue(format!(
+                "failed to parse focused package {package}: {error}"
+            )),
+            Err(message) => issue(format!(
+                "failed to analyze focused package {package}: {message}"
+            )),
+        },
+        Err(error) => issue(format!("failed to read focused package {package}: {error}")),
+    }
 }
 
 fn package_matches(pattern: &str, package: &str) -> bool {

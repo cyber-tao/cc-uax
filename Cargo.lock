@@ -94,6 +94,7 @@ dependencies = [
  "cc-uax-core",
  "cc-uax-project",
  "clap",
+ "rayon",
  "serde",
  "serde_json",
 ]
