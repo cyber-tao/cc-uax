@@ -18,7 +18,8 @@ only complete reports can be compared for equality.
 
 Each scan runs cold against a fresh cache file and then again warm: the warm report
 must equal the cold one everywhere except the top-level `stats`. Wall time and peak
-memory are recorded and compared against the baseline as warnings only.
+memory are recorded and compared against the baseline as warnings only; `--repeat N`
+repeats the cold scan and keeps the minimum of each.
 
 The first run writes a baseline. Later runs compare against it and fail on any
 regression, so a decoder change that silently loses evidence or reclassifies
@@ -65,6 +66,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PERFORMANCE_RATIO = 1.25
 # Below this a baseline run is too short for a ratio to mean anything.
 PERFORMANCE_MIN_SECONDS = 5.0
+# A smaller baseline peak is too small for a ratio to mean anything.
+PERFORMANCE_MIN_MEMORY_BYTES = 1 << 30
+# A smaller rise is scheduling noise, not a regression.
+PERFORMANCE_MIN_MEMORY_DELTA = 512 << 20
 
 ELIDED = "@elided"
 STATUS_RANK = {"complete": 0, "partial": 1, "unsupported": 2}
@@ -469,6 +474,8 @@ def performance_warnings(result: Dict[str, Any], baseline: Dict[str, Any]) -> Li
     if (
         old_memory
         and new_memory is not None
+        and old_memory >= PERFORMANCE_MIN_MEMORY_BYTES
+        and new_memory - old_memory >= PERFORMANCE_MIN_MEMORY_DELTA
         and new_memory > PERFORMANCE_RATIO * old_memory
     ):
         warnings.append(
@@ -476,6 +483,15 @@ def performance_warnings(result: Dict[str, Any], baseline: Dict[str, Any]) -> Li
             % (old_memory / 2**30, new_memory / 2**30, new_memory / old_memory)
         )
     return warnings
+
+
+def best_cold_measurement(
+    runs: Sequence["tuple[float, Optional[int]]"],
+) -> "tuple[float, Optional[int]]":
+    """The minimum wall time and the minimum known peak memory over repeated cold
+    scans: the fastest and leanest run is the one least disturbed by the machine."""
+    peaks = [peak for _, peak in runs if peak is not None]
+    return min(seconds for seconds, _ in runs), (min(peaks) if peaks else None)
 
 
 def first_report_difference(cold: Any, warm: Any) -> Optional[str]:
@@ -668,16 +684,41 @@ def measure_project(
     report_path: str,
     cache_path: str,
     warm_report_path: Optional[str],
+    repeat: int = 1,
 ) -> "tuple[Dict[str, Any], List[str]]":
-    """Scans `target` cold into a fresh cache file and, unless `warm_report_path`
-    is None, again warm. Returns the measurement and the warm-check problems."""
-    _remove_cache(cache_path)
-    # Exit code 2 is an expected outcome (a hard scan failure still writes a
-    # report), so only the invariant judges the exit code.
-    exit_code, seconds, peak = run_measured(
-        _project_command(binary, target, cache_path, report_path)
-    )
-    report = _read_report(report_path, target, exit_code)
+    """Scans `target` cold `repeat` times, each into a fresh cache file, keeping the
+    best time and peak memory, and, unless `warm_report_path` is None, once more
+    warm. Returns the measurement and the cold-repeat and warm-check problems."""
+    problems: List[str] = []
+    runs: List["tuple[float, Optional[int]]"] = []
+    report: Dict[str, Any] = {}
+    exit_code = 0
+    for attempt in range(repeat):
+        _remove_cache(cache_path)
+        path = report_path if attempt == 0 else "%s.repeat%d" % (report_path, attempt)
+        # Exit code 2 is an expected outcome (a hard scan failure still writes a
+        # report), so only the invariant judges the exit code.
+        run_exit, run_seconds, run_peak = run_measured(
+            _project_command(binary, target, cache_path, path)
+        )
+        run_report = _read_report(path, target, run_exit)
+        runs.append((run_seconds, run_peak))
+        if attempt == 0:
+            report, exit_code = run_report, run_exit
+            continue
+        os.remove(path)
+        if run_exit != exit_code:
+            problems.append(
+                "cold repeat %d exit code %s differs from the first run %s"
+                % (attempt + 1, run_exit, exit_code)
+            )
+        difference = first_report_difference(report, run_report)
+        if difference is not None:
+            problems.append(
+                "cold repeat %d report differs from the first run at %s"
+                % (attempt + 1, difference)
+            )
+    seconds, peak = best_cold_measurement(runs)
     try:
         result = measure_report(
             report, exit_code, seconds, os.path.getsize(report_path), peak
@@ -685,7 +726,6 @@ def measure_project(
     except HarnessError as error:
         raise HarnessError("%s (target %s)" % (error, target))
 
-    problems: List[str] = []
     if warm_report_path is not None:
         warm_exit, _, _ = run_measured(
             _project_command(binary, target, cache_path, warm_report_path)
@@ -778,6 +818,13 @@ def print_summary(name: str, result: Dict[str, Any]) -> None:
     )
 
 
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Real-corpus acceptance harness for cc-uax."
@@ -797,6 +844,14 @@ def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
         "--update-baseline",
         action="store_true",
         help="overwrite the baseline with this run's numbers instead of comparing",
+    )
+    parser.add_argument(
+        "--repeat",
+        type=_positive_int,
+        default=1,
+        metavar="N",
+        help="run each cold scan N times and keep the minimum time and peak memory "
+        "(default: %(default)s)",
     )
     parser.add_argument(
         "--no-warm-check",
@@ -829,7 +884,7 @@ def run(args: argparse.Namespace) -> int:
         )
         print("scanning %s ..." % name)
         result, warm_problems[name] = measure_project(
-            binary, target, report_path, cache_path, warm_path
+            binary, target, report_path, cache_path, warm_path, args.repeat
         )
         results[name] = result
         print_summary(name, result)

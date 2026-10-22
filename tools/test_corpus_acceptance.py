@@ -374,6 +374,39 @@ class PerformanceWarningTests(unittest.TestCase):
     def test_short_baseline_runs_are_ignored(self):
         self.assertEqual(self.warnings({"seconds": 40.0}, {"seconds": 4.9}), [])
 
+    def test_small_memory_peaks_and_rises_do_not_warn(self):
+        for old, new in ((0.06, 0.15), (1.5, 1.9)):
+            self.assertEqual(
+                self.warnings(
+                    {"peak_memory_bytes": int(new * self.GIB)},
+                    {"peak_memory_bytes": int(old * self.GIB)},
+                ),
+                [],
+                (old, new),
+            )
+
+    def test_a_large_memory_rise_warns(self):
+        self.assertEqual(
+            self.warnings(
+                {"peak_memory_bytes": int(4.24 * self.GIB)},
+                {"peak_memory_bytes": int(2.44 * self.GIB)},
+            ),
+            ["peak memory 2.44 GB -> 4.24 GB (x1.74)"],
+        )
+
+
+class BestColdMeasurementTests(unittest.TestCase):
+    def test_minimum_time_and_minimum_known_peak_are_kept(self):
+        self.assertEqual(
+            harness.best_cold_measurement([(5.0, 300), (4.0, None), (6.0, 200)]),
+            (4.0, 200),
+        )
+
+    def test_no_known_peak_stays_unknown(self):
+        self.assertEqual(
+            harness.best_cold_measurement([(2.0, None), (1.0, None)]), (1.0, None)
+        )
+
 
 class ReportDifferenceTests(unittest.TestCase):
     def test_equal_reports_have_no_difference(self):
