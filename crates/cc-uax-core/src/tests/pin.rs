@@ -15,12 +15,13 @@ use crate::reader::{Guid, Reader};
 
 #[test]
 fn pin_ser_ctx_flags_follow_custom_version_thresholds() {
-    // PinSerCtx::from_summary derives the pin-layout flags from three custom-version
+    // PinSerCtx::from_versions derives the pin-layout flags from three custom-version
     // streams. Exercise each at threshold-1 (off), threshold (on), and with the GUID
     // absent (-1, off) so the boundary is locked to the UE enum values.
     use crate::summary::CustomVersion;
     use crate::version::{
         FReleaseObjectVersion, FUE5MainStreamObjectVersion, FUE5ReleaseStreamObjectVersion,
+        VersionContext,
     };
 
     let ctx_for = |main: i32, release: i32, ue5_release: i32| {
@@ -39,7 +40,7 @@ fn pin_ser_ctx_flags_follow_custom_version_thresholds() {
                 version: ue5_release,
             },
         ];
-        PinSerCtx::from_summary(&package.summary)
+        PinSerCtx::from_versions(&VersionContext::from_summary(&package.summary))
     };
 
     let below = ctx_for(
@@ -62,7 +63,7 @@ fn pin_ser_ctx_flags_follow_custom_version_thresholds() {
 
     // A package that records none of these GUIDs resolves every flag to the legacy layout.
     let package = Package::parse(&build_minimal_package()).unwrap();
-    let missing = PinSerCtx::from_summary(&package.summary);
+    let missing = PinSerCtx::from_versions(&VersionContext::from_summary(&package.summary));
     assert!(!missing.has_source_index);
     assert!(!missing.has_uobject_wrapper);
     assert!(!missing.has_single_precision_float);

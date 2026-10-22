@@ -4,6 +4,8 @@
 
 mod generated;
 
+use crate::summary::PackageFileSummary;
+
 pub use generated::*;
 
 /// Which side of a release boundary a `FileVersionUE4` puts a package on, for a
@@ -95,6 +97,90 @@ impl Default for SerializationPolicy {
             anim_phys_version: -1,
             core_object_version: -1,
             framework_object_version: -1,
+        }
+    }
+}
+
+/// Every version a decoder reads from one package, resolved once from its summary.
+/// A custom version the package does not record is `-1`, which selects the legacy
+/// layout; `framework_object_version_recorded` keeps the one place that tells a
+/// missing GUID from a recorded `-1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct VersionContext {
+    pub file_version_ue4: i32,
+    pub file_version_ue5: i32,
+    pub filter_editor_only: bool,
+    pub engine_major: u16,
+    pub engine_minor: u16,
+    pub niagara: i32,
+    pub fortnite_main: i32,
+    pub instanced_struct: i32,
+    pub state_tree_instance_storage: i32,
+    pub fortnite_release: i32,
+    pub property_bag: i32,
+    pub ue5_release_stream: i32,
+    pub ue5_main_stream: i32,
+    pub editor: i32,
+    pub release_object: i32,
+    pub sequencer: i32,
+    pub anim_phys: i32,
+    pub core_object: i32,
+    pub framework_object: i32,
+    pub blueprints: i32,
+    framework_object_version_recorded: bool,
+}
+
+impl VersionContext {
+    pub(crate) fn from_summary(summary: &PackageFileSummary) -> Self {
+        let version = |key| summary.custom_version(key).unwrap_or(-1);
+        Self {
+            file_version_ue4: summary.file_version_ue4,
+            file_version_ue5: summary.file_version_ue5,
+            filter_editor_only: summary.filter_editor_only(),
+            engine_major: summary.engine_version.major,
+            engine_minor: summary.engine_version.minor,
+            niagara: version(FNiagaraCustomVersion::GUID),
+            fortnite_main: version(FFortniteMainBranchObjectVersion::GUID),
+            instanced_struct: version(FInstancedStructCustomVersion::GUID),
+            state_tree_instance_storage: version(FStateTreeInstanceStorageCustomVersion::GUID),
+            fortnite_release: version(FFortniteReleaseBranchCustomObjectVersion::GUID),
+            property_bag: version(FPropertyBagCustomVersion::GUID),
+            ue5_release_stream: version(FUE5ReleaseStreamObjectVersion::GUID),
+            ue5_main_stream: version(FUE5MainStreamObjectVersion::GUID),
+            editor: version(FEditorObjectVersion::GUID),
+            release_object: version(FReleaseObjectVersion::GUID),
+            sequencer: version(FSequencerObjectVersion::GUID),
+            anim_phys: version(FAnimPhysObjectVersion::GUID),
+            core_object: version(FCoreObjectVersion::GUID),
+            framework_object: version(FFrameworkObjectVersion::GUID),
+            blueprints: version(FBlueprintsObjectVersion::GUID),
+            framework_object_version_recorded: summary
+                .custom_version(FFrameworkObjectVersion::GUID)
+                .is_some(),
+        }
+    }
+
+    /// `FFrameworkObjectVersion` when the package records it, `None` when it does not.
+    pub(crate) fn framework_object_if_recorded(&self) -> Option<i32> {
+        self.framework_object_version_recorded
+            .then_some(self.framework_object)
+    }
+
+    pub(crate) fn serialization_policy(&self) -> SerializationPolicy {
+        SerializationPolicy {
+            niagara_version: self.niagara,
+            fortnite_main_version: self.fortnite_main,
+            instanced_struct_version: self.instanced_struct,
+            state_tree_instance_storage_version: self.state_tree_instance_storage,
+            fortnite_release_version: self.fortnite_release,
+            property_bag_version: self.property_bag,
+            ue5_release_stream_version: self.ue5_release_stream,
+            editor_version: self.editor,
+            release_object_version: self.release_object,
+            sequencer_version: self.sequencer,
+            anim_phys_version: self.anim_phys,
+            core_object_version: self.core_object,
+            framework_object_version: self.framework_object,
         }
     }
 }

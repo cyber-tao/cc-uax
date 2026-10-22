@@ -1,19 +1,18 @@
 use super::window::ExportSerialWindow;
 use super::{DecodedExport, read_object_guid_field};
 use crate::diagnostic::{Diagnostic, DiagnosticCode};
-use crate::package::Package;
 use crate::pin::{
-    PinParse, PinSerCtx, UserDefinedPin, framework_pin_version, is_supported_framework_pin_version,
+    PinParse, PinSerCtx, UserDefinedPin, is_supported_framework_pin_version,
     locate_legacy_pin_start, parse_node_pins_report, parse_user_defined_pins_report,
 };
 use crate::property::ParseCtx;
 use crate::reader::Reader;
 use crate::structured_value::json;
-use crate::version::FFortniteMainBranchObjectVersion;
+use crate::version::{FFortniteMainBranchObjectVersion, VersionContext};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn decode_pins_for_export(
-    package: &Package,
+    versions: &VersionContext,
     reader: &mut Reader,
     ctx: &ParseCtx,
     pin_ctx: &PinSerCtx,
@@ -48,7 +47,7 @@ pub(super) fn decode_pins_for_export(
     }
 
     let editable_pin_class = is_editable_pin_class(class_full);
-    let framework_version = framework_pin_version(&package.summary);
+    let framework_version = versions.framework_object_if_recorded();
     // One layout only. Missing custom-version GUIDs already resolve to -1
     // (legacy) in PinSerCtx, and probing alternatives would let a wrong-but-longer
     // consume win over the correct one.

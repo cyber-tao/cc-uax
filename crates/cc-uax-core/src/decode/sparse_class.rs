@@ -9,7 +9,7 @@ use crate::property::{
 };
 use crate::reader::Reader;
 use crate::structured_value::Value;
-use crate::version::FUE5MainStreamObjectVersion;
+use crate::version::{FUE5MainStreamObjectVersion, VersionContext};
 use anyhow::{Result, bail};
 
 pub(super) const RF_CLASS_DEFAULT_OBJECT: u32 = 0x10;
@@ -77,12 +77,8 @@ fn is_blueprint_generated_metaclass(full_name: &str) -> bool {
             .is_some_and(|short| BLUEPRINT_GENERATED_CLASSES.binary_search(&short).is_ok())
 }
 
-pub(super) fn has_sparse_struct_pointer(package: &Package) -> bool {
-    package
-        .summary
-        .custom_version(FUE5MainStreamObjectVersion::GUID)
-        .unwrap_or(-1)
-        >= FUE5MainStreamObjectVersion::SparseClassDataStructSerialization
+pub(super) fn has_sparse_struct_pointer(versions: &VersionContext) -> bool {
+    versions.ue5_main_stream >= FUE5MainStreamObjectVersion::SparseClassDataStructSerialization
 }
 
 /// Starts exactly where the CDO's tagged block closed. A successful result must
@@ -765,7 +761,9 @@ mod tests {
             .summary
             .custom_versions
             .retain(|version| version.key != FUE5MainStreamObjectVersion::GUID);
-        assert!(!has_sparse_struct_pointer(&package));
+        assert!(!has_sparse_struct_pointer(&VersionContext::from_summary(
+            &package.summary
+        )));
         let analysis =
             crate::analysis::analyze_package(&package, &bytes, crate::model::AssetView::Full);
         assert!(analysis.exports[0].sparse_class_data.is_none());

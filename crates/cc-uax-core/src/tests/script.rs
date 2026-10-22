@@ -19,7 +19,7 @@ use crate::script::field::{FieldContext, decode_property_list};
 use crate::script::{ScriptStructContext, decode_script_struct};
 use crate::version::{
     FCoreObjectVersion, FFortniteMainBranchObjectVersion, FFrameworkObjectVersion,
-    FReleaseObjectVersion, ue4, ue5,
+    FReleaseObjectVersion, VersionContext, ue4, ue5,
 };
 
 #[test]
@@ -83,7 +83,7 @@ fn editor_struct_ctx(package: &Package) -> ScriptStructContext<'_> {
         framework_version: FFrameworkObjectVersion::RemoveUField_Next,
         core_object_version: FCoreObjectVersion::FProperties,
         release_object_version: FReleaseObjectVersion::FFieldPathOwnerSerialization,
-        ..ScriptStructContext::new(package)
+        ..ScriptStructContext::new(package, &VersionContext::from_summary(&package.summary))
     }
 }
 

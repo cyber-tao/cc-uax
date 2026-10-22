@@ -4,10 +4,9 @@ use crate::property::{
 };
 use crate::reader::{Guid, Reader};
 use crate::structured_value::{Value, json};
-use crate::summary::PackageFileSummary;
 use crate::version::{
     FBlueprintsObjectVersion, FFrameworkObjectVersion, FReleaseObjectVersion,
-    FUE5MainStreamObjectVersion, FUE5ReleaseStreamObjectVersion, ue4, ue5,
+    FUE5MainStreamObjectVersion, FUE5ReleaseStreamObjectVersion, VersionContext, ue4, ue5,
 };
 use anyhow::{Result, bail};
 
@@ -70,29 +69,19 @@ impl PinSerCtx {
             || self.blueprints_version >= FBlueprintsObjectVersion::EdGraphPinOptimized
     }
 
-    pub fn from_summary(s: &PackageFileSummary) -> Self {
-        let main = s
-            .custom_version(FUE5MainStreamObjectVersion::GUID)
-            .unwrap_or(-1);
-        let release = s.custom_version(FReleaseObjectVersion::GUID).unwrap_or(-1);
-        let ue5_release = s
-            .custom_version(FUE5ReleaseStreamObjectVersion::GUID)
-            .unwrap_or(-1);
+    pub(crate) fn from_versions(v: &VersionContext) -> Self {
         PinSerCtx {
-            filter_editor_only: s.filter_editor_only(),
-            has_source_index: main >= FUE5MainStreamObjectVersion::EdGraphPinSourceIndex,
-            has_uobject_wrapper: release
+            filter_editor_only: v.filter_editor_only,
+            has_source_index: v.ue5_main_stream
+                >= FUE5MainStreamObjectVersion::EdGraphPinSourceIndex,
+            has_uobject_wrapper: v.release_object
                 >= FReleaseObjectVersion::PinTypeIncludesUObjectWrapperFlag,
-            has_single_precision_float: ue5_release
+            has_single_precision_float: v.ue5_release_stream
                 >= FUE5ReleaseStreamObjectVersion::SerializeFloatPinDefaultValuesAsSinglePrecision,
-            file_version_ue5: s.file_version_ue5,
-            file_version_ue4: s.file_version_ue4,
-            framework_version: s
-                .custom_version(FFrameworkObjectVersion::GUID)
-                .unwrap_or(-1),
-            blueprints_version: s
-                .custom_version(FBlueprintsObjectVersion::GUID)
-                .unwrap_or(-1),
+            file_version_ue5: v.file_version_ue5,
+            file_version_ue4: v.file_version_ue4,
+            framework_version: v.framework_object,
+            blueprints_version: v.blueprints,
         }
     }
 }
@@ -208,10 +197,6 @@ pub struct UserDefinedPin {
 pub struct PinParse {
     pub object_guid: Option<String>,
     pub pins: Vec<Pin>,
-}
-
-pub(crate) fn framework_pin_version(summary: &PackageFileSummary) -> Option<i32> {
-    summary.custom_version(FFrameworkObjectVersion::GUID)
 }
 
 /// A package claiming more than `FFrameworkObjectVersion::LatestVersion` uses a

@@ -29,14 +29,7 @@ use crate::script::{
     is_reflected_class,
 };
 use crate::structured_value::{Value, json};
-use crate::version::{
-    FAnimPhysObjectVersion, FCoreObjectVersion, FEditorObjectVersion,
-    FFortniteMainBranchObjectVersion, FFortniteReleaseBranchCustomObjectVersion,
-    FFrameworkObjectVersion, FInstancedStructCustomVersion, FNiagaraCustomVersion,
-    FPropertyBagCustomVersion, FReleaseObjectVersion, FSequencerObjectVersion,
-    FStateTreeInstanceStorageCustomVersion, FUE5ReleaseStreamObjectVersion, SerializationPolicy,
-    ue5,
-};
+use crate::version::{FCoreObjectVersion, VersionContext, ue5};
 use std::collections::HashMap;
 
 use deprecated_pins::{assemble_deprecated_pins, is_deprecated_pin_class};
@@ -217,6 +210,7 @@ struct ExportDecodeEnv<'a> {
     ctx: &'a ParseCtx<'a>,
     script_ctx: &'a ScriptStructContext<'a>,
     pin_ctx: PinSerCtx,
+    versions: &'a VersionContext,
     has_script: bool,
     file_len: u64,
 }
@@ -286,73 +280,21 @@ impl Package {
                 .or_insert_with(|| self.resolve_object_ref(idx))
                 .clone()
         };
-        let pin_ctx = PinSerCtx::from_summary(&self.summary);
+        let versions = VersionContext::from_summary(&self.summary);
+        let pin_ctx = PinSerCtx::from_versions(&versions);
         let ctx = ParseCtx {
             names: &self.names,
             resolve_object: &resolve,
             pins: pin_ctx,
             soft_object_paths: &self.soft_object_paths,
             soft_object_paths_unavailable: self.soft_object_path_error.is_some(),
-            serialization: SerializationPolicy {
-                niagara_version: self
-                    .summary
-                    .custom_version(FNiagaraCustomVersion::GUID)
-                    .unwrap_or(-1),
-                fortnite_main_version: self
-                    .summary
-                    .custom_version(FFortniteMainBranchObjectVersion::GUID)
-                    .unwrap_or(-1),
-                instanced_struct_version: self
-                    .summary
-                    .custom_version(FInstancedStructCustomVersion::GUID)
-                    .unwrap_or(-1),
-                state_tree_instance_storage_version: self
-                    .summary
-                    .custom_version(FStateTreeInstanceStorageCustomVersion::GUID)
-                    .unwrap_or(-1),
-                fortnite_release_version: self
-                    .summary
-                    .custom_version(FFortniteReleaseBranchCustomObjectVersion::GUID)
-                    .unwrap_or(-1),
-                property_bag_version: self
-                    .summary
-                    .custom_version(FPropertyBagCustomVersion::GUID)
-                    .unwrap_or(-1),
-                ue5_release_stream_version: self
-                    .summary
-                    .custom_version(FUE5ReleaseStreamObjectVersion::GUID)
-                    .unwrap_or(-1),
-                editor_version: self
-                    .summary
-                    .custom_version(FEditorObjectVersion::GUID)
-                    .unwrap_or(-1),
-                release_object_version: self
-                    .summary
-                    .custom_version(FReleaseObjectVersion::GUID)
-                    .unwrap_or(-1),
-                sequencer_version: self
-                    .summary
-                    .custom_version(FSequencerObjectVersion::GUID)
-                    .unwrap_or(-1),
-                anim_phys_version: self
-                    .summary
-                    .custom_version(FAnimPhysObjectVersion::GUID)
-                    .unwrap_or(-1),
-                core_object_version: self
-                    .summary
-                    .custom_version(FCoreObjectVersion::GUID)
-                    .unwrap_or(-1),
-                framework_object_version: self
-                    .summary
-                    .custom_version(FFrameworkObjectVersion::GUID)
-                    .unwrap_or(-1),
-            },
-            file_version_ue4: self.summary.file_version_ue4,
-            file_version_ue5: self.summary.file_version_ue5,
+            serialization: versions.serialization_policy(),
+            file_version_ue4: versions.file_version_ue4,
+            file_version_ue5: versions.file_version_ue5,
             nested_diagnostics: Default::default(),
             nesting_depth: Default::default(),
         };
-        let mut script_ctx = ScriptStructContext::new(self);
+        let mut script_ctx = ScriptStructContext::new(self, &versions);
         script_ctx.capture_bytecode_operations = options.capture_bytecode_operations;
         let mut reader = Reader::new(data);
         let env = ExportDecodeEnv {
@@ -360,7 +302,8 @@ impl Package {
             ctx: &ctx,
             script_ctx: &script_ctx,
             pin_ctx,
-            has_script: self.summary.file_version_ue5 >= ue5::SCRIPT_SERIALIZATION_OFFSET,
+            versions: &versions,
+            has_script: versions.file_version_ue5 >= ue5::SCRIPT_SERIALIZATION_OFFSET,
             file_len: reader.len(),
         };
         let class_names: Vec<String> = self
@@ -438,13 +381,14 @@ impl Package {
             ctx,
             script_ctx,
             pin_ctx,
+            versions,
             has_script,
             file_len,
         } = *env;
         let pkg_index = (i as i32) + 1;
         let is_node = is_graph_node_class(class_full);
         let is_sparse_cdo = sparse_class::supports_sparse_cdo(self, exp)
-            && sparse_class::has_sparse_struct_pointer(self);
+            && sparse_class::has_sparse_struct_pointer(versions);
         let is_rigvm_link = is_rigvm_link_class(class_full);
         // Before `EdGraphPinOptimized` a node's pins are separate objects: the
         // node's pin list and each pin object's properties are the evidence.
@@ -631,7 +575,7 @@ impl Package {
         {
             reader.with_limit(window.serial_end, |reader| {
                 decode_pins_for_export(
-                    self,
+                    versions,
                     reader,
                     ctx,
                     &pin_ctx,

@@ -18,10 +18,7 @@ pub(crate) mod field;
 
 use crate::package::Package;
 use crate::reader::Reader;
-use crate::version::{
-    FCoreObjectVersion, FFortniteMainBranchObjectVersion, FFrameworkObjectVersion,
-    FReleaseObjectVersion, ue4,
-};
+use crate::version::{FCoreObjectVersion, FFrameworkObjectVersion, VersionContext, ue4};
 use anyhow::{Result, bail};
 use bytecode::{BytecodeContext, BytecodeLayout, BytecodeSummary};
 use field::{DecodedField, FieldContext, decode_property_list};
@@ -152,37 +149,22 @@ pub(crate) struct ScriptStructContext<'a> {
 }
 
 impl<'a> ScriptStructContext<'a> {
-    pub(crate) fn new(package: &'a Package) -> Self {
+    pub(crate) fn new(package: &'a Package, versions: &VersionContext) -> Self {
         Self {
             package,
             capture_bytecode_operations: false,
             text_literals: bytecode::TextLiteralLayout::for_package(
-                package.summary.engine_version.major,
-                package.summary.engine_version.minor,
-                package
-                    .summary
-                    .custom_version(FFortniteMainBranchObjectVersion::GUID)
-                    .unwrap_or(-1),
+                versions.engine_major,
+                versions.engine_minor,
+                versions.fortnite_main,
             ),
-            filter_editor_only: package.summary.filter_editor_only(),
-            framework_version: package
-                .summary
-                .custom_version(FFrameworkObjectVersion::GUID)
-                .unwrap_or(-1),
-            core_object_version: package
-                .summary
-                .custom_version(FCoreObjectVersion::GUID)
-                .unwrap_or(-1),
-            release_object_version: package
-                .summary
-                .custom_version(FReleaseObjectVersion::GUID)
-                .unwrap_or(-1),
-            fortnite_main_version: package
-                .summary
-                .custom_version(FFortniteMainBranchObjectVersion::GUID)
-                .unwrap_or(-1),
-            file_version_ue5: package.summary.file_version_ue5,
-            file_version_ue4: package.summary.file_version_ue4,
+            filter_editor_only: versions.filter_editor_only,
+            framework_version: versions.framework_object,
+            core_object_version: versions.core_object,
+            release_object_version: versions.release_object,
+            fortnite_main_version: versions.fortnite_main,
+            file_version_ue5: versions.file_version_ue5,
+            file_version_ue4: versions.file_version_ue4,
         }
     }
 
