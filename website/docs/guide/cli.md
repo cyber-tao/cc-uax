@@ -25,7 +25,7 @@ cc-uax asset <FILE> [--view summary|logic|properties|references|full]
 |---|---|---|
 | `summary` | Identity, versions, coverage, capabilities | `summary`, `coverage`, `capabilities`, `diagnostics` |
 | `logic` | Blueprint / Niagara / RigVM / StateTree / PCG graphs, the compiled script summary (opcode histogram and references, not ordered operations) and derived `blueprint_semantics` | `graphs`, `rigvm_graphs`, `state_tree_graphs`, `pcg_graphs`, `blueprint_semantics`, `exports[].script` |
-| `properties` | Tagged properties, class defaults, and metadata | `exports[].properties`, `exports[].metadata`, `exports[].source_files`, `package_metadata` |
+| `properties` | Tagged properties, class defaults, sparse class data, redirector targets, and metadata | `exports[].properties`, `exports[].sparse_class_data`, `exports[].redirector_destination`, `exports[].metadata`, `exports[].source_files`, `package_metadata` |
 | `references` | This file's imports and soft paths | `references`, `imports` |
 | `full` | One bounded asset, including export `serialization` and `reference_evidence` | all of the above + ordered bytecode `exports[].script.bytecode.operations` (and the `blueprint_bytecode_operations` capability), `exports[].serialization`, `reference_evidence` |
 

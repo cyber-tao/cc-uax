@@ -23,10 +23,10 @@ Unreal 项目的大量逻辑和数据位于二进制包中。以源码为中心�
 
 ## 能力
 
-- **强类型包分析**：包元数据、import/export、带标签属性、对象引用、诊断和字节覆盖率。
-- **按图隔离的逻辑模型**：K2/EdGraph 节点始终归属具体图；不会把不同图中的同名节点拼成虚假链路。
+- **强类型包分析**：包元数据、import/export、带标签属性、CDO `sparse_class_data`、`UObjectRedirector` 目标、对象引用、诊断和字节覆盖率。
+- **按图隔离的逻辑模型**：K2/EdGraph 节点始终归属具体图；不会把不同图中的同名节点拼成虚假链路。编译后的蓝图脚本（`UStruct`/`UFunction`/`UClass` 结构化字段与反汇编的 Kismet 字节码）以及派生的 `blueprint_semantics`（macro、Timeline、曲线、动画图节点、变量声明）同样会被解码。
 - **专用适配器**：在序列化证据充分时分析 RigVM/ControlRig model links、StateTree、PCG 以及 Niagara 编辑器图。
-- **项目级索引**：单次扫描建立资产清单、前向/反向引用邻接表、可达性和 World Partition 外部包归属闭包。
+- **项目级索引**：单次扫描建立资产清单、前向/反向引用邻接表（含值级引用和编辑器专用引用边）、可达性、World Partition 与 Level Instance / PLA 归属闭包，以及 `dependency_resolutions`（重定向链与缺失包分类）；`--focus` 还会附加完整资产分析、默认值溯源（`focused_defaults`）和 `macro_closures`。
 - **显式表达不确定性**：报告包含 schema 版本、状态、机器可读 coverage、diagnostics 和 capability 证据；不支持或 opaque 的区域会被具名标出，不会伪装成成功解码。
 - **Agent Skill**：随附 skill 要求 Claude Code、Codex 在描述玩法和资源使用前先建立项目证据。
 
@@ -94,6 +94,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
+python -m unittest discover -s tools
 ```
 
 ## 许可

@@ -25,7 +25,7 @@ cc-uax asset <FILE> [--view summary|logic|properties|references|full]
 |---|---|---|
 | `summary` | 身份、版本、coverage、capabilities | `summary`、`coverage`、`capabilities`、`diagnostics` |
 | `logic` | 蓝图 / Niagara / RigVM / StateTree / PCG 图、编译脚本摘要（opcode 直方图与引用，不含有序 operations）以及派生的 `blueprint_semantics` | `graphs`、`rigvm_graphs`、`state_tree_graphs`、`pcg_graphs`、`blueprint_semantics`、`exports[].script` |
-| `properties` | 带标签属性、类默认值与元数据 | `exports[].properties`、`exports[].metadata`、`exports[].source_files`、`package_metadata` |
+| `properties` | 带标签属性、类默认值、sparse class data、redirector 目标与元数据 | `exports[].properties`、`exports[].sparse_class_data`、`exports[].redirector_destination`、`exports[].metadata`、`exports[].source_files`、`package_metadata` |
 | `references` | 该文件的 import 与 soft path | `references`、`imports` |
 | `full` | 单个体积可控的资产，含 export `serialization` 与 `reference_evidence` | 以上全部 + 有序字节码 `exports[].script.bytecode.operations`（及 `blueprint_bytecode_operations` capability）、`exports[].serialization`、`reference_evidence` |
 

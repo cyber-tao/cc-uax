@@ -31,12 +31,12 @@ const t = computed(() =>
           {
             k: '01',
             title: '强类型包分析',
-            body: '包元数据、import/export、带标签属性、对象引用、诊断和字节覆盖率。',
+            body: '包元数据、import/export、带标签属性、CDO sparse_class_data、对象引用、诊断和字节覆盖率。',
           },
           {
             k: '02',
             title: '按图隔离的逻辑',
-            body: 'K2/EdGraph 节点始终归属具体图。不会把不同 EventGraph 里的同名节点拼成虚假链路。',
+            body: 'K2/EdGraph 节点始终归属具体图；同时解码编译后的蓝图脚本（Kismet 字节码）与派生语义。',
           },
           {
             k: '03',
@@ -46,7 +46,7 @@ const t = computed(() =>
           {
             k: '04',
             title: '项目级索引',
-            body: '一次扫描建立资产清单、前向/反向邻接、可达性，以及 World Partition 外部包归属闭包。',
+            body: '一次扫描建立清单、前向/反向邻接（含值级与 editor-only 边）、可达性、归属闭包与依赖解析。',
           },
           {
             k: '05',
@@ -63,12 +63,12 @@ const t = computed(() =>
         assetTitle: '分析单个资产',
         assetBody: '按 view 选择最小必要证据：身份、图、属性、引用，或完整报告。',
         projectTitle: '分析整个项目',
-        projectBody: '一次扫描，再按 --focus 下钻。默认挂载 /Game 和每个插件 Content。',
+        projectBody: '一次扫描，再按 --focus 下钻完整分析、默认值溯源与宏闭包。默认挂载 /Game 和每个插件 Content。',
         archTitle: '单向依赖',
         archBody: '三个 crate，职责分开。core 从不依赖项目扫描或 CLI 呈现。',
         archMore: '查看架构',
         archCliDesc: '命令、view / focus、JSON 渲染',
-        archProjectDesc: '发现、清单、邻接、归属、缓存',
+        archProjectDesc: '发现、清单、邻接、归属、依赖解析、缓存',
         archCoreDesc: '绑定字节的解析、图、coverage',
         ctaTitle: '先扫项目，再下钻资产',
         ctaBody: '需要引用或可达性时，不要对每个蓝图单独跑一遍 asset。',
@@ -96,12 +96,12 @@ const t = computed(() =>
           {
             k: '01',
             title: 'Typed package analysis',
-            body: 'Metadata, imports/exports, tagged properties, object references, diagnostics, and byte coverage.',
+            body: 'Metadata, imports/exports, tagged properties, CDO sparse_class_data, object references, diagnostics, and byte coverage.',
           },
           {
             k: '02',
             title: 'Graph-aware logic',
-            body: 'K2/EdGraph nodes stay in their owning graph. Display names are labels, never identity.',
+            body: 'K2/EdGraph nodes stay in their owning graph, alongside decoded Blueprint script (Kismet bytecode) and derived semantics.',
           },
           {
             k: '03',
@@ -111,7 +111,7 @@ const t = computed(() =>
           {
             k: '04',
             title: 'Project indexing',
-            body: 'One scan builds inventory, forward/reverse adjacency, reachability, and World Partition ownership closure.',
+            body: 'One scan builds inventory, forward/reverse adjacency (with value and editor-only edges), reachability, ownership closure, and dependency resolutions.',
           },
           {
             k: '05',
@@ -128,12 +128,12 @@ const t = computed(() =>
         assetTitle: 'Analyze one asset',
         assetBody: 'Pick the smallest --view that answers the question: summary, logic, properties, references, or full.',
         projectTitle: 'Analyze a project',
-        projectBody: 'Scan once, then drill in with --focus. Default mounts are /Game plus every plugin Content root.',
+        projectBody: 'Scan once, then drill in with --focus for full analyses, default provenance, and macro closures. Default mounts are /Game plus every plugin Content root.',
         archTitle: 'One-way dependencies',
         archBody: 'Three crates, separated on purpose. Core never owns filesystem scanning or JSON presentation.',
         archMore: 'See architecture',
         archCliDesc: 'Commands, views / focus, JSON rendering',
-        archProjectDesc: 'Discovery, inventory, adjacency, ownership, cache',
+        archProjectDesc: 'Discovery, inventory, adjacency, ownership, resolutions, cache',
         archCoreDesc: 'Byte-bound parsing, graphs, coverage',
         ctaTitle: 'Scan the project first, then drill in',
         ctaBody: 'Do not run asset once per Blueprint when you need references or reachability.',

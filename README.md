@@ -23,10 +23,10 @@ Most of an Unreal project lives in binary packages. Source-oriented agents can r
 
 ## What it provides
 
-- **Typed package analysis** — package metadata, imports/exports, tagged properties, object references, diagnostics, and byte coverage.
-- **Graph-aware logic** — K2/EdGraph graphs stay separated by their owning graph; execution and data edges are never inferred across unrelated graphs.
+- **Typed package analysis** — package metadata, imports/exports, tagged properties, CDO `sparse_class_data`, `UObjectRedirector` targets, object references, diagnostics, and byte coverage.
+- **Graph-aware logic** — K2/EdGraph graphs stay separated by their owning graph; execution and data edges are never inferred across unrelated graphs. Compiled Blueprint script (`UStruct`/`UFunction`/`UClass` as structured fields with the Kismet bytecode stream disassembled) and derived `blueprint_semantics` (macros, Timelines, curves, animation graph nodes, variable declarations) are decoded too.
 - **Specialized adapters** — RigVM/ControlRig model links, StateTree, PCG, and Niagara editor graphs where the serialized evidence supports them.
-- **Project indexing** — one scan builds the asset inventory, forward/reverse adjacency, reachability, and World Partition ownership closure.
+- **Project indexing** — one scan builds the asset inventory, forward/reverse adjacency (including value-level and editor-only reference edges), reachability, World Partition and Level Instance / PLA ownership closure, and `dependency_resolutions` (redirect chains and missing packages); `--focus` attaches full asset analyses plus default-value provenance (`focused_defaults`) and `macro_closures`.
 - **Explicit uncertainty** — every report carries a schema version, status, machine-readable coverage, diagnostics, and capability evidence. Unsupported or opaque regions are named, not presented as successful decoding.
 - **Agent skill** — the bundled skill teaches Claude Code and Codex to gather project evidence before describing gameplay or asset usage.
 
@@ -94,6 +94,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
+python -m unittest discover -s tools
 ```
 
 ## License
