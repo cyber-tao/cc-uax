@@ -8,6 +8,97 @@ use crate::{
     KnownOpaqueKind, Package, PackageRejection, PackageView, PropertyDecodeStatus,
 };
 
+fn indexed_package_for_validation(engine: (u16, u16)) -> Vec<u8> {
+    let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, engine);
+    let class_index = builder.script_class("/Script/Engine", "Actor");
+    let object_name = builder.name("Actor_0");
+    builder.exports.push(ExportSpec {
+        class_index,
+        outer_index: 0,
+        object_name,
+        payload: Vec::new(),
+        script_range: None,
+    });
+    builder.build()
+}
+
+fn assert_malformed_table(bytes: &[u8], expected: &str) {
+    let error = PackageView::parse(bytes)
+        .err()
+        .expect("invalid table accepted");
+    assert_eq!(error.rejection(), PackageRejection::Malformed);
+    assert!(error.to_string().contains(expected), "{error}");
+}
+
+#[test]
+fn package_tables_reject_invalid_names_and_negative_suffixes() {
+    for engine in [(5, 7), (5, 8)] {
+        let valid = indexed_package_for_validation(engine);
+        let parsed = Package::parse(&valid).unwrap();
+        let import = parsed.summary.import_offset as usize;
+        let export = parsed.summary.export_offset as usize;
+        let mut name_fields = vec![import, import + 8, import + 20, export + 16];
+        if engine >= (5, 8) {
+            name_fields.push(import + 28);
+        }
+        for offset in name_fields {
+            for index in [-1, parsed.summary.name_count, i32::MAX] {
+                let mut bytes = valid.clone();
+                put_i32(&mut bytes, offset, index);
+                assert_malformed_table(&bytes, "invalid FName");
+            }
+            let mut bytes = valid.clone();
+            put_i32(&mut bytes, offset + 4, -1);
+            assert_malformed_table(&bytes, "invalid FName");
+        }
+        let analysis = PackageView::parse(&valid).unwrap().analyze(AssetView::Full);
+        assert_eq!(analysis.status, AnalysisStatus::Complete);
+    }
+}
+
+#[test]
+fn package_tables_reject_out_of_range_object_indices() {
+    let valid = indexed_package_for_validation((5, 7));
+    let parsed = Package::parse(&valid).unwrap();
+    let import = parsed.summary.import_offset as usize;
+    let export = parsed.summary.export_offset as usize;
+    for offset in [import + 16, export, export + 4, export + 8, export + 12] {
+        for index in [i32::MIN, -3, 2, i32::MAX] {
+            let mut bytes = valid.clone();
+            put_i32(&mut bytes, offset, index);
+            assert_malformed_table(&bytes, "invalid package index");
+        }
+    }
+    for index in [-2, -1, 0, 1] {
+        let mut bytes = valid.clone();
+        put_i32(&mut bytes, export, index);
+        assert!(PackageView::parse(&bytes).is_ok(), "index {index}");
+    }
+}
+
+#[test]
+fn package_tables_reject_outer_cycles_across_imports_and_exports() {
+    let valid = indexed_package_for_validation((5, 7));
+    let parsed = Package::parse(&valid).unwrap();
+    let import_outer = parsed.summary.import_offset as usize + 16;
+    let export_outer = parsed.summary.export_offset as usize + 12;
+    for changes in [
+        vec![(import_outer, -1)],
+        vec![(export_outer, 1)],
+        vec![(import_outer, -2)],
+        vec![(import_outer, 1), (export_outer, -1)],
+    ] {
+        let mut bytes = valid.clone();
+        for (offset, index) in changes {
+            put_i32(&mut bytes, offset, index);
+        }
+        assert_malformed_table(&bytes, "OuterIndex forms a cycle");
+    }
+    let mut bytes = valid;
+    put_i32(&mut bytes, export_outer, -2);
+    assert!(PackageView::parse(&bytes).is_ok());
+}
+
 fn diagnostic_with_code<'a>(
     diagnostics: &'a [AnalysisDiagnostic],
     code: &str,

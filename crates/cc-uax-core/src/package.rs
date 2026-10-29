@@ -7,11 +7,11 @@ use crate::asset_registry::{DependencyFlags, read_dependency_flags};
 use crate::name::NameMap;
 use crate::object::{ObjectExport, ObjectImport};
 use crate::property::read_soft_object_path;
-use crate::reader::{FSTRING_LENGTH_BYTES, RAW_NAME_BYTES, Reader, seek_to_table};
+use crate::reader::{FSTRING_LENGTH_BYTES, RAW_NAME_BYTES, RawName, Reader, seek_to_table};
 use crate::structured_value::{Value, json};
 use crate::summary::PackageFileSummary;
 use crate::version::{ue4, ue5};
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 /// Maximum outer-chain depth when resolving a full object name; guards against
 /// cyclic outer references in malformed packages.
@@ -64,6 +64,7 @@ impl Package {
             ue4,
             ue5,
         )?;
+        validate_table_indices(&names, &imports, &exports)?;
 
         let (soft_object_paths, soft_object_path_error) = parse_soft_object_path_table(
             &mut r,
@@ -170,6 +171,106 @@ impl Package {
         let full = self.resolve_full_name(index);
         json!({ "ref": full, "index": index })
     }
+}
+
+fn validate_table_indices(
+    names: &NameMap,
+    imports: &[ObjectImport],
+    exports: &[ObjectExport],
+) -> Result<()> {
+    let validate_name = |raw: RawName, table: &str, row: usize, field: &str| -> Result<()> {
+        if !names.is_valid(raw) {
+            bail!(
+                "{table} row {row} {field} has invalid FName (index {}, number {}, name count {})",
+                raw.index,
+                raw.number,
+                names.names.len()
+            );
+        }
+        Ok(())
+    };
+    let validate_index = |index: i32, table: &str, row: usize, field: &str| -> Result<()> {
+        let valid = if index < 0 {
+            (-i64::from(index)) as u64 <= imports.len() as u64
+        } else {
+            index as u64 <= exports.len() as u64
+        };
+        if !valid {
+            bail!(
+                "{table} row {row} {field} has invalid package index {index} ({} imports, {} exports)",
+                imports.len(),
+                exports.len()
+            );
+        }
+        Ok(())
+    };
+    for (row, import) in imports.iter().enumerate() {
+        for (field, value) in [
+            ("ClassPackage", import.class_package),
+            ("ClassName", import.class_name),
+            ("ObjectName", import.object_name),
+        ] {
+            validate_name(value, "import", row + 1, field)?;
+        }
+        if let Some(value) = import.package_name {
+            validate_name(value, "import", row + 1, "PackageName")?;
+        }
+        validate_index(import.outer_index.0, "import", row + 1, "OuterIndex")?;
+    }
+    for (row, export) in exports.iter().enumerate() {
+        validate_name(export.object_name, "export", row + 1, "ObjectName")?;
+        for (field, value) in [
+            ("ClassIndex", export.class_index.0),
+            ("SuperIndex", export.super_index.0),
+            ("TemplateIndex", export.template_index.0),
+            ("OuterIndex", export.outer_index.0),
+        ] {
+            validate_index(value, "export", row + 1, field)?;
+        }
+    }
+
+    const UNVISITED: u8 = 0;
+    const ACTIVE: u8 = 1;
+    const COMPLETE: u8 = 2;
+    let mut states = vec![UNVISITED; imports.len() + exports.len()];
+    for start in 0..states.len() {
+        if states[start] != UNVISITED {
+            continue;
+        }
+        let mut chain = Vec::new();
+        let mut current = Some(start);
+        while let Some(slot) = current {
+            if states[slot] == COMPLETE {
+                break;
+            }
+            if states[slot] == ACTIVE {
+                let (table, row) = if slot < imports.len() {
+                    ("import", slot + 1)
+                } else {
+                    ("export", slot - imports.len() + 1)
+                };
+                bail!("{table} row {row} OuterIndex forms a cycle");
+            }
+            states[slot] = ACTIVE;
+            chain.push(slot);
+            let outer = if slot < imports.len() {
+                imports[slot].outer_index.0
+            } else {
+                exports[slot - imports.len()].outer_index.0
+            };
+            current = if outer < 0 {
+                Some((-i64::from(outer) - 1) as usize)
+            } else if outer > 0 {
+                Some(imports.len() + (outer - 1) as usize)
+            } else {
+                None
+            };
+        }
+        for slot in chain {
+            states[slot] = COMPLETE;
+        }
+    }
+    Ok(())
 }
 
 fn parse_soft_object_path_table(
