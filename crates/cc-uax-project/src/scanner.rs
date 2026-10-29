@@ -54,7 +54,7 @@ impl ProjectScanner {
     }
 
     pub fn scan(&self, options: ScanOptions) -> Result<ProjectIndex, ProjectScanError> {
-        let mut failures = Vec::new();
+        let mut failures = self.mounts.discovery_failures().to_vec();
         let (entry_points, mut diagnostics) = load_project_entry_points(&self.layout);
         let (mut files, skipped_symlinks) =
             collect_mounted_files(&self.mounts, &mut failures, &mut diagnostics);

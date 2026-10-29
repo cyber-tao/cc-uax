@@ -1,4 +1,4 @@
-use crate::ProjectLayout;
+use crate::{ProjectLayout, ScanFailure};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
@@ -45,6 +45,8 @@ impl MountSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MountTable {
     mounts: Vec<MountSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    discovery_failures: Vec<ScanFailure>,
 }
 
 impl MountTable {
@@ -60,13 +62,17 @@ impl MountTable {
             package_root: "/Game".to_string(),
             disk_root: layout.content_root().to_path_buf(),
         }];
-        for plugin in layout.plugin_content_roots() {
+        let (plugins, discovery_failures) = layout.plugin_content_roots();
+        for plugin in plugins {
             mounts.push(MountSpec {
                 package_root: plugin.package_root,
                 disk_root: plugin.content_dir,
             });
         }
-        Self { mounts }
+        Self {
+            mounts,
+            discovery_failures,
+        }
     }
 
     /// The default mounts with `requested` applied on top.
@@ -76,7 +82,10 @@ impl MountTable {
     /// the project's other plugins. A request for a root that already exists
     /// replaces it, which is how a caller redirects a mount deliberately.
     pub fn resolve(layout: &ProjectLayout, requested: &[String]) -> Result<Self, MountTableError> {
-        let mut mounts = Self::default_for(layout).mounts;
+        let Self {
+            mut mounts,
+            discovery_failures,
+        } = Self::default_for(layout);
         for raw in requested.iter().flat_map(|value| value.split(',')) {
             let Some(spec) = parse_mount_token(layout, raw)? else {
                 continue;
@@ -90,11 +99,18 @@ impl MountTable {
                 None => mounts.push(spec),
             }
         }
-        Ok(Self { mounts })
+        Ok(Self {
+            mounts,
+            discovery_failures,
+        })
     }
 
     pub fn mounts(&self) -> &[MountSpec] {
         &self.mounts
+    }
+
+    pub fn discovery_failures(&self) -> &[ScanFailure] {
+        &self.discovery_failures
     }
 }
 

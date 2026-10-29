@@ -12,6 +12,61 @@ fn no_cache() -> ScanOptions {
 }
 
 #[test]
+fn plugin_discovery_gaps_are_preserved_by_default_and_explicit_mounts() {
+    let root = temp_project("plugin_discovery_gaps");
+    std::fs::write(root.join("Content/Visible.uasset"), minimal_package()).unwrap();
+    std::fs::write(root.join("Plugins"), b"not a directory").unwrap();
+    let layout = ProjectLayout::discover(&root).unwrap();
+    for mounts in [
+        MountTable::default_for(&layout),
+        MountTable::resolve(&layout, &["/Game".to_owned()]).unwrap(),
+    ] {
+        assert_eq!(mounts.discovery_failures().len(), 1);
+        let index = ProjectScanner::with_mounts(layout.clone(), mounts)
+            .scan(no_cache())
+            .unwrap();
+        assert_eq!(index.stats.indexed, 1);
+        assert_eq!(index.stats.failed, 0);
+        assert_eq!(index.analysis.status, cc_uax_core::AnalysisStatus::Partial);
+        assert_eq!(index.failures.len(), 1);
+        assert_eq!(index.failures[0].stage, ScanFailureStage::Discovery);
+        assert!(index.failures[0].path.ends_with("Plugins"));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plugin_nesting_limit_reports_a_gap_and_keeps_reachable_plugins() {
+    let root = temp_project("plugin_nesting_gap");
+    std::fs::create_dir_all(root.join("Plugins/Visible/Content")).unwrap();
+    std::fs::write(root.join("Plugins/Visible/Visible.uplugin"), b"{}").unwrap();
+    std::fs::write(
+        root.join("Plugins/Visible/Content/A.uasset"),
+        minimal_package(),
+    )
+    .unwrap();
+    let mut nested = root.join("Plugins");
+    for _ in 0..9 {
+        nested.push("Nested");
+    }
+    std::fs::create_dir_all(nested.join("Content")).unwrap();
+    std::fs::write(nested.join("TooDeep.uplugin"), b"{}").unwrap();
+    let index = ProjectScanner::new(ProjectLayout::discover(&root).unwrap())
+        .scan(no_cache())
+        .unwrap();
+    assert!(index.assets.contains_key("/Visible/A"));
+    assert_eq!(index.analysis.status, cc_uax_core::AnalysisStatus::Partial);
+    assert!(
+        index
+            .failures
+            .iter()
+            .any(|failure| failure.stage == ScanFailureStage::Discovery
+                && failure.message.contains("nesting limit"))
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn converts_mounted_disk_paths_to_canonical_package_paths() {
     assert_eq!(
         package_path_from_relative("Maps\\Main.UMAP", "Game/").unwrap(),

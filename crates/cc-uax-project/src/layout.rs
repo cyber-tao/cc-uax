@@ -1,3 +1,4 @@
+use crate::{ScanFailure, ScanFailureStage};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
@@ -152,16 +153,31 @@ impl ProjectLayout {
     /// them: the reference corpus hides 254, 109 and 60 assets plus four maps
     /// behind them. A plugin directory with no `Content` is skipped, since it
     /// cannot contribute packages.
-    pub fn plugin_content_roots(&self) -> Vec<PluginContentRoot> {
+    pub fn plugin_content_roots(&self) -> (Vec<PluginContentRoot>, Vec<ScanFailure>) {
         let mut roots = Vec::new();
+        let mut failures = Vec::new();
         let plugins_dir = self.project_root.join("Plugins");
-        if !plugins_dir.is_dir() {
-            return roots;
+        match fs::metadata(&plugins_dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return (roots, failures);
+            }
+            Err(error) => {
+                failures.push(plugin_discovery_failure(&plugins_dir, error.to_string()));
+                return (roots, failures);
+            }
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                failures.push(plugin_discovery_failure(
+                    &plugins_dir,
+                    "plugin directory is not a regular project directory",
+                ));
+                return (roots, failures);
+            }
         }
-        collect_plugin_roots(&plugins_dir, &mut roots, 0);
+        collect_plugin_roots(&plugins_dir, &mut roots, &mut failures, 0);
         roots.sort_by(|left, right| left.package_root.cmp(&right.package_root));
         roots.dedup_by(|left, right| left.package_root == right.package_root);
-        roots
+        (roots, failures)
     }
 
     fn discover_from_ancestor(path: &Path) -> Result<Self, ProjectLayoutError> {
@@ -242,21 +258,75 @@ impl std::error::Error for ProjectLayoutError {
 /// Plugins nest (`Plugins/NVIDIA/DLSS/DLSS.uplugin` in the reference corpus), so
 /// the walk recurses, but a plugin never contains another plugin's content root
 /// so it stops descending once it finds a `.uplugin`.
-fn collect_plugin_roots(dir: &Path, roots: &mut Vec<PluginContentRoot>, depth: u32) {
+fn collect_plugin_roots(
+    dir: &Path,
+    roots: &mut Vec<PluginContentRoot>,
+    failures: &mut Vec<ScanFailure>,
+    depth: u32,
+) {
     const MAX_PLUGIN_NESTING: u32 = 8;
     if depth > MAX_PLUGIN_NESTING {
+        failures.push(plugin_discovery_failure(
+            dir,
+            "plugin directory nesting limit exceeded",
+        ));
         return;
     }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            failures.push(plugin_discovery_failure(dir, error.to_string()));
+            return;
+        }
     };
+    let (mut subdirs, plugin_name) = collect_plugin_entries(dir, entries, failures);
+    if let Some(name) = plugin_name {
+        if let Some(content_dir) = subdirs.iter().find(|path| file_name_eq(path, "Content")) {
+            roots.push(PluginContentRoot {
+                package_root: format!("/{name}"),
+                content_dir: content_dir.clone(),
+            });
+        }
+        return;
+    }
+    subdirs.sort_by_key(|path| normalized_path(path));
+    for subdir in subdirs {
+        collect_plugin_roots(&subdir, roots, failures, depth + 1);
+    }
+}
+
+fn collect_plugin_entries(
+    dir: &Path,
+    entries: impl IntoIterator<Item = std::io::Result<fs::DirEntry>>,
+    failures: &mut Vec<ScanFailure>,
+) -> (Vec<PathBuf>, Option<String>) {
     let mut subdirs = Vec::new();
     let mut plugin_name = None;
-    for entry in entries.filter_map(Result::ok) {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                failures.push(plugin_discovery_failure(dir, error.to_string()));
+                continue;
+            }
+        };
         let path = entry.path();
-        if path.is_dir() {
+        let file_type = match entry.file_type().and_then(|file_type| {
+            if file_type.is_symlink() {
+                fs::metadata(&path).map(|metadata| metadata.file_type())
+            } else {
+                Ok(file_type)
+            }
+        }) {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                failures.push(plugin_discovery_failure(&path, error.to_string()));
+                continue;
+            }
+        };
+        if file_type.is_dir() {
             subdirs.push(path);
-        } else if has_extension(&path, "uplugin") {
+        } else if file_type.is_file() && has_extension(&path, "uplugin") {
             let name = path
                 .file_stem()
                 .and_then(|value| value.to_str())
@@ -269,19 +339,11 @@ fn collect_plugin_roots(dir: &Path, roots: &mut Vec<PluginContentRoot>, depth: u
             };
         }
     }
-    if let Some(name) = plugin_name {
-        if let Some(content_dir) = subdirs.iter().find(|path| file_name_eq(path, "Content")) {
-            roots.push(PluginContentRoot {
-                package_root: format!("/{name}"),
-                content_dir: content_dir.clone(),
-            });
-        }
-        return;
-    }
-    subdirs.sort_by_key(|path| normalized_path(path));
-    for subdir in subdirs {
-        collect_plugin_roots(&subdir, roots, depth + 1);
-    }
+    (subdirs, plugin_name)
+}
+
+fn plugin_discovery_failure(path: &Path, message: impl Into<String>) -> ScanFailure {
+    ScanFailure::new(path, ScanFailureStage::Discovery, message)
 }
 
 fn canonicalize(path: &Path, label: &str) -> Result<PathBuf, ProjectLayoutError> {
@@ -321,4 +383,55 @@ fn normalized_path(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    fn test_path() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "cc_uax_plugin_discovery_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ))
+    }
+
+    #[test]
+    fn plugin_directory_read_errors_are_retained() {
+        let missing = test_path();
+        let mut roots = Vec::new();
+        let mut failures = Vec::new();
+        super::collect_plugin_roots(&missing, &mut roots, &mut failures, 0);
+        assert!(roots.is_empty());
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].path, missing);
+        assert_eq!(failures[0].stage, crate::ScanFailureStage::Discovery);
+    }
+
+    #[test]
+    fn plugin_directory_entry_errors_do_not_hide_other_entries() {
+        let root = test_path();
+        std::fs::create_dir_all(root.join("Content")).unwrap();
+        std::fs::write(root.join("Found.uplugin"), b"{}").unwrap();
+        let entries = std::iter::once(Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "injected directory entry failure",
+        )))
+        .chain(std::fs::read_dir(&root).unwrap());
+        let mut failures = Vec::new();
+        let (directories, plugin) = super::collect_plugin_entries(&root, entries, &mut failures);
+        assert_eq!(directories, [root.join("Content")]);
+        assert_eq!(plugin.as_deref(), Some("Found"));
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].path, root);
+        assert_eq!(failures[0].stage, crate::ScanFailureStage::Discovery);
+        assert!(
+            failures[0]
+                .message
+                .contains("injected directory entry failure")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
