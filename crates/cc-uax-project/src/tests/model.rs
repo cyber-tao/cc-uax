@@ -255,6 +255,73 @@ fn level_instance_sublevels_join_the_owner_closure() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn nested_level_instances_include_external_packages_and_terminate_cycles() {
+    let root = temp_project("nested_li_closure");
+    let layout = ProjectLayout::discover(&root).unwrap();
+    let bytes = minimal_package();
+    let analysis = AssetAnalysisSummary::from_analysis(
+        &PackageView::parse(&bytes).unwrap().analyze(AssetView::Full),
+    );
+    for cycle in [false, true] {
+        let record = |name: &str, owned: &[&str], external: bool| AssetRecord {
+            package_path: format!("/Game/{name}"),
+            mount_root: "/Game".to_owned(),
+            file_path: root.join(format!("Content/{name}.uasset")),
+            relative_path: format!("{name}.uasset"),
+            asset_kind: AssetKind::Map,
+            ownership: if external {
+                AssetOwnership::External {
+                    external_kind: crate::ExternalPackageKind::Actor,
+                    owner_package: None,
+                }
+            } else {
+                AssetOwnership::ProjectAsset
+            },
+            forward_references: BTreeSet::new(),
+            value_references: BTreeSet::new(),
+            owned_sublevels: owned.iter().map(|value| value.to_string()).collect(),
+            editor_only_references: BTreeSet::new(),
+            analysis: analysis.clone(),
+        };
+        let index = build_project_index(
+            layout.clone(),
+            MountTable::default_for(&layout),
+            ProjectEntryPoints::default(),
+            vec![
+                record("World", &["/game/sub"], false),
+                record("Shared", &["/Game/Sub"], false),
+                record("Sub", &[], false),
+                record("__ExternalActors__/Sub/A", &["/Game/Leaf"], true),
+                record("Leaf", if cycle { &["/Game/World"] } else { &[] }, false),
+                record("__ExternalActors__/Leaf/B", &[], true),
+            ],
+            Vec::new(),
+            Vec::new(),
+            6,
+        );
+        let descendants = [
+            "/Game/World",
+            "/Game/Sub",
+            "/Game/Leaf",
+            "/Game/__ExternalActors__/Sub/A",
+            "/Game/__ExternalActors__/Leaf/B",
+        ]
+        .map(str::to_owned)
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+        assert_eq!(index.closure_for("/game/world").unwrap(), descendants);
+        let shared = index.closure_for("/Game/Shared").unwrap();
+        assert!(shared.contains("/Game/Leaf"));
+        assert!(shared.contains("/Game/__ExternalActors__/Leaf/B"));
+        assert_eq!(shared.contains("/Game/World"), cycle);
+        let external = index.closure_for("/Game/__ExternalActors__/Sub/A").unwrap();
+        assert!(external.contains("/Game/Leaf"));
+        assert!(index.failures.is_empty());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 // An asset path typed into a graph pin is not a typed reference, so the linker
 // tables never record it. Following those value-level edges is what keeps the
 // target out of `unreachable_project_assets`, and the difference has to be

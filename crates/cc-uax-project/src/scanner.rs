@@ -1558,26 +1558,48 @@ fn attach_sublevel_ownership(
         .keys()
         .map(|package| (package.to_ascii_lowercase(), package))
         .collect();
-    let nested = closures.clone();
+    let owner_roots: HashMap<_, _> = closures
+        .iter()
+        .flat_map(|(root, members)| {
+            members
+                .iter()
+                .map(move |member| (member.clone(), root.clone()))
+        })
+        .collect();
+    let mut direct = std::mem::take(closures);
     for record in assets.values() {
         if record.owned_sublevels.is_empty() {
             continue;
         }
-        let root = record
-            .owner_package()
-            .unwrap_or(record.package_path.as_str())
-            .to_string();
-        let entry = closures.entry(root.clone()).or_default();
+        let root = owner_roots
+            .get(&record.package_path)
+            .unwrap_or(&record.package_path)
+            .clone();
+        let entry = direct.entry(root.clone()).or_default();
         entry.insert(root);
         for sublevel in &record.owned_sublevels {
             let Some(resolved) = resolve_scanned_package(sublevel, assets, &by_lowercase) else {
                 continue;
             };
             entry.insert(resolved.clone());
-            if let Some(members) = nested.get(&resolved) {
-                entry.extend(members.iter().cloned());
+        }
+    }
+    for root in direct.keys() {
+        let mut closure = BTreeSet::new();
+        let mut pending = vec![root.clone()];
+        while let Some(package) = pending.pop() {
+            if closure.insert(package.clone())
+                && let Some(members) = direct.get(&package)
+            {
+                pending.extend(
+                    members
+                        .iter()
+                        .filter(|member| !closure.contains(*member))
+                        .cloned(),
+                );
             }
         }
+        closures.insert(root.clone(), closure);
     }
 }
 
