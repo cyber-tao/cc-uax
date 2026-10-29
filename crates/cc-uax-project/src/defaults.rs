@@ -209,7 +209,10 @@ impl ProjectIndex {
                 let expected = resolver.resolve(&asset.package_path, &expected);
                 result.redirect_chain.extend(expected.redirect_chain);
                 if expected.status != ReferenceResolutionStatus::Resolved
-                    || expected.resolved_target.as_deref() != Some(cdo.as_str())
+                    || !expected
+                        .resolved_target
+                        .as_deref()
+                        .is_some_and(|target| target.eq_ignore_ascii_case(&cdo))
                 {
                     result.unresolved_reason =
                         Some(DefaultUnresolvedReason::ArchetypeIsNotParentCdo);

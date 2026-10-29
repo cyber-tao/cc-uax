@@ -512,6 +512,26 @@ fn a_custom_archetype_cannot_be_treated_as_the_parent_cdo() {
 }
 
 #[test]
+fn parent_cdo_archetype_identity_ignores_case() {
+    let root = temp_project("default_archetype_case");
+    let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", None);
+    child.analysis.resolution.classes[0].archetype =
+        Some("/game/parent.default__parent_c".to_owned());
+    let project = index(
+        &root,
+        vec![
+            defaults(&root, "Parent", "/Script/Engine.Actor", Some(12)),
+            child,
+        ],
+        Vec::new(),
+    );
+    let value = project.resolve_default("/Game/Child.Child_C", "Count", 0);
+    assert_eq!(value.source, DefaultValueSource::InheritedParentCdo);
+    assert_eq!(value.value, Some(DecodedValue::Integer(12)));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn warm_cache_retains_typed_saved_defaults_and_redirector_evidence() {
     use crate::cache::{CacheEntry, CachedParse, ProjectCache};
     use std::collections::HashMap;
