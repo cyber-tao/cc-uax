@@ -7,7 +7,7 @@ description: cc-uax 的两个工作流——分析单个资产，或扫描整个
 
 CLI 使用两个明确的工作流。两个命令共用的全局参数：`--compact`、`--max-output-bytes <BYTES>`、`-o` / `--output <FILE>`。完整参数以 `cc-uax asset --help` 和 `cc-uax project --help` 为准。
 
-`cc-uax --version` 会输出包版本、二进制所构建自的 git 提交的 12 位十六进制修订号（没有 git 元数据的构建显示为 `unknown`；不带 dirty 标记），以及它所写出的资产、项目和索引 schema 版本，例如 `cc-uax 2.1.0 (rev 9af329f…; asset schema 16, project schema 17, index schema 30)`。保存报告时请一并保留这一行，以便把报告追溯到对应的二进制。
+`cc-uax --version` 会输出包版本、二进制所构建自的 git 提交的 12 位十六进制修订号（没有 git 元数据的构建显示为 `unknown`；不带 dirty 标记），以及它所写出的资产、项目和索引 schema 版本。当前契约为 `asset schema 17, project schema 18, index schema 31`。保存报告时请一并保留实际的版本输出，以便把报告追溯到对应的二进制。
 
 当调用方上下文窗口有限时，用 `--max-output-bytes <N>` 把渲染出的 JSON 限制在 N 个 UTF-8 字节内。输出仍是合法 JSON，保留顶层证据骨架，并在顶层 `output` 块记录 `truncated` 及每个被省略的区段。`output.truncated=true` 只表示渲染预算，不表示证据不完整。
 
@@ -76,6 +76,8 @@ cc-uax project D:/Games/MyGame --mount "/Plugin=Plugins/MyPlugin/Content"
 
 默认挂载是 `/Game` 加上 `Plugins/` 下每一个插件的 content root，挂载名与 Unreal 一致：取自 `.uplugin` 文件的基名，而这个名字常常不等于插件目录名。没有它们，插件里的包对 inventory、邻接和可达性完全不可见。
 
+插件元数据或目录读取错误、遍历超过 8 层嵌套目录，都会保留为带路径的 `discovery` failure。可访问的内容继续扫描，报告为 partial；这些软失败本身仍以 `0` 退出。没有 `Plugins/` 目录是正常情况。
+
 `--mount` 用于追加其他 content root，或重定向其中一个。`=` 后面的路径相对项目根；项目之外的目录（例如 `.uproject` 的 `AdditionalPluginDirectories` 里列出的目录）可以写绝对路径，报告里该 mount 下的路径写成 `<mount /Name>/…`，不会出现绝对目录。显式 mount 是在自动发现的集合上追加（指定同名根时只替换那一个）。`--mount` 语法错误会以退出码 `1` 结束，且不会产出报告。
 
 macro closure 会从 mount 中加载依赖包，因此使用 Unreal 标准 macro（`/Engine/EditorBlueprintResources/StandardMacros`）的 Blueprint，除非挂载了该包，否则其 closure 不完整。带绝对磁盘路径的嵌套 package root 可以使用，只挂载该目录即可避免扫描整个引擎：
@@ -87,7 +89,9 @@ cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/**" `
 
 ### Configured roots
 
-Configured root 同时来自 `GameMapsSettings` 和 `ProjectPackagingSettings` 的 cook 列表（`+MapsToCook`、`+DirectoriesToAlwaysCook`）。`GameDefaultMap` 经常是开发者地图，cook 列表才是真正会打包发布的内容。`+DirectoriesToAlwaysCook` 目录会作为一个 configured root 报告，并带 `matched_packages`（该目录下已索引包的数量）；这些包都会作为可达性的起点。
+Configured root 同时来自 `GameMapsSettings` 和 `ProjectPackagingSettings` 的 cook 列表（`MapsToCook`、`DirectoriesToAlwaysCook`）。cook 目录会作为一个 configured root 报告，并带 `matched_packages`（该目录下已索引包的数量）；这些包都会作为可达性的起点。
+
+cook 数组按文件顺序执行 `+`（唯一追加）、`.`（追加）、`-`（移除）、`!`（清空）和无前缀赋值（替换），之后才对包路径去重。每个平台基于自己的默认配置副本独立求值。CLI 没有平台选择参数，因此报告取默认与各平台结果的并集，不能视作某一次构建的清单。`ConfigReference.source` 保留一个来源配置路径，优先默认配置，其次按平台排序。归属闭包会传递遍历嵌套的 Level Instance / Packed Level Actor world 及其 World Partition 外部包，保留共享 world，并终止循环。
 
 ### Strict 模式与缓存
 
@@ -95,4 +99,8 @@ Configured root 同时来自 `GameMapsSettings` 和 `ProjectPackagingSettings` �
 
 `--allow-partial` 只是把 hard scan failure 降级为零退出，不会改写 `status`、`failures` 或 coverage。退出码 `1` 表示根本没能产出报告（资产不可读、项目无法发现、`--mount` 语法错误、写出失败）。
 
-项目缓存默认放在操作系统缓存目录，不写入被分析项目。对未变化的包，fresh cache entry 会复用已验证的引用列表和紧凑逐资产分析摘要（包括支撑 `dependency_resolutions`、`focused_defaults` 和 `macro_closures` 的解析证据）；索引 schema 版本一变，缓存即失效。focus 的分析最多在 8 个线程上并行运行。扫描只读取每个包的头部表和 export 数据，不读最后一个 export 之后的 bulk 数据；`stats.bytes_read` 记录实际读取的字节数，缓存命中不读任何字节。使用 `--cache-file` 指定位置，或用 `--no-cache` 完全禁用缓存。设置环境变量 `CC_UAX_CACHE_ROOT` 可以改写默认位置的根目录（适用于 CI 或沙箱运行），其下按项目划分的子目录保持不变。
+Focus failure 还包括聚焦包读取/解析失败，以及默认字段枚举错误。一次请求的所有聚焦类共享 65,536 条查询预算。`stage=focus` failure 的消息出现 `invalid_array_dimension` 或 `default_field_budget_exceeded` 时，仍保留 inventory 和完整 focused 资产分析，省略 `focused_defaults`；strict 模式退出 `2`，`--allow-partial` 退出 `0`。缩小 focus 范围可减少查询总数。
+
+项目缓存默认放在操作系统缓存目录，不写入被分析项目。对未变化的包，fresh cache entry 会复用已验证的引用列表和紧凑逐资产分析摘要（包括支撑 `dependency_resolutions`、`focused_defaults` 和 `macro_closures` 的解析证据）；schema 和分析身份改变后缓存失效。缓存身份切换具有原子性，旧身份的写入者会在覆盖新身份记录之前被拒绝。这是 cache 阶段的 hard failure，遵循相同的 strict/`--allow-partial` 退出规则。使用 `--cache-file` 指定位置，或用 `--no-cache` 完全禁用缓存。设置环境变量 `CC_UAX_CACHE_ROOT` 可以改写默认位置的根目录（适用于 CI 或沙箱运行），其下按项目划分的子目录保持不变。
+
+focus 的分析最多在 8 个线程上并行运行。包读取先取至多 64 KiB，读取范围可信时再扩展至头部表和 export 前缀，否则回退为整文件读取；首次读取可能已经包含后面的字节。`stats.bytes_read` 只统计索引扫描读取，不包括随后的 focus/依赖读取；缓存命中不读任何字节。宏加载仅跟随实际调用的图体，每次聚焦请求对每个依赖包最多加载一次。

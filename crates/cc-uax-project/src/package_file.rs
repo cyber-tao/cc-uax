@@ -1,9 +1,8 @@
 //! Reading only the leading bytes of a package file that an analysis needs.
 //!
-//! The header tables and the export data come first; what a class serializer
-//! appended after the last export (bulk data, thumbnails, the asset registry
-//! section) is most of a large file and is never read. `cc_uax_core` says how far
-//! to read (`package_read_extent`); this module does the reading.
+//! `cc_uax_core::package_read_extent` identifies the header/export prefix.
+//! The initial read may already include later bytes; an untrusted extent falls
+//! back to reading the whole file.
 
 use cc_uax_core::{ReadExtent, package_read_extent};
 use std::fs::File;
@@ -29,7 +28,7 @@ pub struct PackageBytes {
     pub file_len: u64,
 }
 
-/// Reads as much of `path` as an analysis needs and no more.
+/// Reads the header/export prefix, with an initial read of at most 64 KiB.
 ///
 /// If the extent cannot be computed the whole file is read, so the normal parse
 /// reports exactly what it always reported and a malformed summary can never hide

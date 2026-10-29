@@ -101,7 +101,7 @@ cc-uax project D:/Games/MyGame --focus "/Game/Maps/L_Startup" --focus "/Game/Cha
 cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player.uasset"
 ```
 
-A pattern that matches nothing is a hard failure (exit `2`) and is recorded under `failures` with `stage=focus`. The report is still written. Out-of-scope packages that match stay `unsupported` in `inventory` and are not focus failures.
+A pattern that matches nothing is a hard failure (exit `2`) and is recorded under `failures` with `stage=focus`. Focused read/parse failures and invalid or over-budget default-field queries use the same stage and exit policy; all focused classes share a 65,536-query budget. The report is still written, and `--allow-partial` changes the exit to `0` while retaining the failure. Out-of-scope packages that match stay `unsupported` in `inventory` and are not focus failures.
 
 ## 7. Include plugin or extra content
 
@@ -134,7 +134,7 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --max-output-bytes
 | `status=partial`, exit `0` | Usable report with a named gap (`known_opaque`, a failed region, …) | Keep the gap; do not invent the missing path |
 | `status=unsupported`, exit `0` (`project`) | Every scanned package is out of scope | Treat as a limitation, not a crash |
 | exit `1` (`asset`) on a cooked / UE3 / out-of-range package | No report: the parser does not target it | Scan the project instead: the same package is indexed as `unsupported` evidence |
-| exit `2` (`project`) | Hard scan failure: unreadable mapped asset, in-scan mount/cache error, or `--focus` miss | Read `failures`; optionally rerun with `--allow-partial` |
+| exit `2` (`project`) | Hard scan failure: mapped read/parse/index failure, in-scan mount/cache error, or focus failure | Read `failures`; optionally rerun with `--allow-partial` |
 | exit `1` | No report at all | Fix the path, `--mount` syntax, or output location |
 
 An out-of-scope package is not a `status=unsupported` asset report: `cc-uax asset` cannot produce a report for one and exits `1` with an error document, while `cc-uax project` records it in `inventory` as `unsupported` with a reason and still exits `0`.
@@ -154,7 +154,7 @@ cc-uax project D:/Games/MyGame --cache-file D:/caches/mygame-uax.sqlite --output
 cc-uax project D:/Games/MyGame --no-cache --output project-report.json
 ```
 
-Fresh cache entries reuse validated references and compact per-asset summaries for unchanged packages. A scan reads only each package's header tables and export data, not the bulk data after the last export; `stats.bytes_read` records the bytes actually read, and a cache hit reads nothing.
+Fresh cache entries reuse validated references and compact per-asset summaries for unchanged packages. A package read starts with at most 64 KiB, extends to a trusted header/export prefix, or falls back to the whole file. `stats.bytes_read` counts index-scan reads, excluding later focus/dependency reads; a cache hit reads nothing. An obsolete cache writer cannot overwrite rows after another process changes the cache's analysis identity.
 
 ## 11. Run from a source checkout
 

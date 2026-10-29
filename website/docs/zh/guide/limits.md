@@ -48,6 +48,16 @@ UE4 格式的包（`FileVersionUE5` = 0，`FileVersionUE4` 为 214–522）不�
 
 同一个 `FileVersionUE5`（或两个发行版之间的 `FileVersionUE4`）不保证同一种布局：UE5.7 和 UE5.8 共享 `1018` 但仍有分叉。这些格式由 custom version、必要时再加上引擎版本来门控。
 
+## 资源边界
+
+分析前会验证包表中的名称和对象索引、outer 链，以及非空 export 的字节范围。索引无效、outer 循环或 export 载荷重叠属于格式错误，不是版本不支持。反射声明的 `ArrayDim` 必须为正数。
+
+- 旧式 `UProperty` 重建每个包最多展开 65,536 个字段。预算耗尽产生 `uproperty_expansion_limit`；inner 引用循环或嵌套超过 32 层产生 `uproperty_inner_unresolved`。
+- RigVM 重建每个包最多展开 65,536 个节点、pin 和 injection。预算耗尽产生 `rigvm_expansion_limit`；pin 循环或深度达到 128 产生 `rigvm_pin_hierarchy_cycle`。这个计数器不覆盖 link 和其他所有图集合。
+- 聚焦默认字段枚举另有 65,536 条查询预算，由请求的所有类共享。无效维度或预算耗尽会成为 `stage=focus` failure；仍保留报告，strict 模式退出 `2`，`--allow-partial` 退出 `0`。
+
+这些上限只约束特定展开路径，不是全局内存上限；`--max-output-bytes` 只在分析之后起作用。大型有效值树仍可能需要大量内存。
+
 ## 验证
 
 序列化判断对照 UE4.0–5.8 源码核对，并用外部真实编辑器资产验证。真实语料的验收门禁由独立于 workspace crate 维护的 harness 定义，它不作为 workspace 成员提交，也独立于普通 workspace 测试。外部资产和机器相关路径保留在本地，仓库不提交它们。

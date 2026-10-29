@@ -1,10 +1,9 @@
 //! How many leading bytes of a package file an analysis actually reads.
 //!
-//! A package is header tables, then every export's data, then whatever the class
-//! serializers appended after the last export (bulk data, thumbnails, the asset
-//! registry section). Nothing in this crate reads that tail, and on a real
-//! project it is most of the file, so callers that read a file from disk ask
-//! this module how much of it to read.
+//! The header tables and export ranges identify a useful prefix for analysis.
+//! Callers may already hold more bytes from their initial read, and fall back to
+//! the whole file when this extent cannot be trusted. Optional sections outside
+//! the available prefix are not guaranteed to be present.
 
 use crate::object::ObjectExport;
 use crate::reader::Reader;

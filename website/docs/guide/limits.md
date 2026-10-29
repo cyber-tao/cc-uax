@@ -48,6 +48,16 @@ When evidence is incomplete, consumers must retain `partial`, `unsupported`, dia
 
 The same `FileVersionUE5` (or `FileVersionUE4` between two releases) does not guarantee the same layout: UE5.7 and UE5.8 share `1018` yet diverge. Custom versions and, where needed, the engine version gate those formats.
 
+## Resource boundaries
+
+Package table names and object indices, outer chains, and non-empty export byte ranges are validated before analysis. Invalid indices, outer cycles and overlapping export payloads are malformed input, not unsupported versions. Reflected `ArrayDim` must be positive.
+
+- Legacy `UProperty` reconstruction expands at most 65,536 fields per package. Exhaustion emits `uproperty_expansion_limit`; an inner-reference cycle or nesting beyond 32 emits `uproperty_inner_unresolved`.
+- RigVM reconstruction expands at most 65,536 nodes, pins and injections per package. Exhaustion emits `rigvm_expansion_limit`; a pin cycle or depth 128 emits `rigvm_pin_hierarchy_cycle`. Links and every other graph collection are not covered by this counter.
+- Focused default enumeration has a separate 65,536-query budget across the requested classes. Invalid dimensions or exhaustion become a `stage=focus` failure; the report is retained with strict exit `2`, or exit `0` under `--allow-partial`.
+
+These limits bound specific expansion paths. They are not a global memory cap, and `--max-output-bytes` applies only after analysis. Large valid value trees can still require substantial memory.
+
 ## Validation
 
 Serialization decisions are checked against UE4.0–5.8 source and exercised against external, real editor assets. Real-corpus acceptance gates are defined by a harness that is maintained separately from the workspace crates and is not committed as a workspace member; it is separate from ordinary workspace tests. External assets and machine-specific paths stay local; the repository does not commit them.

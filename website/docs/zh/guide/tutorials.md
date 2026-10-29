@@ -101,7 +101,7 @@ cc-uax project D:/Games/MyGame --focus "/Game/Maps/L_Startup" --focus "/Game/Cha
 cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player.uasset"
 ```
 
-一个模式一个都匹配不到，算 hard failure（退出码 `2`），并记入 `failures`（`stage=focus`）。报告仍会写出。匹配到但不在支持范围内的包在 `inventory` 里保持 `unsupported`，不算 focus failure。
+一个模式一个都匹配不到，算 hard failure（退出码 `2`），并记入 `failures`（`stage=focus`）。聚焦读取/解析失败、默认字段维度无效或查询超预算，采用同一阶段和退出规则；所有聚焦类共享 65,536 条查询预算。报告仍会写出，`--allow-partial` 将退出码改为 `0` 并保留 failure。匹配到但不在支持范围内的包在 `inventory` 里保持 `unsupported`，不算 focus failure。
 
 ## 7. 纳入插件或其他 Content
 
@@ -134,7 +134,7 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --max-output-bytes
 | `status=partial`，退出码 `0` | 报告可用，但有具名缺口（`known_opaque`、某区域失败等） | 结论里保留缺口，不要补造缺失路径 |
 | `status=unsupported`，退出码 `0`（`project`） | 扫描到的每个包都超出支持范围 | 当作限制，不是崩溃 |
 | 对 cooked / UE3 / 超范围包执行 `asset` 时退出码 `1` | 没有报告：本工具按设计不处理它 | 改扫整个项目：同一个包会作为 `unsupported` 证据进入 inventory |
-| 退出码 `2`（`project`） | Hard scan failure：已映射资产不可读、扫描中的 mount/cache 错误，或 `--focus` 未命中 | 读 `failures`；必要时加 `--allow-partial` 重跑 |
+| 退出码 `2`（`project`） | Hard scan failure：mapped 资产读/解析/索引失败、扫描中的 mount/cache 错误，或 focus failure | 读 `failures`；必要时加 `--allow-partial` 重跑 |
 | 退出码 `1` | 根本没有报告 | 检查路径、`--mount` 语法或输出位置 |
 
 超出支持范围的包不会产出 `status=unsupported` 的资产报告：`cc-uax asset` 无法为它生成报告，会以退出码 `1` 输出 error 文档；而 `cc-uax project` 会把它记入 `inventory` 并标为 `unsupported` 附带原因，进程仍以 `0` 退出。
@@ -154,7 +154,7 @@ cc-uax project D:/Games/MyGame --cache-file D:/caches/mygame-uax.sqlite --output
 cc-uax project D:/Games/MyGame --no-cache --output project-report.json
 ```
 
-对未变化的包，fresh cache entry 会复用已验证的引用列表和紧凑逐资产分析摘要。扫描只读取每个包的头部表和 export 数据，不读最后一个 export 之后的 bulk 数据；`stats.bytes_read` 记录实际读取的字节数，缓存命中不读任何字节。
+对未变化的包，fresh cache entry 会复用已验证的引用列表和紧凑逐资产分析摘要。包读取先取至多 64 KiB，再扩展至可信的头部表和 export 前缀，或回退为整文件读取。`stats.bytes_read` 只统计索引扫描读取，不含随后的 focus/依赖读取；缓存命中不读任何字节。其他进程切换缓存分析身份后，旧身份的写入者不能覆盖其中的记录。
 
 ## 11. 从源码 checkout 运行
 

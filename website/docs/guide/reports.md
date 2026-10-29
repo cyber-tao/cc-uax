@@ -19,7 +19,7 @@ The field-level contract is [`report-contract.md`](https://github.com/cyber-tao/
 
 `known_opaque` is a deliberate capability result, not success. Examples include compiled RigVM bytecode and compressed RigHierarchy payloads (see [Scope and limits](./limits.md)). A report with such a requested gap must not be promoted to `complete`.
 
-For a project report, top-level `status` is `partial` when any `failures` entry exists, any `--focus` issue exists, or any `diagnostics` entry outside the `cache` stage exists (such as a skipped symbolic link, a `Content` tree shared by several `.uproject` files, or an unlistable directory). Aggregate `analysis.status` is computed from the assets alone, so a report can carry `status=partial` alongside `analysis.status=complete` — read `diagnostics` to see why.
+For a project report, top-level `status` is `partial` when any `failures` entry exists, any `--focus` issue exists, or any `diagnostics` entry outside the `cache` stage exists (such as a skipped symbolic link, a `Content` tree shared by several `.uproject` files, or an unlistable directory). Aggregate `analysis.status` considers indexed assets and scan failures, but not scan diagnostics or later focus failures, so a report can carry `status=partial` alongside `analysis.status=complete` — read `diagnostics` and `failures` to see why.
 
 An empty diagnostics array alone does not prove completeness. Check `status`, `coverage`, exact byte consumption, and `capabilities` together.
 
@@ -93,6 +93,8 @@ Use package path plus adapter and graph/model identity as the namespace. Display
 - **`macro_closures`** reports `complete`, the reached `graphs`, `unresolved_targets`, `cycles` and `dependency_issues`. Dependency packages are looked up case-insensitively in the supplied mounts; a closure that needs an unmounted library (for example the engine's standard macros) is incomplete and says which package is missing.
 - **Non-finite floats** render as `{"@float": "nan" | "inf" | "-inf"}`, never as `null`.
 
+Default-field enumeration is bounded to 65,536 queries across all focused classes. `invalid_array_dimension` and `default_field_budget_exceeded` are prefixes in a `stage=focus` failure's message; they are not separate diagnostic fields. On failure, `focused_defaults` is omitted while inventory and full focused analyses remain available. Macro loading visits only called graph bodies and loads each dependency package once per request; unused graphs do not introduce dependency failures. Decoder expansion limits and their diagnostic codes are listed under [resource boundaries](./limits.md#resource-boundaries).
+
 ## Opaque regions
 
 Every unstructured region should say *why*, not just *that*. Asset reports list per-region ranges. Project reports group by `(kind, type, reason)` with region and byte totals so opaque bytes stay attributable without listing every mesh tail.
@@ -107,8 +109,10 @@ Coverage separates expected class serializer tails (`class_payload_bytes`) from 
 
 | Code | Meaning |
 |---|---|
-| `0` | A report was produced **and nothing the scan was asked to do failed**. Includes `partial` and `unsupported`, and the soft `discovery`/`ownership`/`config` failures. |
-| `2` | `project` hard scan failure: a mapped asset that could not be read, indexed or parsed, a mount or cache error, or a `--focus` pattern that matched nothing. The report is still written. |
+| `0` | A report was produced without a hard failure, or `--allow-partial` was used. Includes `partial` and `unsupported`, and soft `discovery`/`ownership`/`config` failures. |
+| `2` | `project` hard scan failure: a mapped asset that could not be read, indexed or parsed, a mount or cache error, or a focus failure (no match, read/parse error, invalid default-field dimension or exceeded query budget). The report is still written. |
 | `1` | No report: unreadable/out-of-scope asset, undiscoverable project, bad `--mount`, an invalid command line, or a failed write. |
 
 `"error"` is the fatal document only. It is never a report `status`.
+
+`--allow-partial` changes hard failures to exit `0`; the partial status and failures remain. Plugin discovery errors are soft failures: they affect completeness without increasing `stats.failed` or causing strict exit `2`.

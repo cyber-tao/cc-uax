@@ -32,6 +32,16 @@ cc-uax-cli ──> cc-uax-project ──> cc-uax-core
 
 Stable public core types include `PackageView<'a>`, `AssetAnalysis`, `DecodedValue`, `LogicGraph`, `GraphNode`, `GraphEdge`, and `ParseCoverage`. `PackageView<'a>` binds parsing and decoding to the same byte slice so callers cannot accidentally parse one file and decode another.
 
+## API migration: schemas 17 / 18 / 31
+
+Asset schema 17 and project schema 18 describe the current report semantics; index schema 31 invalidates cached analysis from earlier meanings. The SQLite storage schema is unchanged.
+
+`ProjectIndex::resolve_class_default_fields(&[String])` returns `Result<BTreeMap<String, Vec<DefaultValueResolution>>, DefaultFieldError>`. Propagate or handle `InvalidArrayDimension` and `BudgetExceeded`; a failed query must not become successful empty defaults. The 65,536-query budget covers the whole supplied class list. The CLI records these errors as `stage=focus`, retains the report, and applies strict exit `2` or `--allow-partial` exit `0`.
+
+`ProjectLayout::plugin_content_roots()` returns `(Vec<PluginContentRoot>, Vec<ScanFailure>)`. Direct callers must keep the discovery failures alongside the roots. `MountTable::default_for` and `MountTable::resolve` preserve them automatically; `discovery_failures()` exposes them when using mounts without `ProjectScanner`.
+
+No CLI option or `ConfigReference` field was added. Cook roots combine independently evaluated default/platform lists, ownership includes transitive sublevels, and macro dependencies load only along called graph bodies. See [CLI](./cli.md) and [Reports](./reports.md) for their output and failure semantics.
+
 The public site in `website/` is not a Cargo workspace member. It is built by GitHub Actions (`.github/workflows/pages.yml`) and published to GitHub Pages. To work on it locally:
 
 ```bash

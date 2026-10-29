@@ -19,7 +19,7 @@ description: 如何阅读 cc-uax 的资产报告和项目报告，不要把缺�
 
 `known_opaque` 是明确的能力结果，不等于成功。典型例子包括尚不能表示为源码级逻辑的 RigVM 编译字节码和压缩 RigHierarchy（见[范围与限制](./limits.md)）。只要请求的能力存在此类缺口，报告就不能升级为 `complete`。
 
-对项目报告而言，当存在任何 `failures` 条目、任何 `--focus` 问题，或任何 `cache` 阶段之外的扫描 `diagnostics`（例如跳过的符号链接、由多个 `.uproject` 共享的 `Content` 树、无法列出的目录）时，顶层 `status` 会是 `partial`。聚合的 `analysis.status` 只根据资产本身计算，因此报告可能同时出现顶层 `status=partial` 与 `analysis.status=complete`——阅读 `diagnostics` 即可看到原因。
+对项目报告而言，当存在任何 `failures` 条目、任何 `--focus` 问题，或任何 `cache` 阶段之外的扫描 `diagnostics`（例如跳过的符号链接、由多个 `.uproject` 共享的 `Content` 树、无法列出的目录）时，顶层 `status` 会是 `partial`。聚合的 `analysis.status` 同时考虑已索引资产和扫描失败，但不计扫描 diagnostics 或随后的 focus failure，因此报告可能同时出现顶层 `status=partial` 与 `analysis.status=complete`——阅读 `diagnostics` 和 `failures` 即可看到原因。
 
 空的 diagnostics 数组本身不能证明完整性。要把 `status`、`coverage`、字节消耗和 `capabilities` 放在一起看。
 
@@ -93,6 +93,8 @@ description: 如何阅读 cc-uax 的资产报告和项目报告，不要把缺�
 - **`macro_closures`** 报告 `complete`、所到达的 `graphs`、`unresolved_targets`、`cycles` 和 `dependency_issues`。依赖包在所提供的 mount 中按不区分大小写的方式查找；需要未挂载库（例如引擎的标准 macro）的 closure 是不完整的，并会指出缺哪个包。
 - **非有限浮点数**渲染为 `{"@float": "nan" | "inf" | "-inf"}`，永远不会是 `null`。
 
+默认字段枚举对所有聚焦类共享 65,536 条查询上限。`invalid_array_dimension` 和 `default_field_budget_exceeded` 是 `stage=focus` failure 消息的前缀，不是单独的诊断字段。失败时省略 `focused_defaults`，仍保留 inventory 和完整 focused 分析。宏加载只遍历被调用的图体，每次请求对每个依赖包最多加载一次；未使用的图不会引入依赖失败。解码器的展开上限与诊断码见[资源边界](./limits.md#资源边界)。
+
 ## Opaque 区域
 
 每一块未结构化区域都应该说明*为什么*，而不只是*有*。资产报告列出逐区域范围；项目报告按 `(kind, type, reason)` 分组并给出区域数和字节合计，这样 opaque 字节仍然可归因，而不必列出每一段 mesh 尾巴。
@@ -107,8 +109,10 @@ coverage 把类自身 serializer 写下的尾巴（`class_payload_bytes`）和�
 
 | 退出码 | 含义 |
 |---|---|
-| `0` | 产出了报告**且扫描要做的事都做成了**。包括 `partial`、`unsupported`，以及 `discovery`/`ownership`/`config` 这类软失败。 |
-| `2` | `project` 的 hard scan failure：mapped 资产读/索引/解析失败、mount 或 cache 错误，或 `--focus` 未命中。报告仍会写出。 |
+| `0` | 产出了报告且没有 hard failure，或使用了 `--allow-partial`。包括 `partial`、`unsupported`，以及 `discovery`/`ownership`/`config` 这类软失败。 |
+| `2` | `project` 的 hard scan failure：mapped 资产读/索引/解析失败、mount 或 cache 错误，或 focus failure（未命中、读取/解析错误、默认字段维度无效或查询预算超限）。报告仍会写出。 |
 | `1` | 没有报告：资产不可读/超范围、项目无法发现、`--mount` 错误、命令行本身非法，或写出失败。 |
 
 `"error"` 只用于致命失败文档，永远不是报告的 `status`。
+
+`--allow-partial` 将 hard failure 的退出码改为 `0`，保留 partial 状态和 failures。插件发现错误属于软失败：会影响完整性，但不增加 `stats.failed`，也不会引起 strict 退出码 `2`。
