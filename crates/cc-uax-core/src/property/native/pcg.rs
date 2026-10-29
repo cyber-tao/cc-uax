@@ -1,4 +1,4 @@
-use super::ensure_complete_tagged_payload;
+use super::ensure_tagged_payload_parsed;
 use crate::property::{ParseCtx, entries_to_values, parse_properties_report, validate_count};
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
@@ -74,13 +74,6 @@ fn parse_pcg_point_array(r: &mut Reader, value_end: u64) -> Result<Value> {
         );
     }
 
-    if r.pos() != value_end {
-        bail!(
-            "PCGPointArray ended at byte {}, expected {value_end}",
-            r.pos()
-        );
-    }
-
     Ok(Value::Object(o))
 }
 
@@ -138,7 +131,7 @@ fn parse_pcg_point(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Val
         // The structured serializer returns false before this custom version,
         // so UScriptStruct falls back to ordinary tagged-property serialization.
         let parsed = parse_properties_report(r, ctx, value_end, "/pcg_point");
-        ensure_complete_tagged_payload(r, value_end, &parsed.status, "PCGPoint")?;
+        ensure_tagged_payload_parsed(&parsed.status, "PCGPoint")?;
         let mut o = Map::new();
         o.insert("@struct", json!("PCGPoint"));
         o.insert("serialization", json!("legacy_tagged"));
@@ -191,9 +184,6 @@ fn parse_pcg_point(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Val
         o.insert("metadata_entry", read_pcg_value(r, PcgValueKind::Int64)?);
     }
 
-    if r.pos() != value_end {
-        bail!("PCGPoint ended at byte {}, expected {value_end}", r.pos());
-    }
     Ok(Value::Object(o))
 }
 

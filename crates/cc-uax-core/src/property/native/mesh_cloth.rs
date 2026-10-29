@@ -1,5 +1,5 @@
 use super::gameplay::opaque_range;
-use super::{ensure_complete_tagged_payload, ensure_tagged_payload_parsed};
+use super::{StructScope, ensure_complete_tagged_payload, ensure_tagged_payload_parsed};
 use crate::model::OpaqueReason;
 use crate::property::{
     ParseCtx, ensure_within_value, entries_to_values, parse_properties_report, validate_count,
@@ -15,6 +15,7 @@ pub(super) fn parse_mesh_cloth_struct(
     name: &str,
     ctx: &ParseCtx,
     value_end: u64,
+    scope: StructScope,
 ) -> Result<Option<Value>> {
     let v = match name {
         "SkeletalMeshSamplingLODBuiltData" => {
@@ -24,7 +25,7 @@ pub(super) fn parse_mesh_cloth_struct(
         "ClothTetherData" => parse_cloth_tether_data(r, ctx, value_end)?,
         "GroomDataflowSettings" => parse_groom_dataflow_settings(r, ctx, value_end)?,
         "InstancedPropertyBag" | "RigVMPropertyBag" => {
-            parse_instanced_property_bag(r, ctx, value_end)?
+            parse_instanced_property_bag(r, ctx, value_end, scope)?
         }
         _ => return Ok(None),
     };
@@ -223,7 +224,12 @@ fn parse_cloth_tether_tuple(r: &mut Reader) -> Result<Value> {
     }))
 }
 
-fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
+fn parse_instanced_property_bag(
+    r: &mut Reader,
+    ctx: &ParseCtx,
+    value_end: u64,
+    scope: StructScope,
+) -> Result<Value> {
     let version = ctx.serialization.property_bag_version;
     let mut o = Map::new();
 
@@ -239,10 +245,7 @@ fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
         return Ok(Value::Object(o));
     }
 
-    // The body ends with an int32 SerialSize followed by exactly that many bytes
-    // of tagged-property data, so the desc parse is self-checking: if the window
-    // left after SerialSize does not equal it, the parse drifted and we fall back
-    // to the historical opaque preview instead of misreporting bytes.
+    // SerialSize bounds this bag's payload even when more container elements follow.
     let body_start = r.pos();
     // `LatestVersion` is the highest layout verified against UE source (5.8); a
     // higher version must fall back to opaque rather than guess the layout.
@@ -262,6 +265,9 @@ fn parse_instanced_property_bag(r: &mut Reader, ctx: &ParseCtx, value_end: u64) 
     } else {
         "property bag descriptors did not validate against the declared serial size".to_owned()
     };
+    if scope == StructScope::Element {
+        bail!("{message}; the property bag element boundary is unknown");
+    }
     let serialized = opaque_range(
         r,
         body_start,
@@ -291,15 +297,14 @@ fn decode_property_bag_body(
     if serial_size < 0 {
         return None;
     }
-    // Self-check: the remaining window must be exactly the declared serial size.
-    if value_end.saturating_sub(r.pos()) != serial_size as u64 {
+    let payload_end = r.pos().checked_add(serial_size as u64)?;
+    if payload_end > value_end {
         return None;
     }
-    // The declared serial size is the rest of the window, so a clean parse must
-    // also land exactly on it; anything else means the desc walk drifted and the
-    // caller falls back to the opaque preview.
-    let parsed = parse_properties_report(r, ctx, value_end, "/property_bag");
-    ensure_complete_tagged_payload(r, value_end, &parsed.status, "InstancedPropertyBag").ok()?;
+    let parsed = r.with_limit(payload_end, |r| {
+        parse_properties_report(r, ctx, payload_end, "/property_bag")
+    });
+    ensure_complete_tagged_payload(r, payload_end, &parsed.status, "InstancedPropertyBag").ok()?;
     Some((Value::Array(descs), entries_to_values(parsed.entries)))
 }
 

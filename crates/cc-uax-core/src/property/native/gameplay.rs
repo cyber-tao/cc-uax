@@ -126,12 +126,6 @@ fn parse_instanced_struct(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Res
     let script_struct = (ctx.resolve_object)(script_struct);
     o.insert("script_struct", script_struct.clone());
     append_serialized_struct_payload(r, ctx, value_end, &script_struct, &mut o)?;
-    if r.pos() != value_end {
-        bail!(
-            "InstancedStruct ended at byte {}, expected {value_end}",
-            r.pos()
-        );
-    }
     Ok(Value::Object(o))
 }
 
@@ -165,12 +159,6 @@ fn parse_instanced_struct_container(
         items.push(Value::Object(item));
     }
 
-    if r.pos() != value_end {
-        bail!(
-            "InstancedStructContainer ended at byte {}, expected {value_end}",
-            r.pos()
-        );
-    }
     Ok(json!({
         "version": version,
         "item_count": count,

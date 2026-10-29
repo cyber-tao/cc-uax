@@ -1,4 +1,4 @@
-use super::ensure_complete_tagged_payload;
+use super::ensure_tagged_payload_parsed;
 use crate::property::{ParseCtx, entries_to_values, parse_properties_report};
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
@@ -29,7 +29,7 @@ fn parse_state_tree_instance_data(r: &mut Reader, ctx: &ParseCtx, value_end: u64
         // tagged properties of FStateTreeInstanceData itself. In editor data
         // this carries InstanceStorage_DEPRECATED as an InstancedStruct.
         let parsed = parse_properties_report(r, ctx, value_end, "/state_tree_instance_data");
-        ensure_complete_tagged_payload(r, value_end, &parsed.status, "StateTreeInstanceData")?;
+        ensure_tagged_payload_parsed(&parsed.status, "StateTreeInstanceData")?;
         let mut o = Map::new();
         o.insert("@struct", json!("StateTreeInstanceData"));
         o.insert("serialization", json!("legacy_tagged"));
@@ -52,7 +52,7 @@ fn parse_state_tree_instance_storage(
     value_end: u64,
 ) -> Result<Value> {
     let parsed = parse_properties_report(r, ctx, value_end, "/state_tree_instance_storage");
-    ensure_complete_tagged_payload(r, value_end, &parsed.status, "StateTreeInstanceStorage")?;
+    ensure_tagged_payload_parsed(&parsed.status, "StateTreeInstanceStorage")?;
     let mut o = Map::new();
     o.insert("@struct", json!("StateTreeInstanceStorage"));
     o.insert("properties", entries_to_values(parsed.entries));

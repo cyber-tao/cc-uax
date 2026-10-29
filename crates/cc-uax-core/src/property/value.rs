@@ -1,5 +1,5 @@
 use super::native::{
-    ensure_complete_tagged_payload, ensure_tagged_payload_parsed, has_native_decoder,
+    StructScope, ensure_complete_tagged_payload, ensure_tagged_payload_parsed, has_native_decoder,
     parse_native_struct,
 };
 use super::native_structs::NATIVE_SERIALIZER_STRUCTS;
@@ -457,17 +457,6 @@ fn parse_map(
     Ok(Value::Array(arr))
 }
 
-/// Where a struct sits relative to the tag that declared it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StructScope {
-    /// The struct is the entire property value, so its window is exactly the
-    /// tag's `Size` and a decode that does not fill it is wrong.
-    Property,
-    /// The struct is an element of a container or optional; it has no window of
-    /// its own to check against.
-    Element,
-}
-
 /// Decodes the value of a whole property. Only here is a struct's window known
 /// to be exactly the tag's `Size`, which is what lets [`parse_struct`] re-read a
 /// failed native decode as a strict tagged block.
@@ -522,7 +511,7 @@ fn parse_struct(
 
     let start = r.pos();
     let mark = ctx.nested_diagnostics.borrow().len();
-    let native = parse_native_struct(r, struct_name, ctx, value_end);
+    let native = parse_native_struct(r, struct_name, ctx, value_end, scope);
     match native {
         Ok(None) => {}
         Ok(Some(v)) if scope == StructScope::Element || r.pos() == value_end => return Ok(v),

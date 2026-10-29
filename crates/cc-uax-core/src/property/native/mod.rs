@@ -17,6 +17,15 @@ use crate::reader::Reader;
 use crate::structured_value::Value;
 use anyhow::{Result, bail};
 
+/// Where a struct sits relative to the tag that declared it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StructScope {
+    /// The window is exactly the property's declared size.
+    Property,
+    /// A container or optional element has no separate outer window.
+    Element,
+}
+
 /// Rejects a tagged-property block that did not parse cleanly.
 ///
 /// The tag loop seeks to the window end on every failure path, so the cursor
@@ -197,11 +206,12 @@ pub(crate) fn has_native_decoder(name: &str) -> bool {
     DECODED_NATIVE_STRUCTS.binary_search(&name).is_ok()
 }
 
-pub(crate) fn parse_native_struct(
+pub(super) fn parse_native_struct(
     r: &mut Reader,
     name: &str,
     ctx: &ParseCtx,
     value_end: u64,
+    scope: StructScope,
 ) -> Result<Option<Value>> {
     if let Some(v) = anim::parse_anim_struct(r, name, ctx, value_end)? {
         return Ok(Some(v));
@@ -233,7 +243,7 @@ pub(crate) fn parse_native_struct(
     if let Some(v) = state_tree::parse_state_tree_struct(r, name, ctx, value_end)? {
         return Ok(Some(v));
     }
-    if let Some(v) = mesh_cloth::parse_mesh_cloth_struct(r, name, ctx, value_end)? {
+    if let Some(v) = mesh_cloth::parse_mesh_cloth_struct(r, name, ctx, value_end, scope)? {
         return Ok(Some(v));
     }
     if let Some(v) = pcg::parse_pcg_struct(r, name, ctx, value_end)? {
@@ -327,7 +337,10 @@ mod tests {
                     nesting_depth: Default::default(),
                 };
                 let mut reader = Reader::new(&[]);
-                !matches!(parse_native_struct(&mut reader, name, &ctx, 0), Ok(None))
+                !matches!(
+                    parse_native_struct(&mut reader, name, &ctx, 0, StructScope::Property),
+                    Ok(None)
+                )
             })
     }
 
