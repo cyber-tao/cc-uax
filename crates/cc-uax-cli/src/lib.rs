@@ -162,7 +162,7 @@ fn analyze_project(args: &ProjectArgs) -> Result<(ProjectReport, bool)> {
     // A focus failure is a hard failure under strict mode, but the report is
     // still produced so the caller never reads a stale --output as success.
     let focus_failure = !focus_issues.is_empty() && !args.allow_partial;
-    let report = ProjectReport::from_index(&index, focused, focused_defaults, focus_issues);
+    let report = ProjectReport::from_index(index, focused, focused_defaults, focus_issues);
     Ok((report, hard_failure || focus_failure))
 }
 
@@ -483,7 +483,7 @@ struct ProjectReport {
 
 impl ProjectReport {
     fn from_index(
-        index: &ProjectIndex,
+        index: ProjectIndex,
         focused: BTreeMap<String, AssetAnalysis>,
         focused_defaults: BTreeMap<String, Vec<cc_uax_project::DefaultValueResolution>>,
         focus_issues: Vec<FocusIssue>,
@@ -520,7 +520,7 @@ impl ProjectReport {
             .iter()
             .map(|failure| ProjectIssue {
                 stage: failure.stage,
-                path: project_relative_path(index, &failure.path),
+                path: project_relative_path(&index, &failure.path),
                 severity: None,
                 message: failure.message.clone(),
             })
@@ -538,7 +538,7 @@ impl ProjectReport {
             .iter()
             .map(|diagnostic| ProjectIssue {
                 stage: diagnostic.stage,
-                path: project_relative_path(index, &diagnostic.path),
+                path: project_relative_path(&index, &diagnostic.path),
                 severity: Some(diagnostic.severity),
                 message: diagnostic.message.clone(),
             })
@@ -547,27 +547,27 @@ impl ProjectReport {
         Self {
             schema_version: PROJECT_REPORT_SCHEMA_VERSION,
             status,
-            layout: ProjectLayoutReport::from_index(index),
+            layout: ProjectLayoutReport::from_index(&index),
             mounts: index
                 .mounts
                 .mounts()
                 .iter()
                 .map(|mount| ProjectMountReport {
                     package_root: mount.package_root().to_string(),
-                    relative_path: project_relative_path(index, mount.disk_root()),
+                    relative_path: project_relative_path(&index, mount.disk_root()),
                 })
                 .collect(),
-            entry_points: index.entry_points.clone(),
-            reachability: index.reachability.clone(),
-            analysis: index.analysis.clone(),
-            stats: index.stats.clone(),
+            entry_points: index.entry_points,
+            reachability: index.reachability,
+            analysis: index.analysis,
+            stats: index.stats,
             inventory,
-            forward: index.forward.clone(),
-            reverse: index.reverse.clone(),
-            value_references: index.value_references.clone(),
-            editor_only_references: index.editor_only_references.clone(),
-            ownership_closure: index.ownership_closure.clone(),
-            dependency_resolutions: index.dependency_resolutions.clone(),
+            forward: index.forward,
+            reverse: index.reverse,
+            value_references: index.value_references,
+            editor_only_references: index.editor_only_references,
+            ownership_closure: index.ownership_closure,
+            dependency_resolutions: index.dependency_resolutions,
             focused_defaults,
             macro_closures,
             failures,
