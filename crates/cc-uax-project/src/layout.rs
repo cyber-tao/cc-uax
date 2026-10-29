@@ -157,16 +157,18 @@ impl ProjectLayout {
         let mut roots = Vec::new();
         let mut failures = Vec::new();
         let plugins_dir = self.project_root.join("Plugins");
-        match fs::metadata(&plugins_dir) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        match plugin_directory_metadata(fs::metadata(&plugins_dir), || {
+            fs::symlink_metadata(&plugins_dir)
+        }) {
+            Ok(None) => {
                 return (roots, failures);
             }
             Err(error) => {
                 failures.push(plugin_discovery_failure(&plugins_dir, error.to_string()));
                 return (roots, failures);
             }
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => {
+            Ok(Some(metadata)) if metadata.is_dir() => {}
+            Ok(Some(_)) => {
                 failures.push(plugin_discovery_failure(
                     &plugins_dir,
                     "plugin directory is not a regular project directory",
@@ -252,6 +254,20 @@ impl std::error::Error for ProjectLayoutError {
             Self::Io { source, .. } => Some(source),
             Self::Invalid(_) => None,
         }
+    }
+}
+
+fn plugin_directory_metadata(
+    metadata: std::io::Result<fs::Metadata>,
+    link_metadata: impl FnOnce() -> std::io::Result<fs::Metadata>,
+) -> std::io::Result<Option<fs::Metadata>> {
+    match metadata {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => match link_metadata() {
+            Err(link_error) if link_error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(link_error) => Err(link_error),
+            Ok(_) => Err(error),
+        },
+        result => result.map(Some),
     }
 }
 
@@ -396,6 +412,39 @@ mod tests {
                 .unwrap()
                 .as_nanos(),
         ))
+    }
+
+    #[test]
+    fn missing_plugin_root_is_distinguished_from_broken_or_uninspectable_links() {
+        use std::io::{Error, ErrorKind};
+
+        let missing = || Error::new(ErrorKind::NotFound, "target missing");
+        assert!(
+            super::plugin_directory_metadata(Err(missing()), || Err(missing()))
+                .unwrap()
+                .is_none()
+        );
+        let broken = super::plugin_directory_metadata(Err(missing()), || {
+            std::fs::metadata(std::env::temp_dir())
+        })
+        .unwrap_err();
+        assert_eq!(broken.kind(), ErrorKind::NotFound);
+        assert_eq!(broken.to_string(), "target missing");
+        let denied = super::plugin_directory_metadata(Err(missing()), || {
+            Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "cannot inspect link",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(denied.kind(), ErrorKind::PermissionDenied);
+        let present =
+            super::plugin_directory_metadata(std::fs::metadata(std::env::temp_dir()), || {
+                panic!("valid directory should not need a second metadata query")
+            })
+            .unwrap()
+            .unwrap();
+        assert!(present.is_dir());
     }
 
     #[test]
