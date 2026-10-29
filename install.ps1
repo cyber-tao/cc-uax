@@ -44,13 +44,42 @@ function Write-Info($msg)    { Write-Host ">> $msg" -ForegroundColor DarkGray }
 function Write-WarnMsg($msg) { Write-Host "!! $msg" -ForegroundColor Yellow }
 function Die($msg)           { Write-Host "[X] $msg" -ForegroundColor Red; exit 1 }
 
+function Resolve-InstallDirectory([string]$Path) {
+    $resolved = [IO.Path]::GetFullPath($Path)
+    :resolve for ($hop = 0; $hop -lt 32; $hop++) {
+        $current = $resolved
+        $suffix = ''
+        while ($current) {
+            $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+            if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.Target) {
+                $target = @($item.Target)[0]
+                if (-not [IO.Path]::IsPathRooted($target)) { $target = Join-Path (Split-Path -Parent $current) $target }
+                $resolved = [IO.Path]::GetFullPath((Join-Path $target $suffix))
+                continue resolve
+            }
+            $parent = Split-Path -Parent $current
+            if (-not $parent -or $parent -eq $current) { break }
+            $suffix = Join-Path (Split-Path -Leaf $current) $suffix
+            $current = $parent
+        }
+        return $resolved.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    }
+    throw "install directory contains a link cycle: $Path"
+}
+
 function Test-SamePath($a, $b) {
     if (-not $a -or -not $b) { return $false }
     return [string]::Equals(
-        [IO.Path]::GetFullPath($a),
-        [IO.Path]::GetFullPath($b),
+        (Resolve-InstallDirectory $a),
+        (Resolve-InstallDirectory $b),
         [StringComparison]::OrdinalIgnoreCase
     )
+}
+
+function Test-PathEntry([string]$Entry, [string]$Directory) {
+    if (-not $Entry) { return $false }
+    try { return (Test-SamePath ([Environment]::ExpandEnvironmentVariables($Entry.Trim('"'))) $Directory) }
+    catch { return $false }
 }
 
 function Get-DefaultCargoBinDir {
@@ -90,101 +119,14 @@ function Confirm-RemoveOther([string[]]$Others, [string]$Consequence) {
     return ($ans -match '^[yY]([eE][sS])?$')
 }
 
-# Drop the cargo/dev binary without a checkout. `irm | iex` has no sibling
-# dev-install.ps1; the other copy is still just cc-uax.exe under ~/.cargo/bin
-# (or a copied dev build). cargo uninstall covers `cargo install`; a plain
-# copy is removed as a file. A CC_UAX_DEV_BIN override is a sandbox -- never
-# cargo-uninstall the caller's real ~/.cargo/bin in that case.
-function Remove-OtherCargoCopy {
-    $dir = Get-DefaultCargoBinDir
-    $removed = $false
-    $realCargo = if ($env:CARGO_HOME) { Join-Path $env:CARGO_HOME 'bin' } else { Join-Path $env:USERPROFILE '.cargo\bin' }
-    if (-not $env:CC_UAX_DEV_BIN -and (Test-SamePath $dir $realCargo) -and (Get-Command cargo -ErrorAction SilentlyContinue)) {
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            & cargo uninstall cc-uax-cli *> $null
-            if ($LASTEXITCODE -eq 0) {
-                Write-Ok 'cargo uninstall cc-uax-cli'
-                $removed = $true
-            }
-        } catch {
-            # A missing cargo package is not a failure; the file delete below is the fallback.
-        } finally {
-            $ErrorActionPreference = $prev
-        }
-    }
-    try {
-        foreach ($name in @('cc-uax.exe', 'cc-uax')) {
-            $p = Join-Path $dir $name
-            if (Test-Path -LiteralPath $p) {
-                Remove-Item -LiteralPath $p -Force
-                Write-Ok "removed $p"
-                $removed = $true
-            }
-        }
-    } catch {
-        Write-WarnMsg $_.Exception.Message
-        return $false
-    }
-    return $removed
-}
-
-# Prefer the sibling dev installer when this script is a checkout: it also
-# drops skill junctions. A one-line install has no sibling, so remove the
-# binary directly. Run a sibling in a child process -- `exit` in that script
-# would otherwise terminate this one. Clear this script's INSTALL_DIR so
-# the child uninstalls ~/.cargo/bin, not the release destination.
-function Invoke-DevUninstall {
-    $script = $null
-    if ($PSScriptRoot) {
-        $candidate = Join-Path $PSScriptRoot 'dev-install.ps1'
-        if (Test-Path -LiteralPath $candidate) { $script = $candidate }
-    }
-    if (-not $script) {
-        return (Remove-OtherCargoCopy)
-    }
-    $saved = @{
-        INSTALL_DIR   = $env:INSTALL_DIR
-        CC_UAX_HOME   = $env:CC_UAX_HOME
-        REPLACE_OTHER = $env:REPLACE_OTHER
-        KEEP_BOTH     = $env:KEEP_BOTH
-        UNINSTALL     = $env:UNINSTALL
-    }
-    if ($env:CC_UAX_DEV_BIN) {
-        $env:INSTALL_DIR = $env:CC_UAX_DEV_BIN
-        if (-not $env:CC_UAX_HOME) { $env:CC_UAX_HOME = $env:USERPROFILE }
-    } else {
-        Remove-Item Env:INSTALL_DIR -ErrorAction SilentlyContinue
-        Remove-Item Env:CC_UAX_HOME -ErrorAction SilentlyContinue
-    }
-    Remove-Item Env:REPLACE_OTHER -ErrorAction SilentlyContinue
-    Remove-Item Env:KEEP_BOTH -ErrorAction SilentlyContinue
-    Remove-Item Env:UNINSTALL -ErrorAction SilentlyContinue
-    try {
-        $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Uninstall'
-        ) -WorkingDirectory $PSScriptRoot -Wait -PassThru -NoNewWindow
-        if ($p.ExitCode -ne 0) {
-            Write-WarnMsg "dev-install.ps1 -Uninstall exited $($p.ExitCode)"
-            return $false
-        }
-        return $true
-    } finally {
-        foreach ($k in $saved.Keys) {
-            [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process')
-        }
-    }
-}
-
 # Delete a skill destination without following a junction/symlink into whatever
 # it points at. dev-install.ps1 links ~/.claude/skills/cc-uax to the checkout, and
 # on Windows PowerShell 5.1 `Remove-Item -Recurse` on such a link deletes the
 # *target's* contents -- the repository's skills/cc-uax/. The reparse point itself
 # is removed with Directory.Delete, which never descends.
 function Remove-SkillDest([string]$Dest) {
-    if (-not (Test-Path -LiteralPath $Dest)) { return }
-    $item = Get-Item -LiteralPath $Dest -Force
+    $item = Get-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         [System.IO.Directory]::Delete($Dest)
         return
@@ -196,6 +138,54 @@ function Show-PathWinner {
     $cmd = Get-Command cc-uax -ErrorAction SilentlyContinue
     if ($cmd -and $cmd.Source) {
         Write-Host "PATH will run: $($cmd.Source)" -ForegroundColor DarkGray
+    }
+}
+
+function Test-Candidate([string]$Path) {
+    $versionText = & $Path --version
+    if ($LASTEXITCODE -ne 0 -or "$versionText" -notmatch '^cc-uax\s+\S+') {
+        throw "candidate self-check failed: $Path"
+    }
+}
+
+# Rename backups beside their destinations so links retain their identity and
+# a failed copy never destroys the previous installation. Cargo's shared
+# registry is outside this file transaction; channel switches only own binaries.
+function Backup-InstallPath([string]$Path) {
+    $backup = "$Path.cc-uax-backup-$([Guid]::NewGuid().ToString('N'))"
+    $exists = $null -ne (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)
+    $transaction.Add(@{ Path = $Path; Backup = $backup; Existed = $exists })
+    if ($exists) { Move-Item -LiteralPath $Path -Destination $backup }
+}
+
+function Remove-InstallPath([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.PSIsContainer) { Remove-SkillDest $Path }
+    else { Remove-Item -LiteralPath $Path -Force }
+}
+
+function Undo-Install {
+    for ($i = $transaction.Count - 1; $i -ge 0; $i--) {
+        $entry = $transaction[$i]
+        if ($entry.Existed -and -not (Get-Item -LiteralPath $entry.Backup -Force -ErrorAction SilentlyContinue)) { continue }
+        try {
+            Remove-InstallPath $entry.Path
+            if ($entry.Existed) { Move-Item -LiteralPath $entry.Backup -Destination $entry.Path }
+        } catch { Write-WarnMsg "rollback failed for $($entry.Path); backup: $($entry.Backup): $_" }
+    }
+    if ($pathChanged) {
+        [Environment]::SetEnvironmentVariable('PATH', $savedUserPath, 'User')
+        $env:PATH = $savedProcessPath
+    }
+}
+
+function Complete-Install {
+    foreach ($entry in $transaction) {
+        if ($entry.Existed) {
+            try { Remove-InstallPath $entry.Backup }
+            catch { Write-WarnMsg "installed successfully; remove leftover backup $($entry.Backup): $_" }
+        }
     }
 }
 
@@ -221,8 +211,8 @@ if ($DoUninstall) {
     # Reverse the install-time user PATH edit, but only when our dir is actually
     # present -- and keep unrelated (including empty) segments untouched.
     $userPath = [System.Environment]::GetEnvironmentVariable('PATH', 'User')
-    if ($userPath -and ($userPath.Split(';') -contains $InstallDir)) {
-        $kept = $userPath.Split(';') | Where-Object { $_ -ne $InstallDir }
+    if ($userPath -and ($userPath.Split(';') | Where-Object { Test-PathEntry $_ $InstallDir })) {
+        $kept = $userPath.Split(';') | Where-Object { -not (Test-PathEntry $_ $InstallDir) }
         [System.Environment]::SetEnvironmentVariable('PATH', ($kept -join ';'), 'User')
         Write-Ok "removed $InstallDir from user PATH"
         $removed = $true
@@ -251,6 +241,7 @@ if ($DoUninstall) {
     exit 0
 }
 
+$removeOther = $false
 $otherBins = @(Get-OtherInstallBins $InstallDir)
 if ($otherBins.Count -gt 0) {
     $consequence = @"
@@ -260,9 +251,7 @@ unused binary in ~/.cargo/bin. Uninstalling removes that binary;
 this installer then refreshes skills.
 "@
     if (Confirm-RemoveOther $otherBins $consequence) {
-        if (-not (Invoke-DevUninstall)) {
-            Write-WarnMsg 'keeping both -- could not remove the other copy.'
-        }
+        $removeOther = $true
     } else {
         Write-WarnMsg 'keeping both -- the release copy will win on PATH after install.'
     }
@@ -304,79 +293,101 @@ $Url = "https://github.com/$Repo/releases/download/$Tag/$Archive"
 $ChecksumUrl = "https://github.com/$Repo/releases/download/$Tag/SHA256SUMS"
 Write-Info $Url
 $Tmp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "cc-uax-install-$(Get-Random)") -Force
-$ArchivePath = Join-Path $Tmp.FullName $Archive
-$ChecksumPath = Join-Path $Tmp.FullName 'SHA256SUMS'
 try {
-    Invoke-WebRequest -Uri $Url -OutFile $ArchivePath -UseBasicParsing
-    Invoke-WebRequest -Uri $ChecksumUrl -OutFile $ChecksumPath -UseBasicParsing
-} catch {
-    Die "download or checksum fetch failed: $($_.Exception.Message)"
-}
-if (-not (Test-Path $ArchivePath)) { Die "archive not downloaded: $Archive" }
-$ChecksumText = Get-Content -Raw -LiteralPath $ChecksumPath
-$ArchivePattern = [regex]::Escape($Archive)
-$ChecksumMatch = [regex]::Match(
-    [string]$ChecksumText,
-    "(?m)^([0-9a-fA-F]{64})\s+\*?$ArchivePattern`r?$"
-)
-if (-not $ChecksumMatch.Success) { Die "checksum missing or invalid for $Archive" }
-$ExpectedHash = $ChecksumMatch.Groups[1].Value.ToLowerInvariant()
-$ActualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $ArchivePath).Hash.ToLowerInvariant()
-if ($ActualHash -ne $ExpectedHash) { Die "checksum mismatch for $Archive" }
-Write-Ok "downloaded and verified $Archive"
-
-# == [4/5] install binary ====================================================
-Write-Step 4 'Installing binary'
-$Extract = Join-Path $Tmp.FullName 'extract'
-Expand-Archive -Path $ArchivePath -DestinationPath $Extract -Force
-$StagedExe = Join-Path $Extract "cc-uax-${Target}-${Version}\cc-uax.exe"
-if (-not (Test-Path $StagedExe)) { Die "cc-uax.exe not found in archive" }
-$StagedLicense = Join-Path $Extract "cc-uax-${Target}-${Version}\LICENSE"
-if (-not (Test-Path $StagedLicense)) { Die "LICENSE missing in archive" }
-
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-Copy-Item $StagedExe (Join-Path $InstallDir 'cc-uax.exe') -Force
-Write-Ok "binary -> $InstallDir\cc-uax.exe"
-
-# Add to user PATH (idempotent)
-$userPath = [System.Environment]::GetEnvironmentVariable('PATH', 'User')
-if ($userPath -and ($userPath.Split(';') -contains $InstallDir)) {
-    Write-Ok "$InstallDir already on user PATH"
-} else {
-    $newPath = if ($userPath) { "$InstallDir;$userPath" } else { $InstallDir }
-    # Guard against the historical 2048-char limit for the User env var.
-    if ($newPath.Length -gt 2048) {
-        Write-WarnMsg "User PATH is too long to auto-modify; add $InstallDir manually."
-    } else {
-        [System.Environment]::SetEnvironmentVariable('PATH', $newPath, 'User')
-        # Reflect in the current process so `cc-uax` works in this session.
-        $env:PATH = "$InstallDir;$env:PATH"
-        Write-Ok "added $InstallDir to user PATH"
+    $ArchivePath = Join-Path $Tmp.FullName $Archive
+    $ChecksumPath = Join-Path $Tmp.FullName 'SHA256SUMS'
+    try {
+        Invoke-WebRequest -Uri $Url -OutFile $ArchivePath -UseBasicParsing
+        Invoke-WebRequest -Uri $ChecksumUrl -OutFile $ChecksumPath -UseBasicParsing
+    } catch {
+        Die "download or checksum fetch failed: $($_.Exception.Message)"
     }
-}
+    if (-not (Test-Path $ArchivePath)) { Die "archive not downloaded: $Archive" }
+    $ChecksumText = Get-Content -Raw -LiteralPath $ChecksumPath
+    $ArchivePattern = [regex]::Escape($Archive)
+    $ChecksumMatch = [regex]::Match(
+        [string]$ChecksumText,
+        "(?m)^([0-9a-fA-F]{64})\s+\*?$ArchivePattern`r?$"
+    )
+    if (-not $ChecksumMatch.Success) { Die "checksum missing or invalid for $Archive" }
+    $ExpectedHash = $ChecksumMatch.Groups[1].Value.ToLowerInvariant()
+    $ActualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $ArchivePath).Hash.ToLowerInvariant()
+    if ($ActualHash -ne $ExpectedHash) { Die "checksum mismatch for $Archive" }
+    Write-Ok "downloaded and verified $Archive"
 
-# == [5/5] configure skills ==================================================
-Write-Step 5 'Configuring agent skills'
-if ($NoSkill) {
-    Write-WarnMsg 'NO_SKILL=1 -- skipping skill configuration'
-} else {
+    # == [4/5] install binary ====================================================
+    Write-Step 4 'Installing binary'
+    $Extract = Join-Path $Tmp.FullName 'extract'
+    Expand-Archive -Path $ArchivePath -DestinationPath $Extract -Force
+    $StagedExe = Join-Path $Extract "cc-uax-${Target}-${Version}\cc-uax.exe"
+    if (-not (Test-Path $StagedExe)) { Die "cc-uax.exe not found in archive" }
+    $StagedLicense = Join-Path $Extract "cc-uax-${Target}-${Version}\LICENSE"
+    if (-not (Test-Path $StagedLicense)) { Die "LICENSE missing in archive" }
+
     $SkillSrc = Join-Path $Extract "cc-uax-${Target}-${Version}\skills\cc-uax"
-    if (-not (Test-Path (Join-Path $SkillSrc 'SKILL.md'))) { Die "SKILL.md missing in archive" }
+    if (-not $NoSkill -and -not (Test-Path (Join-Path $SkillSrc 'SKILL.md'))) { Die 'SKILL.md missing in archive' }
+    Test-Candidate $StagedExe
 
-    foreach ($dir in @(
-            (Join-Path $env:USERPROFILE '.claude\skills\cc-uax'),
-            (Join-Path $env:USERPROFILE '.codex\skills\cc-uax'),
-            (Join-Path $env:USERPROFILE '.agents\skills\cc-uax')
-        )) {
-        Remove-SkillDest $dir
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dir) | Out-Null
-        Copy-Item -LiteralPath $SkillSrc -Destination $dir -Recurse -Force
-        Write-Ok "skill -> $dir"
+    $transaction = [Collections.Generic.List[object]]::new()
+    $savedUserPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+    $savedProcessPath = $env:PATH
+    $pathChanged = $false
+    try {
+        New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+        Backup-InstallPath (Join-Path $InstallDir 'cc-uax.exe')
+        Copy-Item -LiteralPath $StagedExe -Destination (Join-Path $InstallDir 'cc-uax.exe') -Force
+        Write-Ok "binary -> $InstallDir\cc-uax.exe"
+
+        # Add to user PATH (idempotent)
+        $userPath = [System.Environment]::GetEnvironmentVariable('PATH', 'User')
+        if ($userPath -and ($userPath.Split(';') | Where-Object { Test-PathEntry $_ $InstallDir })) {
+            Write-Ok "$InstallDir already on user PATH"
+        } else {
+            $newPath = if ($userPath) { "$InstallDir;$userPath" } else { $InstallDir }
+            # Guard against the historical 2048-char limit for the User env var.
+            if ($newPath.Length -gt 2048) {
+                Write-WarnMsg "User PATH is too long to auto-modify; add $InstallDir manually."
+            } else {
+                $pathChanged = $true
+                [System.Environment]::SetEnvironmentVariable('PATH', $newPath, 'User')
+                # Reflect in the current process so `cc-uax` works in this session.
+                $env:PATH = "$InstallDir;$env:PATH"
+                Write-Ok "added $InstallDir to user PATH"
+            }
+        }
+
+        # == [5/5] configure skills ==================================================
+        Write-Step 5 'Configuring agent skills'
+        if ($NoSkill) {
+            Write-WarnMsg 'NO_SKILL=1 -- skipping skill configuration'
+        } else {
+            foreach ($dir in @(
+                    (Join-Path $env:USERPROFILE '.claude\skills\cc-uax'),
+                    (Join-Path $env:USERPROFILE '.codex\skills\cc-uax'),
+                    (Join-Path $env:USERPROFILE '.agents\skills\cc-uax')
+                )) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dir) | Out-Null
+                Backup-InstallPath $dir
+                Copy-Item -LiteralPath $SkillSrc -Destination $dir -Recurse -Force
+                Write-Ok "skill -> $dir"
+            }
+        }
+
+        Test-Candidate (Join-Path $InstallDir 'cc-uax.exe')
+        if ($removeOther) {
+            foreach ($bin in $otherBins) { Backup-InstallPath $bin }
+        }
+        Test-Candidate (Join-Path $InstallDir 'cc-uax.exe')
+    } catch {
+        Undo-Install
+        throw
     }
-}
+    Complete-Install
 
+} finally {
+    Remove-Item -LiteralPath $Tmp.FullName -Recurse -Force -ErrorAction SilentlyContinue
+}
 # == summary =================================================================
-Remove-Item -Recurse -Force $Tmp.FullName -ErrorAction SilentlyContinue
 Write-Host ""
 Write-Host "cc-uax $Version installed." -ForegroundColor Green
 Show-PathWinner

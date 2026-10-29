@@ -26,7 +26,6 @@
 #
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || SCRIPT_DIR=""
 REPO="cyber-tao/cc-uax"
 INSTALL_DIR="${INSTALL_DIR:-${HOME}/.local/bin}"
 NO_SKILL="${NO_SKILL:-0}"
@@ -99,7 +98,7 @@ collect_other_bins() {
     local ours="$1"
     local cargo
     cargo="$(other_cargo_bin)"
-    [ "$cargo" != "$ours" ] || return 0
+    [ "$cargo" != "$ours" ] && ! [ "$cargo" -ef "$ours" ] || return 0
     # Windows treats cc-uax and cc-uax.exe as the same file; list one path.
     if [ -e "${cargo}/cc-uax.exe" ]; then
         printf '%s\n' "${cargo}/cc-uax.exe"
@@ -128,49 +127,61 @@ confirm_remove_other() {
     esac
 }
 
-# Drop the cargo/dev binary without a checkout. `curl | bash` has no sibling
-# dev-install.sh; the other copy is still just `cc-uax` under ~/.cargo/bin.
-# cargo uninstall covers `cargo install`; a plain copy is removed as a file.
-# CC_UAX_DEV_BIN is a sandbox -- never cargo-uninstall the real ~/.cargo/bin.
-remove_other_cargo_bin() {
-    local dir real_cargo removed=0 name
-    dir="$(other_cargo_bin)"
-    if [ -n "${CARGO_HOME:-}" ]; then
-        real_cargo="${CARGO_HOME}/bin"
-    else
-        real_cargo="${HOME}/.cargo/bin"
-    fi
-    if [ -z "${CC_UAX_DEV_BIN:-}" ] && [ "$dir" = "$real_cargo" ] && command -v cargo >/dev/null 2>&1; then
-        if cargo uninstall cc-uax-cli >/dev/null 2>&1; then
-            ok "cargo uninstall cc-uax-cli"
-            removed=1
-        fi
-    fi
-    for name in cc-uax cc-uax.exe; do
-        if [ -e "${dir}/${name}" ] || [ -L "${dir}/${name}" ]; then
-            rm -f "${dir}/${name}" || return 1
-            ok "removed ${dir}/${name}"
-            removed=1
-        fi
-    done
-    [ "$removed" = "1" ]
+# Backups stay beside the original so rename preserves symlinks and junctions.
+# Channel switches own the executable files, not Cargo's shared install registry.
+transaction_paths=()
+transaction_backups=()
+transaction_existed=()
+transaction_committed=0
+INSTALL_TMP=""
+
+test_candidate() {
+    local version_text
+    version_text="$("$1" --version)" || die "candidate self-check failed: $1"
+    case "$version_text" in
+        "cc-uax "?*) ;;
+        *) die "candidate returned an invalid version: $1" ;;
+    esac
 }
 
-invoke_dev_uninstall() {
-    local script="${SCRIPT_DIR}/dev-install.sh"
-    if [ -f "$script" ]; then
-        # Sibling dev installer also drops skill links. A one-line install has none.
-        if [ -n "${CC_UAX_DEV_BIN:-}" ]; then
-            env -u REPLACE_OTHER -u KEEP_BOTH -u UNINSTALL \
-                INSTALL_DIR="$CC_UAX_DEV_BIN" \
-                bash "$script" uninstall
-        else
-            env -u REPLACE_OTHER -u KEEP_BOTH -u UNINSTALL -u INSTALL_DIR \
-                bash "$script" uninstall
-        fi
-        return
+backup_install_path() {
+    local dest="$1" backup existed=0
+    backup="${dest}.cc-uax-backup-$$-${RANDOM}"
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        [ ! -e "$backup" ] && [ ! -L "$backup" ] || die "backup already exists: $backup"
+        existed=1
     fi
-    remove_other_cargo_bin
+    transaction_paths+=("$dest")
+    transaction_backups+=("$backup")
+    transaction_existed+=("$existed")
+    if [ "$existed" = "1" ]; then mv "$dest" "$backup"; fi
+}
+
+finish_install() {
+    local status=$? i
+    trap - EXIT INT TERM
+    if [ "$transaction_committed" != "1" ]; then
+        for ((i=${#transaction_existed[@]}-1; i>=0; i--)); do
+            if [ "${transaction_existed[$i]}" = "1" ] && [ ! -e "${transaction_backups[$i]}" ] && [ ! -L "${transaction_backups[$i]}" ]; then
+                continue
+            fi
+            if ! remove_skill_dest "${transaction_paths[$i]}"; then
+                warn "rollback could not remove ${transaction_paths[$i]}; backup: ${transaction_backups[$i]}"
+                continue
+            fi
+            if [ "${transaction_existed[$i]}" = "1" ]; then
+                mv "${transaction_backups[$i]}" "${transaction_paths[$i]}" || warn "rollback backup retained: ${transaction_backups[$i]}"
+            fi
+        done
+    else
+        for ((i=0; i<${#transaction_existed[@]}; i++)); do
+            if [ "${transaction_existed[$i]}" = "1" ]; then
+                remove_skill_dest "${transaction_backups[$i]}" || warn "installed successfully; backup retained: ${transaction_backups[$i]}"
+            fi
+        done
+    fi
+    if [ -n "$INSTALL_TMP" ]; then rm -rf "$INSTALL_TMP"; fi
+    exit "$status"
 }
 
 show_path_winner() {
@@ -219,6 +230,7 @@ if [ "$UNINSTALL" = "1" ]; then
     exit 0
 fi
 
+remove_other=0
 other_list="$(collect_other_bins "$INSTALL_DIR" || true)"
 if [ -n "$other_list" ]; then
     printf "\n${C_YELLOW}!${C_NC} Another cc-uax install is present:\n"
@@ -229,7 +241,7 @@ if [ -n "$other_list" ]; then
     printf "%s/cc-uax. Uninstalling removes that binary;\n" "$INSTALL_DIR"
     printf "this installer then refreshes skills.\n"
     if confirm_remove_other; then
-        invoke_dev_uninstall || warn "keeping both -- could not remove the other copy."
+        remove_other=1
     else
         warn "keeping both -- check PATH if \`cc-uax --version\` is not the release you just installed."
     fi
@@ -255,8 +267,10 @@ sha256_file() {
     fi
 }
 
-TMPDIR="$(mktemp -d 2>/dev/null || die "cannot create temp dir")"
-trap 'rm -rf "$TMPDIR"' EXIT
+INSTALL_TMP="$(mktemp -d 2>/dev/null || die "cannot create temp dir")"
+trap finish_install EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ── [1/5] detect platform ───────────────────────────────────────────────────
 step 1 "Detecting platform"
@@ -301,29 +315,36 @@ ARCHIVE="cc-uax-${TARGET}-${VERSION_NUM}.tar.gz"
 URL="https://github.com/${REPO}/releases/download/${TAG}/${ARCHIVE}"
 CHECKSUM_URL="https://github.com/${REPO}/releases/download/${TAG}/SHA256SUMS"
 info "$URL"
-curl -fL --progress-bar -o "${TMPDIR}/${ARCHIVE}" "$URL" || die "download failed"
-curl -fsSL -o "${TMPDIR}/SHA256SUMS" "$CHECKSUM_URL" || die "checksum download failed"
-expected_sha="$(awk -v name="$ARCHIVE" '$2 == name || $2 == "*" name { print $1; exit }' "${TMPDIR}/SHA256SUMS")"
+curl -fL --progress-bar -o "${INSTALL_TMP}/${ARCHIVE}" "$URL" || die "download failed"
+curl -fsSL -o "${INSTALL_TMP}/SHA256SUMS" "$CHECKSUM_URL" || die "checksum download failed"
+expected_sha="$(awk -v name="$ARCHIVE" '$2 == name || $2 == "*" name { print $1; exit }' "${INSTALL_TMP}/SHA256SUMS")"
 [ "${#expected_sha}" -eq 64 ] || die "invalid checksum for ${ARCHIVE}"
 case "$expected_sha" in
     *[!0-9A-Fa-f]*) die "invalid checksum for ${ARCHIVE}" ;;
 esac
 expected_sha="$(printf '%s' "$expected_sha" | tr 'A-F' 'a-f')"
-actual_sha="$(sha256_file "${TMPDIR}/${ARCHIVE}")"
+actual_sha="$(sha256_file "${INSTALL_TMP}/${ARCHIVE}")"
 [ "$actual_sha" = "$expected_sha" ] || die "checksum mismatch for ${ARCHIVE}"
 # validate it's actually a gzip archive, not a 404 HTML page
-tar -tzf "${TMPDIR}/${ARCHIVE}" >/dev/null 2>&1 || die "archive is corrupt or target asset missing: $ARCHIVE"
+tar -tzf "${INSTALL_TMP}/${ARCHIVE}" >/dev/null 2>&1 || die "archive is corrupt or target asset missing: $ARCHIVE"
 ok "downloaded and verified ${ARCHIVE}"
 
 # ── [4/5] install binary ────────────────────────────────────────────────────
 step 4 "Installing binary"
 STAGE="cc-uax-${TARGET}-${VERSION_NUM}"
-tar -xzf "${TMPDIR}/${ARCHIVE}" -C "$TMPDIR"
-[ -f "${TMPDIR}/${STAGE}/cc-uax" ] || die "cc-uax binary not found in archive"
-[ -f "${TMPDIR}/${STAGE}/LICENSE" ] || die "LICENSE missing in archive"
+tar -xzf "${INSTALL_TMP}/${ARCHIVE}" -C "$INSTALL_TMP"
+[ -f "${INSTALL_TMP}/${STAGE}/cc-uax" ] || die "cc-uax binary not found in archive"
+[ -f "${INSTALL_TMP}/${STAGE}/LICENSE" ] || die "LICENSE missing in archive"
+
+SKILL_SRC="${INSTALL_TMP}/${STAGE}/skills/cc-uax"
+if [ "$NO_SKILL" != "1" ]; then
+    [ -f "${SKILL_SRC}/SKILL.md" ] || die "SKILL.md missing in archive"
+fi
+test_candidate "${INSTALL_TMP}/${STAGE}/cc-uax"
 
 mkdir -p "$INSTALL_DIR"
-install -m 0755 "${TMPDIR}/${STAGE}/cc-uax" "${INSTALL_DIR}/cc-uax"
+backup_install_path "${INSTALL_DIR}/cc-uax"
+install -m 0755 "${INSTALL_TMP}/${STAGE}/cc-uax" "${INSTALL_DIR}/cc-uax"
 ok "binary → ${INSTALL_DIR}/cc-uax"
 
 case ":${PATH}:" in
@@ -340,16 +361,23 @@ step 5 "Configuring agent skills"
 if [ "$NO_SKILL" = "1" ]; then
     warn "NO_SKILL=1 set — skipping skill configuration"
 else
-    SKILL_SRC="${TMPDIR}/${STAGE}/skills/cc-uax"
-    [ -f "${SKILL_SRC}/SKILL.md" ] || die "SKILL.md missing in archive"
-
     for dest in "${HOME}/.claude/skills/cc-uax" "${HOME}/.codex/skills/cc-uax" "${HOME}/.agents/skills/cc-uax"; do
-        remove_skill_dest "$dest"
+        mkdir -p "$(dirname "$dest")"
+        backup_install_path "$dest"
         mkdir -p "$dest"
         cp -R "${SKILL_SRC}/." "$dest/"
         ok "skill → ${dest}"
     done
 fi
+
+test_candidate "${INSTALL_DIR}/cc-uax"
+if [ "$remove_other" = "1" ]; then
+    while IFS= read -r old_bin; do
+        backup_install_path "$old_bin"
+    done <<< "$other_list"
+fi
+test_candidate "${INSTALL_DIR}/cc-uax"
+transaction_committed=1
 
 # ── summary ─────────────────────────────────────────────────────────────────
 printf "\n${C_GREEN}cc-uax ${VERSION_NUM} installed.${C_NC}\n"

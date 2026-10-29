@@ -15,6 +15,7 @@
 # Environment overrides:
 #   INSTALL_DIR        binary install location   (default: $CARGO_HOME/bin)
 #   CC_UAX_HOME        skill home root           (default: $HOME / %USERPROFILE%)
+#   NO_SKILL=1        leave skills unchanged (install and uninstall)
 #   UNINSTALL=1        remove cc-uax instead of installing
 #   KEEP_BOTH=1        if a release copy exists, keep it (no prompt)
 #   REPLACE_OTHER=1    if a release copy exists, remove it (no prompt)
@@ -73,6 +74,7 @@ SKILL_HOME="$(default_home)"
 BIN_DIR="$(default_bin_dir)"
 
 UNINSTALL="${UNINSTALL:-0}"
+NO_SKILL="${NO_SKILL:-0}"
 KEEP_BOTH="${KEEP_BOTH:-0}"
 REPLACE_OTHER="${REPLACE_OTHER:-0}"
 case "${1:-}" in
@@ -110,7 +112,7 @@ collect_other_bins() {
     local ours="$1"
     local rel
     rel="$(sibling_release_dir)"
-    [ "$rel" != "$ours" ] || return 0
+    [ "$rel" != "$ours" ] && ! [ "$rel" -ef "$ours" ] || return 0
     # Windows treats cc-uax and cc-uax.exe as the same file; list one path.
     if [ -e "${rel}/cc-uax.exe" ]; then
         printf '%s\n' "${rel}/cc-uax.exe"
@@ -139,27 +141,61 @@ confirm_remove_other() {
     esac
 }
 
-invoke_release_uninstall() {
-    local rel
-    rel="$(sibling_release_dir)"
-    # The Windows release installer owns User PATH; call it from Git Bash too.
-    if is_windows_shell && [ -f "${SCRIPT_DIR}/install.ps1" ] && command -v powershell.exe >/dev/null 2>&1; then
-        local win_script win_dir
-        win_script="$(cygpath -w "${SCRIPT_DIR}/install.ps1")"
-        win_dir="$(cygpath -w "$rel")"
-        MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \
-            "\$env:INSTALL_DIR = '${win_dir//\'/\'\'}'; \$env:NO_SKILL = '1'; & '${win_script//\'/\'\'}' -Uninstall"
-        return
+# Backups stay beside the original so rename preserves symlinks and junctions.
+# Channel switches own the executable files, not Cargo's shared install registry.
+transaction_paths=()
+transaction_backups=()
+transaction_existed=()
+transaction_committed=0
+INSTALL_TMP=""
+
+test_candidate() {
+    local version_text
+    version_text="$("$1" --version)" || die "candidate self-check failed: $1"
+    case "$version_text" in
+        "cc-uax "?*) ;;
+        *) die "candidate returned an invalid version: $1" ;;
+    esac
+}
+
+backup_install_path() {
+    local dest="$1" backup existed=0
+    backup="${dest}.cc-uax-backup-$$-${RANDOM}"
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        [ ! -e "$backup" ] && [ ! -L "$backup" ] || die "backup already exists: $backup"
+        existed=1
     fi
-    local script="${SCRIPT_DIR}/install.sh"
-    if [ ! -f "$script" ]; then
-        warn "cannot invoke install.sh (not next to this script); leaving the other copy in place."
-        return 1
+    transaction_paths+=("$dest")
+    transaction_backups+=("$backup")
+    transaction_existed+=("$existed")
+    if [ "$existed" = "1" ]; then mv "$dest" "$backup"; fi
+}
+
+finish_install() {
+    local status=$? i
+    trap - EXIT INT TERM
+    if [ "$transaction_committed" != "1" ]; then
+        for ((i=${#transaction_existed[@]}-1; i>=0; i--)); do
+            if [ "${transaction_existed[$i]}" = "1" ] && [ ! -e "${transaction_backups[$i]}" ] && [ ! -L "${transaction_backups[$i]}" ]; then
+                continue
+            fi
+            if ! remove_skill_dest "${transaction_paths[$i]}"; then
+                warn "rollback could not remove ${transaction_paths[$i]}; backup: ${transaction_backups[$i]}"
+                continue
+            fi
+            if [ "${transaction_existed[$i]}" = "1" ]; then
+                mv "${transaction_backups[$i]}" "${transaction_paths[$i]}" || warn "rollback backup retained: ${transaction_backups[$i]}"
+            fi
+        done
+    else
+        for ((i=0; i<${#transaction_existed[@]}; i++)); do
+            if [ "${transaction_existed[$i]}" = "1" ]; then
+                remove_skill_dest "${transaction_backups[$i]}" || warn "installed successfully; backup retained: ${transaction_backups[$i]}"
+            fi
+        done
     fi
-    env -u REPLACE_OTHER -u KEEP_BOTH -u UNINSTALL \
-        INSTALL_DIR="$rel" \
-        NO_SKILL=1 \
-        bash "$script" uninstall
+    if [ -n "$INSTALL_TMP" ]; then rm -rf "$INSTALL_TMP"; fi
+    exit "$status"
 }
 
 show_path_winner() {
@@ -270,13 +306,15 @@ if [ "$UNINSTALL" = "1" ]; then
             removed=1
         fi
     done
-    while IFS= read -r dir; do
-        if [ -e "$dir" ] || [ -L "$dir" ]; then
-            remove_skill_dest "$dir"
-            ok "removed ${dir}"
-            removed=1
-        fi
-    done < <(skill_dests)
+    if [ "$NO_SKILL" != "1" ]; then
+        while IFS= read -r dir; do
+            if [ -e "$dir" ] || [ -L "$dir" ]; then
+                remove_skill_dest "$dir"
+                ok "removed ${dir}"
+                removed=1
+            fi
+        done < <(skill_dests)
+    fi
     if [ "$removed" = "1" ]; then
         printf "\n${C_GREEN}cc-uax dev uninstall complete.${C_NC}\n\n"
     else
@@ -286,9 +324,12 @@ if [ "$UNINSTALL" = "1" ]; then
 fi
 
 command -v cargo >/dev/null 2>&1 || die "cargo not found on PATH — install Rust first"
-[ -f "${SKILL_SRC}/SKILL.md" ] || die "skill source not found: ${SKILL_SRC}/SKILL.md"
+if [ "$NO_SKILL" != "1" ]; then
+    [ -f "${SKILL_SRC}/SKILL.md" ] || die "skill source not found: ${SKILL_SRC}/SKILL.md"
+fi
 [ -f "${CLI_DIR}/Cargo.toml" ] || die "CLI package not found: ${CLI_DIR}/Cargo.toml"
 
+remove_other=0
 other_list="$(collect_other_bins "$BIN_DIR" || true)"
 if [ -n "$other_list" ]; then
     printf "\n${C_YELLOW}!${C_NC} Another cc-uax install is present:\n"
@@ -297,10 +338,10 @@ if [ -n "$other_list" ]; then
     done
     printf "The release copy is usually earlier on PATH than %s.\n" "$BIN_DIR"
     printf "Keeping both means \`cc-uax\` will still run the release binary.\n"
-    printf "Uninstalling the release copy runs the release uninstall script\n"
-    printf "(binary and PATH; skills stay and are re-linked to this repository).\n"
+    printf "Replacing the release copy removes its binary after self-check.\n"
+    printf "Existing PATH entries stay unchanged; an empty release directory is skipped.\n"
     if confirm_remove_other; then
-        invoke_release_uninstall || warn "keeping both -- could not run the release uninstall script."
+        remove_other=1
     else
         warn "keeping both -- \`cc-uax\` will still run the release copy."
     fi
@@ -312,17 +353,34 @@ info "cargo build -p cc-uax-cli --release --locked"
 cargo build -p cc-uax-cli --release --locked --manifest-path "${SCRIPT_DIR}/Cargo.toml"
 src_bin="$(built_bin)" || die "built binary not found under ${SCRIPT_DIR}/target/release"
 name="$(bin_name)"
+test_candidate "$src_bin"
+trap finish_install EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -p "$BIN_DIR"
+backup_install_path "${BIN_DIR}/${name}"
 cp "$src_bin" "${BIN_DIR}/${name}"
-chmod +x "${BIN_DIR}/${name}" 2>/dev/null || true
+chmod +x "${BIN_DIR}/${name}"
 ok "cc-uax → ${BIN_DIR}/${name}"
 
 # ── [2/2] link skills ────────────────────────────────────────────────────────
 printf "\n${C_BLUE}[2/2]${C_NC} Link agent skills\n"
-while IFS= read -r dest; do
-    link_skill "$dest"
-    ok "skill → ${dest}"
-done < <(skill_dests)
+if [ "$NO_SKILL" != "1" ]; then
+    while IFS= read -r dest; do
+        mkdir -p "$(dirname "$dest")"
+        backup_install_path "$dest"
+        link_skill "$dest"
+        ok "skill → ${dest}"
+    done < <(skill_dests)
+fi
+test_candidate "${BIN_DIR}/${name}"
+if [ "$remove_other" = "1" ]; then
+    while IFS= read -r old_bin; do
+        backup_install_path "$old_bin"
+    done <<< "$other_list"
+fi
+test_candidate "${BIN_DIR}/${name}"
+transaction_committed=1
 
 # ── summary ──────────────────────────────────────────────────────────────────
 printf "\n${C_GREEN}cc-uax dev install complete.${C_NC}\n"

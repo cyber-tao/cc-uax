@@ -14,6 +14,7 @@
 # Environment overrides (set before invoking):
 #   $env:INSTALL_DIR         binary install location   (default: $CARGO_HOME\bin)
 #   $env:CC_UAX_HOME         skill home root           (default: $env:USERPROFILE)
+#   $env:NO_SKILL='1'       leave skills unchanged (install and uninstall)
 #   $env:UNINSTALL='1'       remove cc-uax instead of installing
 #   $env:KEEP_BOTH='1'       if a release copy exists, keep it (no prompt)
 #   $env:REPLACE_OTHER='1'   if a release copy exists, remove it (no prompt)
@@ -33,13 +34,42 @@ function Write-Info($msg)    { Write-Host ">> $msg" -ForegroundColor DarkGray }
 function Write-WarnMsg($msg) { Write-Host "!! $msg" -ForegroundColor Yellow }
 function Die($msg)           { Write-Host "[X] $msg" -ForegroundColor Red; exit 1 }
 
+function Resolve-InstallDirectory([string]$Path) {
+    $resolved = [IO.Path]::GetFullPath($Path)
+    :resolve for ($hop = 0; $hop -lt 32; $hop++) {
+        $current = $resolved
+        $suffix = ''
+        while ($current) {
+            $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+            if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.Target) {
+                $target = @($item.Target)[0]
+                if (-not [IO.Path]::IsPathRooted($target)) { $target = Join-Path (Split-Path -Parent $current) $target }
+                $resolved = [IO.Path]::GetFullPath((Join-Path $target $suffix))
+                continue resolve
+            }
+            $parent = Split-Path -Parent $current
+            if (-not $parent -or $parent -eq $current) { break }
+            $suffix = Join-Path (Split-Path -Leaf $current) $suffix
+            $current = $parent
+        }
+        return $resolved.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    }
+    throw "install directory contains a link cycle: $Path"
+}
+
 function Test-SamePath($a, $b) {
     if (-not $a -or -not $b) { return $false }
     return [string]::Equals(
-        [IO.Path]::GetFullPath($a),
-        [IO.Path]::GetFullPath($b),
+        (Resolve-InstallDirectory $a),
+        (Resolve-InstallDirectory $b),
         [StringComparison]::OrdinalIgnoreCase
     )
+}
+
+function Test-PathEntry([string]$Entry, [string]$Directory) {
+    if (-not $Entry) { return $false }
+    try { return (Test-SamePath ([Environment]::ExpandEnvironmentVariables($Entry.Trim('"'))) $Directory) }
+    catch { return $false }
 }
 
 function Get-DefaultReleaseDir {
@@ -76,47 +106,6 @@ function Confirm-RemoveOther([string[]]$Others, [string]$Consequence) {
     }
     $ans = Read-Host 'Uninstall the other copy? [y/N]'
     return ($ans -match '^[yY]([eE][sS])?$')
-}
-
-# Run the sibling installer in a child process -- `exit` in that script
-# would otherwise terminate this one. Override INSTALL_DIR so the child
-# uninstalls the release location, not this script's cargo-bin dest.
-function Invoke-ReleaseUninstall {
-    if (-not $PSScriptRoot) {
-        Write-WarnMsg 'cannot invoke install.ps1 (not running from a checkout); leaving the other copy in place.'
-        return $false
-    }
-    $script = Join-Path $PSScriptRoot 'install.ps1'
-    if (-not (Test-Path -LiteralPath $script)) {
-        Write-WarnMsg 'cannot invoke install.ps1 (not next to this script); leaving the other copy in place.'
-        return $false
-    }
-    $saved = @{
-        INSTALL_DIR    = $env:INSTALL_DIR
-        NO_SKILL       = $env:NO_SKILL
-        REPLACE_OTHER  = $env:REPLACE_OTHER
-        KEEP_BOTH      = $env:KEEP_BOTH
-        UNINSTALL      = $env:UNINSTALL
-    }
-    $env:INSTALL_DIR = Get-DefaultReleaseDir
-    $env:NO_SKILL = '1'
-    Remove-Item Env:REPLACE_OTHER -ErrorAction SilentlyContinue
-    Remove-Item Env:KEEP_BOTH -ErrorAction SilentlyContinue
-    Remove-Item Env:UNINSTALL -ErrorAction SilentlyContinue
-    try {
-        $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Uninstall'
-        ) -WorkingDirectory $PSScriptRoot -Wait -PassThru -NoNewWindow
-        if ($p.ExitCode -ne 0) {
-            Write-WarnMsg "install.ps1 -Uninstall exited $($p.ExitCode)"
-            return $false
-        }
-        return $true
-    } finally {
-        foreach ($k in $saved.Keys) {
-            [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process')
-        }
-    }
 }
 
 function Show-PathWinner {
@@ -161,8 +150,8 @@ function Get-CargoTargetDir {
 
 # Delete a skill destination without following a junction/symlink into the repo.
 function Remove-SkillDest([string]$Dest) {
-    if (-not (Test-Path -LiteralPath $Dest)) { return }
-    $item = Get-Item -LiteralPath $Dest -Force
+    $item = Get-Item -LiteralPath $Dest -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         [System.IO.Directory]::Delete($Dest)
         return
@@ -177,7 +166,56 @@ function Install-SkillLink([string]$Dest, [string]$Src) {
     New-Item -ItemType Junction -Path $Dest -Target $Src | Out-Null
 }
 
+function Test-Candidate([string]$Path) {
+    $versionText = & $Path --version
+    if ($LASTEXITCODE -ne 0 -or "$versionText" -notmatch '^cc-uax\s+\S+') {
+        throw "candidate self-check failed: $Path"
+    }
+}
+
+# Rename backups beside their destinations so links retain their identity and
+# a failed copy never destroys the previous installation. Cargo's shared
+# registry is outside this file transaction; channel switches only own binaries.
+function Backup-InstallPath([string]$Path) {
+    $backup = "$Path.cc-uax-backup-$([Guid]::NewGuid().ToString('N'))"
+    $exists = $null -ne (Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue)
+    $transaction.Add(@{ Path = $Path; Backup = $backup; Existed = $exists })
+    if ($exists) { Move-Item -LiteralPath $Path -Destination $backup }
+}
+
+function Remove-InstallPath([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    if ($item.PSIsContainer) { Remove-SkillDest $Path }
+    else { Remove-Item -LiteralPath $Path -Force }
+}
+
+function Undo-Install {
+    for ($i = $transaction.Count - 1; $i -ge 0; $i--) {
+        $entry = $transaction[$i]
+        if ($entry.Existed -and -not (Get-Item -LiteralPath $entry.Backup -Force -ErrorAction SilentlyContinue)) { continue }
+        try {
+            Remove-InstallPath $entry.Path
+            if ($entry.Existed) { Move-Item -LiteralPath $entry.Backup -Destination $entry.Path }
+        } catch { Write-WarnMsg "rollback failed for $($entry.Path); backup: $($entry.Backup): $_" }
+    }
+    if ($pathChanged) {
+        [Environment]::SetEnvironmentVariable('PATH', $savedUserPath, 'User')
+        $env:PATH = $savedProcessPath
+    }
+}
+
+function Complete-Install {
+    foreach ($entry in $transaction) {
+        if ($entry.Existed) {
+            try { Remove-InstallPath $entry.Backup }
+            catch { Write-WarnMsg "installed successfully; remove leftover backup $($entry.Backup): $_" }
+        }
+    }
+}
+
 $DoUninstall = $Uninstall -or ($env:UNINSTALL -eq '1')
+$NoSkill = ($env:NO_SKILL -eq '1')
 $SkillHome = Get-SkillHome
 $BinDir = Get-BinDir
 $SkillSrc = Join-Path $PSScriptRoot 'skills\cc-uax'
@@ -203,11 +241,13 @@ if ($DoUninstall) {
             $removed = $true
         }
     }
-    foreach ($dir in (Get-SkillDests $SkillHome)) {
-        if (Test-Path -LiteralPath $dir) {
-            Remove-SkillDest $dir
-            Write-Ok "removed $dir"
-            $removed = $true
+    if (-not $NoSkill) {
+        foreach ($dir in (Get-SkillDests $SkillHome)) {
+            if (Test-Path -LiteralPath $dir) {
+                Remove-SkillDest $dir
+                Write-Ok "removed $dir"
+                $removed = $true
+            }
         }
     }
     Write-Host ''
@@ -220,28 +260,27 @@ if ($DoUninstall) {
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     Die 'cargo not found on PATH -- install Rust first'
 }
-if (-not (Test-Path -LiteralPath (Join-Path $SkillSrc 'SKILL.md'))) {
+if (-not $NoSkill -and -not (Test-Path -LiteralPath (Join-Path $SkillSrc 'SKILL.md'))) {
     Die "skill source not found: $SkillSrc"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $CliDir 'Cargo.toml'))) {
     Die "CLI package not found: $CliDir\Cargo.toml"
 }
 
-$SkillSrc = (Resolve-Path -LiteralPath $SkillSrc).Path
+if (-not $NoSkill) { $SkillSrc = (Resolve-Path -LiteralPath $SkillSrc).Path }
 
+$removeOther = $false
 $otherBins = @(Get-OtherInstallBins $BinDir)
 if ($otherBins.Count -gt 0) {
     $consequence = @"
 The release installer places cc-uax earlier on PATH than ~/.cargo/bin.
 Keeping both means ``cc-uax`` will still run the release binary, not the
 checkout build this script is about to install into $BinDir.
-Uninstalling the release copy runs install.ps1 -Uninstall (binary and PATH;
-skills are left in place and re-linked to this repository).
+Replacing the release copy removes its binary and PATH entry after self-check;
+skills are left in place and re-linked to this repository.
 "@
     if (Confirm-RemoveOther $otherBins $consequence) {
-        if (-not (Invoke-ReleaseUninstall)) {
-            Write-WarnMsg 'keeping both -- could not run install.ps1 -Uninstall.'
-        }
+        $removeOther = $true
     } else {
         Write-WarnMsg "keeping both -- ``cc-uax`` will still run the release copy."
     }
@@ -255,16 +294,44 @@ cargo build -p cc-uax-cli --release --locked --manifest-path (Join-Path $PSScrip
 if ($LASTEXITCODE -ne 0) { Die "cargo build failed (exit $LASTEXITCODE)" }
 $built = Join-Path (Get-CargoTargetDir) 'release\cc-uax.exe'
 if (-not (Test-Path -LiteralPath $built)) { Die "built binary not found: $built" }
-New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-Copy-Item -LiteralPath $built -Destination (Join-Path $BinDir 'cc-uax.exe') -Force
-Write-Ok "cc-uax -> $(Join-Path $BinDir 'cc-uax.exe')"
+Test-Candidate $built
+$transaction = [Collections.Generic.List[object]]::new()
+$savedUserPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+$savedProcessPath = $env:PATH
+$pathChanged = $false
+try {
+    New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+    Backup-InstallPath (Join-Path $BinDir 'cc-uax.exe')
+    Copy-Item -LiteralPath $built -Destination (Join-Path $BinDir 'cc-uax.exe') -Force
+    Write-Ok "cc-uax -> $(Join-Path $BinDir 'cc-uax.exe')"
 
-# == [2/2] link skills ========================================================
-Write-Step 2 'Link agent skills'
-foreach ($dir in (Get-SkillDests $SkillHome)) {
-    Install-SkillLink $dir $SkillSrc
-    Write-Ok "skill -> $dir"
+    # == [2/2] link skills ========================================================
+    Write-Step 2 'Link agent skills'
+    if (-not $NoSkill) {
+        foreach ($dir in (Get-SkillDests $SkillHome)) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dir) | Out-Null
+            Backup-InstallPath $dir
+            Install-SkillLink $dir $SkillSrc
+            Write-Ok "skill -> $dir"
+        }
+    }
+    Test-Candidate (Join-Path $BinDir 'cc-uax.exe')
+    if ($removeOther) {
+        foreach ($bin in $otherBins) { Backup-InstallPath $bin }
+        $releaseDir = Get-DefaultReleaseDir
+        if ($savedUserPath -and ($savedUserPath.Split(';') | Where-Object { Test-PathEntry $_ $releaseDir })) {
+            $pathChanged = $true
+            $kept = $savedUserPath.Split(';') | Where-Object { -not (Test-PathEntry $_ $releaseDir) }
+            [Environment]::SetEnvironmentVariable('PATH', ($kept -join ';'), 'User')
+            $env:PATH = ($env:PATH.Split(';') | Where-Object { -not (Test-PathEntry $_ $releaseDir) }) -join ';'
+        }
+    }
+    Test-Candidate (Join-Path $BinDir 'cc-uax.exe')
+} catch {
+    Undo-Install
+    throw
 }
+Complete-Install
 
 # == summary ==================================================================
 Write-Host ''
