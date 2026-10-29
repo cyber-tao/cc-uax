@@ -17,6 +17,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Bumped to 18 for bounded default queries with Focus failures, independent cook
+/// configurations, transitive ownership and plugin discovery failure evidence.
 /// Bumped to 17: `focused_defaults` gained the `declared_default_omitted` source, so
 /// omitted Blueprint-declared fields no longer report `native_default_unknown`.
 ///
@@ -52,7 +54,7 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 17;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 18;
 
 pub fn run(cli: Cli) -> ExitCode {
     match execute(&cli) {
@@ -146,11 +148,21 @@ fn analyze_project(args: &ProjectArgs) -> Result<(ProjectReport, bool)> {
         Ok(index) => (index, false),
         Err(error) => (error.into_index(), true),
     };
-    let (focused, focus_issues) = analyze_focused_assets(&index, &args.focus);
+    let (focused, mut focus_issues) = analyze_focused_assets(&index, &args.focus);
+    let focused_defaults = match focused_defaults(&index, &focused) {
+        Ok(defaults) => defaults,
+        Err(error) => {
+            focus_issues.push(FocusIssue {
+                path: error.class().to_owned(),
+                message: error.to_string(),
+            });
+            BTreeMap::new()
+        }
+    };
     // A focus failure is a hard failure under strict mode, but the report is
     // still produced so the caller never reads a stale --output as success.
     let focus_failure = !focus_issues.is_empty() && !args.allow_partial;
-    let report = ProjectReport::from_index(&index, focused, focus_issues);
+    let report = ProjectReport::from_index(&index, focused, focused_defaults, focus_issues);
     Ok((report, hard_failure || focus_failure))
 }
 
@@ -473,6 +485,7 @@ impl ProjectReport {
     fn from_index(
         index: &ProjectIndex,
         focused: BTreeMap<String, AssetAnalysis>,
+        focused_defaults: BTreeMap<String, Vec<cc_uax_project::DefaultValueResolution>>,
         focus_issues: Vec<FocusIssue>,
     ) -> Self {
         let evidence_diagnostic = index
@@ -530,7 +543,6 @@ impl ProjectReport {
                 message: diagnostic.message.clone(),
             })
             .collect();
-        let focused_defaults = focused_defaults(index, &focused);
         let macro_closures = index.focused_macro_closures(&focused);
         Self {
             schema_version: PROJECT_REPORT_SCHEMA_VERSION,
@@ -568,7 +580,10 @@ impl ProjectReport {
 fn focused_defaults(
     index: &ProjectIndex,
     focused: &BTreeMap<String, AssetAnalysis>,
-) -> BTreeMap<String, Vec<cc_uax_project::DefaultValueResolution>> {
+) -> Result<
+    BTreeMap<String, Vec<cc_uax_project::DefaultValueResolution>>,
+    cc_uax_project::DefaultFieldError,
+> {
     let mut classes = Vec::new();
     for package in focused.keys() {
         let Some(record) = index.assets.get(package) else {

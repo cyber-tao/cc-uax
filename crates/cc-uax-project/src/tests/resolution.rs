@@ -288,7 +288,9 @@ fn field_queries_include_parent_declarations_when_the_child_has_no_saved_overrid
         .declared_properties
         .push(declaration("NotSaved", "IntProperty", 0));
     let project = index(&root, vec![parent, child], Vec::new());
-    let resolved = project.resolve_class_default_fields(&["/Game/Child.Child_C".to_owned()]);
+    let resolved = project
+        .resolve_class_default_fields(&["/Game/Child.Child_C".to_owned()])
+        .unwrap();
     let fields = &resolved["/Game/Child.Child_C"];
     assert_eq!(fields.len(), 2);
     let inherited = fields
@@ -370,6 +372,240 @@ fn declared_properties_omitted_from_the_cdo_stop_at_the_declaring_class() {
     }
     let undeclared = project.resolve_default("/Game/Child.Child_C", "Nowhere", 0);
     assert_eq!(undeclared.source, DefaultValueSource::NativeDefaultUnknown);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn default_field_queries_reject_invalid_dimensions_and_bound_total_work() {
+    use crate::DefaultFieldError;
+    let root = temp_project("default_field_budget");
+    for dimension in [0, -1, i32::MIN, 65_537, i32::MAX] {
+        let mut asset = defaults(&root, "Class", "/Script/Engine.Actor", None);
+        asset.analysis.resolution.classes[0].declared_properties[0].array_dim = dimension;
+        let project = index(&root, vec![asset], Vec::new());
+        let error = project
+            .resolve_class_default_fields(&["/Game/Class.Class_C".to_owned()])
+            .unwrap_err();
+        if dimension <= 0 {
+            assert!(matches!(
+                error,
+                DefaultFieldError::InvalidArrayDimension { .. }
+            ));
+        } else {
+            assert!(matches!(
+                error,
+                DefaultFieldError::BudgetExceeded { limit: 65_536, .. }
+            ));
+        }
+    }
+    let mut asset = defaults(&root, "Class", "/Script/Engine.Actor", None);
+    asset.analysis.resolution.classes[0].declared_properties[0].array_dim = 65_536;
+    let project = index(&root, vec![asset.clone()], Vec::new());
+    let values = project
+        .resolve_class_default_fields(&["/Game/Class.Class_C".to_owned()])
+        .unwrap();
+    assert_eq!(values["/Game/Class.Class_C"].len(), 65_536);
+    assert_eq!(values["/Game/Class.Class_C"][65_535].array_index, 65_535);
+    asset.analysis.resolution.classes[0]
+        .declared_properties
+        .push(declaration("Second", "IntProperty", 0));
+    let project = index(&root, vec![asset], Vec::new());
+    assert!(matches!(
+        project.resolve_class_default_fields(&["/Game/Class.Class_C".to_owned()]),
+        Err(DefaultFieldError::BudgetExceeded { .. })
+    ));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn default_field_budget_is_shared_across_requested_classes() {
+    let root = temp_project("default_field_shared_budget");
+    let mut first = defaults(&root, "First", "/Script/Engine.Actor", None);
+    let mut second = defaults(&root, "Second", "/Script/Engine.Actor", None);
+    for asset in [&mut first, &mut second] {
+        asset.analysis.resolution.classes[0].declared_properties[0].array_dim = 32_768;
+    }
+    let third = defaults(&root, "Third", "/Script/Engine.Actor", None);
+    let project = index(&root, vec![first, second, third], Vec::new());
+    let mut classes = vec![
+        "/Game/First.First_C".to_owned(),
+        "/Game/Second.Second_C".to_owned(),
+    ];
+    let values = project.resolve_class_default_fields(&classes).unwrap();
+    assert_eq!(values.values().map(Vec::len).sum::<usize>(), 65_536);
+    classes.push("/Game/Third.Third_C".to_owned());
+    assert_eq!(
+        project.resolve_class_default_fields(&classes).unwrap_err(),
+        crate::DefaultFieldError::BudgetExceeded {
+            class: "/Game/Third.Third_C".to_owned(),
+            limit: 65_536,
+        }
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn inherited_saved_overrides_do_not_consume_the_field_budget_twice() {
+    let root = temp_project("default_field_inherited_budget");
+    let mut parent = defaults(&root, "Parent", "/Script/Engine.Actor", None);
+    parent.analysis.resolution.classes[0].declared_properties[0].array_dim = 65_536;
+    for repeats_declaration in [false, true] {
+        let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", Some(0));
+        if repeats_declaration {
+            child.analysis.resolution.classes[0].declared_properties =
+                parent.analysis.resolution.classes[0]
+                    .declared_properties
+                    .clone();
+        }
+        let project = index(&root, vec![parent.clone(), child], Vec::new());
+        let values = project
+            .resolve_class_default_fields(&["/Game/Child.Child_C".to_owned()])
+            .unwrap();
+        let fields = &values["/Game/Child.Child_C"];
+        assert_eq!(fields.len(), 65_536);
+        assert_eq!(fields[0].source, DefaultValueSource::ExplicitSerialized);
+        assert_eq!(fields[0].value, Some(DecodedValue::Integer(0)));
+        assert_eq!(fields[65_535].array_index, 65_535);
+        assert_eq!(
+            fields[65_535].source,
+            DefaultValueSource::DeclaredDefaultOmitted
+        );
+        assert_eq!(
+            fields[65_535].source_class.as_deref(),
+            Some(if repeats_declaration {
+                "/Game/Child.Child_C"
+            } else {
+                "/Game/Parent.Parent_C"
+            })
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn fixed_array_defaults_and_cdo_gaps_match_after_cache_reload() {
+    use crate::cache::{CacheEntry, CachedParse, ProjectCache};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    let root = temp_project("fixed_array_default_cache");
+    let mut parent = defaults(&root, "Parent", "/Script/Engine.Actor", Some(12));
+    parent.analysis.resolution.classes[0].declared_properties[0].array_dim = 3;
+    let mut last_value = parent.analysis.resolution.classes[0].saved_properties[0].clone();
+    last_value.array_index = 2;
+    last_value.value = DecodedValue::Integer(30);
+    parent.analysis.resolution.classes[0]
+        .saved_properties
+        .push(last_value);
+    let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", Some(0));
+    child.analysis.resolution.classes[0].saved_properties[0].array_index = 1;
+    child.analysis.resolution.classes[0].archetype = Some("/Game/OldCdo.OldCdo".to_owned());
+    let mut no_cdo = defaults(&root, "NoCdo", "/Game/Parent.Parent_C", None);
+    no_cdo.analysis.resolution.classes[0].default_object = None;
+    let mut absent_cdo = defaults(&root, "AbsentCdo", "/Game/Parent.Parent_C", None);
+    absent_cdo.analysis.resolution.set_objects(["AbsentCdo_C"]);
+    let mut wrong_archetype = defaults(&root, "WrongArchetype", "/Game/Parent.Parent_C", None);
+    wrong_archetype.analysis.resolution.classes[0].archetype =
+        Some("/Game/MissingCdo.MissingCdo".to_owned());
+    let records = vec![
+        parent,
+        child,
+        no_cdo,
+        absent_cdo,
+        wrong_archetype,
+        redirect(
+            &root,
+            "/Game/OldCdo",
+            Some("/Game/Parent.Default__Parent_C"),
+            true,
+        ),
+        redirect(&root, "/Game/MissingCdo", Some("/Game/Parent.Absent"), true),
+    ];
+    let classes: Vec<_> = ["Child", "NoCdo", "AbsentCdo", "WrongArchetype"]
+        .map(|name| format!("/Game/{name}.{name}_C"))
+        .into_iter()
+        .collect();
+    let cold = index(&root, records.clone(), Vec::new())
+        .resolve_class_default_fields(&classes)
+        .unwrap();
+    let fields = &cold["/Game/Child.Child_C"];
+    assert_eq!(fields.len(), 3);
+    for (array_index, value, source) in [
+        (0, 12, DefaultValueSource::InheritedParentCdo),
+        (1, 0, DefaultValueSource::ExplicitSerialized),
+        (2, 30, DefaultValueSource::InheritedParentCdo),
+    ] {
+        let field = &fields[array_index];
+        assert_eq!(field.array_index, array_index as i32);
+        assert_eq!(field.value, Some(DecodedValue::Integer(value)));
+        assert_eq!(field.source, source);
+        assert_eq!(field.unresolved_reason, None);
+        assert_eq!(field.redirect_chain.len(), usize::from(array_index != 1));
+    }
+    for (class, reason) in [
+        (
+            "NoCdo",
+            DefaultUnresolvedReason::ClassDefaultObjectUnavailable,
+        ),
+        (
+            "AbsentCdo",
+            DefaultUnresolvedReason::ClassDefaultObjectUnavailable,
+        ),
+        (
+            "WrongArchetype",
+            DefaultUnresolvedReason::ArchetypeIsNotParentCdo,
+        ),
+    ] {
+        let fields = &cold[&format!("/Game/{class}.{class}_C")];
+        assert_eq!(fields.len(), 3);
+        assert!(fields.iter().all(|field| {
+            field.source == DefaultValueSource::Unresolved
+                && field.unresolved_reason == Some(reason)
+                && field.value.is_none()
+        }));
+    }
+    let path = root.join("cache.sqlite");
+    let entries: HashMap<_, _> = records
+        .iter()
+        .map(|asset| {
+            (
+                asset.relative_path.clone(),
+                CacheEntry {
+                    mtime: 1,
+                    size: 2,
+                    parse: CachedParse::Ok,
+                    references: Vec::new(),
+                    owned_sublevels: Vec::new(),
+                    editor_only_references: Vec::new(),
+                    analysis: Some(Arc::new(asset.analysis.clone())),
+                    reason: None,
+                },
+            )
+        })
+        .collect();
+    {
+        let mut cache = ProjectCache::open(&path).unwrap();
+        assert!(cache.store(&entries).unwrap());
+    }
+    let cache = ProjectCache::open(&path).unwrap();
+    let warm_records = records
+        .into_iter()
+        .map(|mut asset| {
+            asset.analysis = cache
+                .lookup(&asset.relative_path, 1, 2)
+                .unwrap()
+                .analysis
+                .as_deref()
+                .unwrap()
+                .clone();
+            asset
+        })
+        .collect();
+    let warm = index(&root, warm_records, Vec::new())
+        .resolve_class_default_fields(&classes)
+        .unwrap();
+    assert_eq!(warm, cold);
+    drop(cache);
     std::fs::remove_dir_all(root).unwrap();
 }
 

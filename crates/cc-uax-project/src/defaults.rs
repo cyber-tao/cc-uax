@@ -37,6 +37,49 @@ pub enum DefaultUnresolvedReason {
 const CPF_DEPRECATED: u64 = 0x0000_0000_2000_0000;
 const CPF_SKIP_SERIALIZATION: u64 = 0x0080_0000_0000_0000;
 const STRUCT_PROPERTY: &str = "StructProperty";
+const MAX_DEFAULT_FIELD_QUERIES: usize = 65_536;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultFieldError {
+    InvalidArrayDimension {
+        class: String,
+        property: String,
+        dimension: i32,
+    },
+    BudgetExceeded {
+        class: String,
+        limit: usize,
+    },
+}
+
+impl std::fmt::Display for DefaultFieldError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidArrayDimension {
+                class,
+                property,
+                dimension,
+            } => write!(
+                f,
+                "invalid_array_dimension: {class}.{property} has ArrayDim {dimension}"
+            ),
+            Self::BudgetExceeded { class, limit } => write!(
+                f,
+                "default_field_budget_exceeded: {class} exceeds the {limit}-item focus query budget"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for DefaultFieldError {}
+
+impl DefaultFieldError {
+    pub fn class(&self) -> &str {
+        match self {
+            Self::InvalidArrayDimension { class, .. } | Self::BudgetExceeded { class, .. } => class,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DefaultValueResolution {
@@ -63,15 +106,17 @@ impl ProjectIndex {
     pub fn resolve_class_default_fields(
         &self,
         classes: &[String],
-    ) -> BTreeMap<String, Vec<DefaultValueResolution>> {
+    ) -> Result<BTreeMap<String, Vec<DefaultValueResolution>>, DefaultFieldError> {
         if classes.is_empty() {
-            return BTreeMap::new();
+            return Ok(BTreeMap::new());
         }
         let resolver = ReferenceResolver::new(&self.assets, &self.mounts, &self.failures);
+        let mut remaining = MAX_DEFAULT_FIELD_QUERIES;
         classes
             .iter()
             .map(|class| {
                 let mut fields = BTreeSet::new();
+                let mut declared_dimensions = BTreeMap::new();
                 let mut current = class.clone();
                 let mut visited = BTreeSet::new();
                 while visited.insert(current.to_ascii_lowercase()) {
@@ -96,16 +141,50 @@ impl ProjectIndex {
                         break;
                     };
                     for declaration in &defaults.declared_properties {
-                        for array_index in 0..declaration.array_dim.max(1) {
+                        if declaration.array_dim <= 0 {
+                            return Err(DefaultFieldError::InvalidArrayDimension {
+                                class: current,
+                                property: declaration.name.clone(),
+                                dimension: declaration.array_dim,
+                            });
+                        }
+                        let covered = declared_dimensions
+                            .get(&declaration.name)
+                            .copied()
+                            .unwrap_or(0);
+                        if declaration.array_dim <= covered {
+                            continue;
+                        }
+                        let existing = fields
+                            .range(
+                                (declaration.name.clone(), covered)
+                                    ..(declaration.name.clone(), declaration.array_dim),
+                            )
+                            .count();
+                        let additional = (declaration.array_dim - covered) as usize - existing;
+                        remaining = remaining.checked_sub(additional).ok_or_else(|| {
+                            DefaultFieldError::BudgetExceeded {
+                                class: class.clone(),
+                                limit: MAX_DEFAULT_FIELD_QUERIES,
+                            }
+                        })?;
+                        for array_index in covered..declaration.array_dim {
                             fields.insert((declaration.name.clone(), array_index));
                         }
+                        declared_dimensions.insert(declaration.name.clone(), declaration.array_dim);
                     }
-                    fields.extend(
-                        defaults
-                            .saved_properties
-                            .iter()
-                            .map(|p| (p.name.clone(), p.array_index)),
-                    );
+                    for property in &defaults.saved_properties {
+                        let key = (property.name.clone(), property.array_index);
+                        if !fields.contains(&key) {
+                            remaining = remaining.checked_sub(1).ok_or_else(|| {
+                                DefaultFieldError::BudgetExceeded {
+                                    class: class.clone(),
+                                    limit: MAX_DEFAULT_FIELD_QUERIES,
+                                }
+                            })?;
+                            fields.insert(key);
+                        }
+                    }
                     let Some(parent) = &defaults.parent_class else {
                         break;
                     };
@@ -117,7 +196,7 @@ impl ProjectIndex {
                         self.resolve_default_using(class, property, *index, &resolver)
                     })
                     .collect();
-                (class.clone(), values)
+                Ok((class.clone(), values))
             })
             .collect()
     }

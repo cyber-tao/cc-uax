@@ -814,3 +814,169 @@ fn future_version_package() -> Vec<u8> {
     bytes[16..20].copy_from_slice(&1019_i32.to_le_bytes());
     bytes
 }
+
+fn blueprint_with_array_dimension(array_dim: i32) -> Vec<u8> {
+    const NAME_COUNT_OFFSET: usize = 68;
+    const NAME_OFFSET_OFFSET: usize = 72;
+    const EXPORT_COUNT_OFFSET: usize = 92;
+    const EXPORT_OFFSET_OFFSET: usize = 96;
+    const IMPORT_COUNT_OFFSET: usize = 100;
+    const IMPORT_OFFSET_OFFSET: usize = 104;
+    const TOTAL_HEADER_SIZE_OFFSET: usize = 44;
+    const EXPORT_ROW_BYTES: usize = 112;
+    const TAGGED_NONE_BYTES: usize = 9;
+    const RF_CLASS_DEFAULT_OBJECT: u32 = 0x10;
+    let set_i32 = |bytes: &mut Vec<u8>, offset: usize, value: i32| {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    };
+    let push_name = |bytes: &mut Vec<u8>, index: i32| {
+        push_i32(bytes, index);
+        push_i32(bytes, 0);
+    };
+    let mut bytes = minimal_package();
+    let names = [
+        "None",
+        "Package",
+        "Class",
+        "/Script/CoreUObject",
+        "/Script/Engine",
+        "BlueprintGeneratedClass",
+        "IntProperty",
+        "BP_Budget_C",
+        "Count",
+        "Default__BP_Budget_C",
+    ];
+    let name_offset = bytes.len() as i32;
+    for name in names {
+        push_fstring(&mut bytes, name);
+        push_u32(&mut bytes, 0);
+    }
+    set_i32(&mut bytes, NAME_COUNT_OFFSET, names.len() as i32);
+    set_i32(&mut bytes, NAME_OFFSET_OFFSET, name_offset);
+    let import_offset = bytes.len() as i32;
+    for (class, outer, name) in [(1, 0, 4), (2, -1, 5), (1, 0, 3), (2, -3, 6)] {
+        push_name(&mut bytes, 3);
+        push_name(&mut bytes, class);
+        push_i32(&mut bytes, outer);
+        push_name(&mut bytes, name);
+        push_i32(&mut bytes, 0);
+    }
+    set_i32(&mut bytes, IMPORT_COUNT_OFFSET, 4);
+    set_i32(&mut bytes, IMPORT_OFFSET_OFFSET, import_offset);
+
+    // Missing FProperties/RemoveUField_Next custom versions select UProperty exports.
+    let mut class = vec![0; TAGGED_NONE_BYTES];
+    push_i32(&mut class, 0); // absent object GUID
+    for value in [0, 0, 2, 0, 0, 0, 0, 0] {
+        push_i32(&mut class, value); // Next, Super, Children, script sizes, FuncMap, flags, within
+    }
+    push_name(&mut class, 0);
+    push_i32(&mut class, 1); // a saved generated-by object reference
+    push_i32(&mut class, 0); // interfaces
+    push_i32(&mut class, 0); // deprecated force order
+    push_name(&mut class, 0);
+    push_i32(&mut class, 0); // not cooked
+    push_i32(&mut class, 3); // CDO
+
+    let mut property = vec![0; TAGGED_NONE_BYTES];
+    push_i32(&mut property, 0); // absent object GUID
+    push_i32(&mut property, 0); // Next
+    push_i32(&mut property, array_dim);
+    property.extend_from_slice(&0u64.to_le_bytes());
+    push_name(&mut property, 0);
+    let cdo = vec![0; TAGGED_NONE_BYTES];
+
+    let export_offset = bytes.len();
+    set_i32(&mut bytes, EXPORT_COUNT_OFFSET, 3);
+    set_i32(&mut bytes, EXPORT_OFFSET_OFFSET, export_offset as i32);
+    bytes.resize(export_offset + 3 * EXPORT_ROW_BYTES, 0);
+    let header_size = bytes.len() as i32;
+    set_i32(&mut bytes, TOTAL_HEADER_SIZE_OFFSET, header_size);
+    for (index, (class_index, outer, name, flags, payload)) in [
+        (-2, 0, 7, 0, class),
+        (-4, 1, 8, 0, property),
+        (1, 0, 9, RF_CLASS_DEFAULT_OBJECT, cdo),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = export_offset + index * EXPORT_ROW_BYTES;
+        set_i32(&mut bytes, row, class_index);
+        set_i32(&mut bytes, row + 12, outer);
+        set_i32(&mut bytes, row + 16, name);
+        bytes[row + 24..row + 28].copy_from_slice(&flags.to_le_bytes());
+        bytes[row + 28..row + 36].copy_from_slice(&(payload.len() as i64).to_le_bytes());
+        let payload_offset = bytes.len() as i64;
+        bytes[row + 36..row + 44].copy_from_slice(&payload_offset.to_le_bytes());
+        bytes[row + 104..row + 112].copy_from_slice(&(TAGGED_NONE_BYTES as i64).to_le_bytes());
+        bytes.extend_from_slice(&payload);
+    }
+    bytes
+}
+
+#[test]
+fn default_field_budget_is_a_focus_failure_in_strict_and_allow_partial_modes() {
+    let root = temp_dir("default-field-budget");
+    std::fs::create_dir_all(root.join("Content")).unwrap();
+    for array_dim in [3, 65_537, i32::MAX] {
+        let bytes = blueprint_with_array_dimension(array_dim);
+        let analysis = cc_uax_core::PackageView::parse(&bytes)
+            .unwrap()
+            .analyze(cc_uax_core::AssetView::Full);
+        assert_eq!(
+            analysis.status,
+            cc_uax_core::AnalysisStatus::Complete,
+            "{:#?}",
+            analysis.diagnostics
+        );
+        assert_eq!(
+            analysis.exports[0].script.as_ref().unwrap().properties[0].array_dim,
+            array_dim
+        );
+        std::fs::write(root.join("Content/BP_Budget.uasset"), bytes).unwrap();
+        for allow_partial in [false, true] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_cc-uax"));
+            command.arg("project").arg(&root).args([
+                "--no-cache",
+                "--compact",
+                "--focus",
+                "/Game/BP_Budget",
+            ]);
+            if allow_partial {
+                command.arg("--allow-partial");
+            }
+            let output = command.output().unwrap();
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            if array_dim == 3 {
+                assert!(output.status.success(), "{report}");
+                assert_eq!(
+                    report["focused_defaults"]["/Game/BP_Budget.BP_Budget_C"]
+                        .as_array()
+                        .unwrap_or_else(|| panic!("{report}"))
+                        .len(),
+                    3
+                );
+            } else {
+                assert_eq!(
+                    output.status.code(),
+                    Some(if allow_partial { 0 } else { 2 }),
+                    "{report}"
+                );
+                assert_eq!(report["status"], "partial");
+                assert!(
+                    report["failures"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|failure| failure["stage"] == "focus"
+                            && failure["message"]
+                                .as_str()
+                                .unwrap()
+                                .contains("default_field_budget_exceeded"))
+                );
+                assert!(report.get("focused_defaults").is_none());
+            }
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

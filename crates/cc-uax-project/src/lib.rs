@@ -17,6 +17,9 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 31: bounded core expansion and native container fixes change cached evidence;
+/// table validation and field dimension checks invalidate previously accepted input.
+///
 /// 30: resolution evidence keeps a package's own export names as sorted 64-bit
 /// hashes (`object_keys`) and only absolute names as strings (`external_objects`).
 ///
@@ -105,7 +108,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 30;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 31;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,
@@ -113,7 +116,9 @@ pub use analysis_summary::{
     ProjectCapabilityCount, ProjectReferenceEvidence, RigVmGraphSummary, StateTreeGraphSummary,
 };
 pub use cache::{CACHE_ROOT_ENV, CachePathError, CachePathPolicy};
-pub use defaults::{DefaultUnresolvedReason, DefaultValueResolution, DefaultValueSource};
+pub use defaults::{
+    DefaultFieldError, DefaultUnresolvedReason, DefaultValueResolution, DefaultValueSource,
+};
 pub use entry_points::{ConfigReference, ProjectEntryPoints};
 pub use isolation::catch_decoder_panic;
 pub use layout::{PluginContentRoot, ProjectLayout, ProjectLayoutError};
