@@ -226,9 +226,23 @@ class InvariantTests(unittest.TestCase):
         )
 
     def test_missing_version_distribution(self):
-        problems = self.violation(file_version_ue5={})
+        problems = self.violation(file_version_ue5={}, file_version_ue4={})
         self.assertEqual(len(problems), 1)
-        self.assertIn("no FileVersionUE5 distribution", problems[0])
+        self.assertIn("no FileVersionUE4 or FileVersionUE5 distribution", problems[0])
+
+    def test_each_supported_generation_and_mixed_corpus(self):
+        for ue4, ue5 in (({"451": 8}, {}), ({}, {"1018": 8}), ({"451": 3}, {"1018": 5})):
+            with self.subTest(ue4=ue4, ue5=ue5):
+                self.assertEqual(self.violation(file_version_ue4=ue4, file_version_ue5=ue5), [])
+
+    def test_empty_and_all_unsupported_corpora_need_no_parsed_version(self):
+        for assets in (0, 9):
+            with self.subTest(assets=assets):
+                self.assertEqual(self.violation(
+                    discovered=assets, indexed=assets, failed=0, assets=assets,
+                    complete_assets=0, partial_assets=0, unsupported_assets=assets,
+                    capabilities={}, file_version_ue4={}, file_version_ue5={},
+                ), [])
 
 
 class BaselineTests(unittest.TestCase):
@@ -295,9 +309,14 @@ class BaselineTests(unittest.TestCase):
         )
 
     def test_baseline_without_optional_keys_is_accepted(self):
-        for key in ("ue4_packages", "capabilities", "file_version_ue5"):
+        for key in ("ue4_packages", "capabilities", "file_version_ue4", "file_version_ue5"):
             del self.baseline[key]
         self.assertEqual(self.compare(), [])
+
+    def test_ue4_version_replaced_with_same_total_loses_coverage(self):
+        self.baseline["file_version_ue4"] = {"451": 1}
+        self.result["file_version_ue4"] = {"518": 1}
+        self.assertEqual(self.compare(), ["FileVersionUE4 451 coverage fell: 1 -> 0 package(s)"])
 
     def test_ue4_packages_fall(self):
         self.result["ue4_packages"] = 0

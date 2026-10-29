@@ -352,9 +352,13 @@ def check_invariants(result: Dict[str, Any]) -> List[str]:
             "%s package(s) are both value-reachable and unreachable; the second "
             "walk did not subtract the first" % result["reachability_overlap"]
         )
-    if len(result["file_version_ue5"]) == 0 and result["assets"] > 0:
+    if (
+        not result["file_version_ue5"]
+        and not result["file_version_ue4"]
+        and result["complete_assets"] + result["partial_assets"] > 0
+    ):
         problems.append(
-            "no FileVersionUE5 distribution reported; the scan cannot state which "
+            "no FileVersionUE4 or FileVersionUE5 distribution reported; the scan cannot state which "
             "version gates it exercised"
         )
     return problems
@@ -433,13 +437,14 @@ def compare_with_baseline(result: Dict[str, Any], baseline: Dict[str, Any]) -> L
     # Version coverage is the only statement of which gates real assets exercise,
     # so a version disappearing from the distribution is lost coverage even if
     # every other count improves.
-    for version, before_count in (baseline.get("file_version_ue5") or {}).items():
-        now = result["file_version_ue5"].get(version, 0)
-        if now < before_count:
-            problems.append(
-                "FileVersionUE5 %s coverage fell: %s -> %s package(s)"
-                % (version, before_count, now)
-            )
+    for key, label in (("file_version_ue4", "FileVersionUE4"), ("file_version_ue5", "FileVersionUE5")):
+        for version, before_count in (baseline.get(key) or {}).items():
+            now = result[key].get(version, 0)
+            if now < before_count:
+                problems.append(
+                    "%s %s coverage fell: %s -> %s package(s)"
+                    % (label, version, before_count, now)
+                )
     # The saving release is what tells 5.7 from 5.8 and 5.2 from 5.3, which the
     # file versions cannot; one dropping out of the scan is lost coverage.
     if "engine_releases" in baseline:
