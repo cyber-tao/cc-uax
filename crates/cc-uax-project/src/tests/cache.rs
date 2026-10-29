@@ -96,6 +96,98 @@ fn cache_is_invalidated_when_the_tool_version_changes() {
 }
 
 #[test]
+fn stale_cache_writer_cannot_publish_after_identity_changes() {
+    let root = temp_project("cache_identity_race");
+    let path = root.join("index.sqlite");
+    let mut old = ProjectCache::open(&path).unwrap();
+    old.store(&HashMap::from([(
+        "A".to_owned(),
+        cache_entry(1, 10, &["/Game/Old"]),
+    )]))
+    .unwrap();
+    let mut newer = rusqlite::Connection::open(&path).unwrap();
+    let transaction = newer.transaction().unwrap();
+    transaction
+        .execute(
+            "UPDATE cache_meta SET value = 'next-analysis' WHERE key = 'tool_version'",
+            [],
+        )
+        .unwrap();
+    transaction
+        .execute(
+            "UPDATE package_refs SET refs = '/Game/New' WHERE file_path = 'A'",
+            [],
+        )
+        .unwrap();
+    transaction.commit().unwrap();
+
+    let result = old.store(&HashMap::from([(
+        "A".to_owned(),
+        cache_entry(1, 10, &["/Game/Stale"]),
+    )]));
+    assert!(
+        result.is_err(),
+        "an obsolete writer must not overwrite the newer analysis"
+    );
+    let (identity, references): (String, String) = newer.query_row(
+        "SELECT cache_meta.value, package_refs.refs FROM cache_meta, package_refs WHERE cache_meta.key = 'tool_version' AND package_refs.file_path = 'A'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    assert_eq!(identity, "next-analysis");
+    assert_eq!(references, "/Game/New");
+    drop(old);
+    drop(newer);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_cache_identity_reset_rolls_back_schema_and_rows() {
+    let root = temp_project("cache_initialization_rollback");
+    let path = root.join("index.sqlite");
+    {
+        let mut cache = ProjectCache::open(&path).unwrap();
+        cache
+            .store(&HashMap::from([(
+                "A".to_owned(),
+                cache_entry(1, 10, &["/Game/Keep"]),
+            )]))
+            .unwrap();
+    }
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    connection
+        .pragma_update(None, "user_version", version - 1)
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE cache_meta SET value = 'previous-analysis' WHERE key = 'tool_version'",
+            [],
+        )
+        .unwrap();
+    connection.execute_batch(
+        "CREATE TRIGGER reject_identity_update BEFORE INSERT ON cache_meta BEGIN SELECT RAISE(ABORT, 'injected identity write failure'); END;",
+    ).unwrap();
+    assert!(ProjectCache::open(&path).is_err());
+    let unchanged_version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let references: String = connection
+        .query_row(
+            "SELECT refs FROM package_refs WHERE file_path = 'A'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(unchanged_version, version - 1);
+    assert_eq!(references, "/Game/Keep");
+    drop(connection);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn disabled_and_custom_cache_policies_are_deterministic() {
     let root = temp_project("cache");
     let layout = ProjectLayout::discover(&root).unwrap();

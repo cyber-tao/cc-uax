@@ -1,5 +1,5 @@
 use crate::{AssetAnalysisSummary, ProjectLayout};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::HashMap;
 use std::env;
 use std::fmt;
@@ -158,7 +158,7 @@ impl ProjectCache {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("create cache directory {}: {error}", parent.display()))?;
         }
-        let connection = Connection::open(path)
+        let mut connection = Connection::open(path)
             .map_err(|error| format!("open cache database {}: {error}", path.display()))?;
         // Two scans sharing one `--cache-file` (or the default per-project file)
         // otherwise turn a momentary write lock into SQLITE_BUSY, which is a
@@ -166,15 +166,18 @@ impl ProjectCache {
         connection
             .busy_timeout(CACHE_BUSY_TIMEOUT)
             .map_err(|error| format!("set cache busy timeout: {error}"))?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| format!("start cache initialization transaction: {error}"))?;
         let mut reset_reason: Option<String> = None;
-        let version = connection
+        let version = transaction
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .map_err(|error| format!("read cache schema version: {error}"))?;
         if version != CACHE_SCHEMA_VERSION {
-            connection
+            transaction
                 .execute("DROP TABLE IF EXISTS package_refs", [])
                 .map_err(|error| format!("reset cache table: {error}"))?;
-            connection
+            transaction
                 .pragma_update(None, "user_version", CACHE_SCHEMA_VERSION)
                 .map_err(|error| format!("set cache schema version: {error}"))?;
             // Version 0 is a brand-new database, not a discarded prior cache.
@@ -184,7 +187,7 @@ impl ProjectCache {
                 ));
             }
         }
-        connection
+        transaction
             .execute(
                 "CREATE TABLE IF NOT EXISTS package_refs (
                     file_path   TEXT PRIMARY KEY,
@@ -200,7 +203,7 @@ impl ProjectCache {
                 [],
             )
             .map_err(|error| format!("create cache table: {error}"))?;
-        connection
+        transaction
             .execute(
                 "CREATE TABLE IF NOT EXISTS cache_meta (
                     key   TEXT PRIMARY KEY,
@@ -210,7 +213,7 @@ impl ProjectCache {
             )
             .map_err(|error| format!("create cache meta table: {error}"))?;
         let identity = cache_identity();
-        let cached_identity: Option<String> = connection
+        let cached_identity: Option<String> = transaction
             .query_row(
                 "SELECT value FROM cache_meta WHERE key = 'tool_version'",
                 [],
@@ -219,10 +222,10 @@ impl ProjectCache {
             .optional()
             .map_err(|error| format!("read cache tool version: {error}"))?;
         if cached_identity.as_deref() != Some(identity.as_str()) {
-            connection
+            transaction
                 .execute("DELETE FROM package_refs", [])
                 .map_err(|error| format!("reset cache for new tool version: {error}"))?;
-            connection
+            transaction
                 .execute(
                     "INSERT OR REPLACE INTO cache_meta (key, value) VALUES ('tool_version', ?1)",
                     params![identity],
@@ -237,7 +240,7 @@ impl ProjectCache {
 
         let mut loaded = HashMap::new();
         {
-            let mut statement = connection
+            let mut statement = transaction
                 .prepare(
                     "SELECT file_path, mtime, size, parse, refs, owned_sublevels, editor_only_refs, analysis, reason FROM package_refs",
                 )
@@ -272,6 +275,9 @@ impl ProjectCache {
                 loaded.insert(path, entry);
             }
         }
+        transaction
+            .commit()
+            .map_err(|error| format!("commit cache initialization: {error}"))?;
         Ok(Self {
             connection,
             loaded,
@@ -292,6 +298,28 @@ impl ProjectCache {
     }
 
     pub(crate) fn store(&mut self, current: &HashMap<String, CacheEntry>) -> Result<bool, String> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| format!("start cache transaction: {error}"))?;
+        let identity: Option<String> = transaction
+            .query_row(
+                "SELECT value FROM cache_meta WHERE key = 'tool_version'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("check cache identity before storing: {error}"))?;
+        let schema: i64 = transaction
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(|error| format!("check cache schema before storing: {error}"))?;
+        if identity.as_deref() != Some(cache_identity().as_str()) || schema != CACHE_SCHEMA_VERSION
+        {
+            return Err(
+                "cache identity changed while scanning; refusing to publish stale analysis"
+                    .to_owned(),
+            );
+        }
         if self.loaded.len() == current.len()
             && current.iter().all(|(path, entry)| {
                 self.loaded
@@ -301,10 +329,6 @@ impl ProjectCache {
         {
             return Ok(false);
         }
-        let transaction = self
-            .connection
-            .transaction()
-            .map_err(|error| format!("start cache transaction: {error}"))?;
         {
             let mut delete = transaction
                 .prepare("DELETE FROM package_refs WHERE file_path = ?1")
