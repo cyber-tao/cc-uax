@@ -278,6 +278,114 @@ fn packaging_cook_roots_become_configured_roots() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn packaging_arrays_apply_clear_append_remove_and_assignment_before_root_deduplication() {
+    for (key, field) in [
+        ("MapsToCook", "FilePath"),
+        ("DirectoriesToAlwaysCook", "Path"),
+    ] {
+        for (name, operations, expected) in [
+            ("clear", vec![('+', "A"), ('!', ""), ('+', "B")], vec!["B"]),
+            ("dot", vec![('.', "B"), ('.', "B")], vec!["B"]),
+            ("replace", vec![('+', "A"), ('=', "B")], vec!["B"]),
+            (
+                "remove",
+                vec![('+', "A"), ('.', "A"), ('-', "A"), ('+', "B")],
+                vec!["B"],
+            ),
+        ] {
+            let root = temp_project(&format!("cook_{key}_{name}"));
+            std::fs::create_dir_all(root.join("Config")).unwrap();
+            let mut config = "[/Script/UnrealEd.ProjectPackagingSettings]\n".to_owned();
+            for (operation, package) in operations {
+                let prefix = if operation == '=' {
+                    String::new()
+                } else {
+                    operation.to_string()
+                };
+                let value = if operation == '!' {
+                    "ClearArray".to_owned()
+                } else {
+                    format!("({field}=\"/Game/{package}\")")
+                };
+                config.push_str(&format!("{prefix}{key}={value}\n"));
+            }
+            std::fs::write(root.join("Config/DefaultGame.ini"), config).unwrap();
+            let index = scan(&root);
+            let actual = if key == "MapsToCook" {
+                &index.entry_points.cook_roots
+            } else {
+                &index.entry_points.cook_directories
+            };
+            assert_eq!(
+                actual
+                    .iter()
+                    .map(|entry| entry.package_path.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|name| format!("/Game/{name}"))
+                    .collect::<Vec<_>>(),
+                "{key} {name}"
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+}
+
+#[test]
+fn packaging_platforms_are_evaluated_from_defaults_then_unioned() {
+    let root = temp_project("cook_platform_isolation");
+    std::fs::create_dir_all(root.join("Config/Linux")).unwrap();
+    std::fs::create_dir_all(root.join("Config/Windows")).unwrap();
+    std::fs::write(
+        root.join("Config/DefaultGame.ini"),
+        "[/Script/UnrealEd.ProjectPackagingSettings]\n\
+         +MapsToCook=(FilePath=\"/Game/Base\")\n\
+         +DirectoriesToAlwaysCook=(Path=\"/Game/Shared\")\n",
+    )
+    .unwrap();
+    for platform in ["Linux", "Windows"] {
+        let other = if platform == "Linux" {
+            "Windows"
+        } else {
+            "Linux"
+        };
+        std::fs::write(
+            root.join(format!("Config/{platform}/{platform}Game.ini")),
+            format!(
+                "[/Script/UnrealEd.ProjectPackagingSettings]\n\
+                 -MapsToCook=(FilePath=\"/Game/Base\")\n\
+                 -MapsToCook=(FilePath=\"/Game/{other}\")\n\
+                 +MapsToCook=(FilePath=\"/Game/{platform}\")\n\
+                 !DirectoriesToAlwaysCook=ClearArray\n\
+                 .DirectoriesToAlwaysCook=(Path=\"/Game/{platform}\")\n"
+            ),
+        )
+        .unwrap();
+    }
+    for package in ["Base", "Linux", "Windows", "Shared/Always"] {
+        let path = root.join(format!("Content/{package}.uasset"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, super::common::minimal_package()).unwrap();
+    }
+    let index = scan(&root);
+    let roots = &index.entry_points.cook_roots;
+    assert_eq!(
+        roots
+            .iter()
+            .map(|entry| entry.package_path.as_str())
+            .collect::<Vec<_>>(),
+        ["/Game/Base", "/Game/Linux", "/Game/Windows"]
+    );
+    assert_eq!(roots[0].source, "Config/DefaultGame.ini");
+    assert_eq!(roots[1].source, "Config/Linux/LinuxGame.ini");
+    assert_eq!(roots[2].source, "Config/Windows/WindowsGame.ini");
+    assert!(index.reachability.unreachable_project_assets.is_empty());
+    assert!(index.entry_points.platforms.is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 // `resolved_package` alone never proved a root exists in the scan: the canonical
 // map is seeded from reference targets too, so an unmounted /Engine or /Script
 // path resolved to a name and looked as real as an indexed asset.

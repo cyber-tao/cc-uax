@@ -108,8 +108,10 @@ pub(crate) fn load_project_entry_points(
 
     let platform_directories = discover_platform_directories(&config_root, &mut diagnostics);
     let mut platforms = BTreeMap::new();
+    let mut cook_variants = vec![cook.clone()];
     for (platform, directory) in platform_directories {
         let mut effective = defaults.clone();
+        let mut platform_cook = cook.clone();
         let mut candidates = BTreeSet::new();
         candidates.insert("DefaultEngine.ini".to_string());
         candidates.insert("DefaultGame.ini".to_string());
@@ -118,7 +120,13 @@ pub(crate) fn load_project_entry_points(
         for name in candidates {
             let path = directory.join(&name);
             let source = format!("Config/{platform}/{name}");
-            apply_if_regular_file(&path, &source, &mut effective, &mut cook, &mut diagnostics);
+            apply_if_regular_file(
+                &path,
+                &source,
+                &mut effective,
+                &mut platform_cook,
+                &mut diagnostics,
+            );
         }
         // Only record a platform when its config actually changes an entry point.
         // Most `Config/<Platform>/` directories hold packaging or SDK settings
@@ -127,25 +135,45 @@ pub(crate) fn load_project_entry_points(
         if effective != defaults {
             platforms.insert(platform, effective);
         }
+        cook_variants.push(platform_cook);
+    }
+
+    let mut maps = BTreeMap::new();
+    let mut directories = BTreeMap::new();
+    for variant in cook_variants {
+        for (entries, combined) in [
+            (variant.maps, &mut maps),
+            (variant.directories, &mut directories),
+        ] {
+            for entry in entries {
+                combined
+                    .entry(entry.reference.package_path.to_ascii_lowercase())
+                    .or_insert(entry.reference);
+            }
+        }
     }
 
     (
         ProjectEntryPoints {
             defaults,
             platforms,
-            cook_roots: cook.maps.into_values().collect(),
-            cook_directories: cook.directories.into_values().collect(),
+            cook_roots: maps.into_values().collect(),
+            cook_directories: directories.into_values().collect(),
         },
         diagnostics,
     )
 }
 
-/// Cook roots keyed by package path so a value repeated across ini layers is
-/// recorded once.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone)]
+struct CookEntry {
+    value: String,
+    reference: ConfigReference,
+}
+
+#[derive(Debug, Clone, Default)]
 struct CookRoots {
-    maps: BTreeMap<String, ConfigReference>,
-    directories: BTreeMap<String, ConfigReference>,
+    maps: Vec<CookEntry>,
+    directories: Vec<CookEntry>,
 }
 
 fn discover_platform_directories(
@@ -361,12 +389,12 @@ fn parse_section(line: &str) -> Option<&str> {
 /// `+MapsToCook=(FilePath="/Game/Maps/M")` and
 /// `+DirectoriesToAlwaysCook=(Path="/Game/Dir")`.
 ///
-/// Array keys carry a `+`/`-` prefix. UE treats `-` as a removal, so a removed
-/// entry drops the recorded root rather than adding one.
+/// Preserve array operations until each platform has been evaluated. Collapsing
+/// to package roots first loses exact-value removal and replacement semantics.
 fn apply_cook_entry(raw_key: &str, raw_value: &str, source: &str, cook: &mut CookRoots) {
-    let (remove, key) = match raw_key.strip_prefix('-') {
-        Some(rest) => (true, rest.trim()),
-        None => (false, raw_key.trim_start_matches('+').trim()),
+    let (operation, key) = match raw_key.as_bytes().first() {
+        Some(operator @ (b'+' | b'-' | b'.' | b'!')) => (*operator, raw_key[1..].trim()),
+        _ => (b'=', raw_key),
     };
     let (target, field) = if key.eq_ignore_ascii_case(MAPS_TO_COOK_KEY) {
         (&mut cook.maps, "FilePath")
@@ -375,25 +403,35 @@ fn apply_cook_entry(raw_key: &str, raw_value: &str, source: &str, cook: &mut Coo
     } else {
         return;
     };
+    if operation == b'!' {
+        target.clear();
+        return;
+    }
+    let value = raw_value.trim();
+    if operation == b'-' {
+        target.retain(|entry| entry.value != value);
+        return;
+    }
+    if operation == b'=' {
+        target.clear();
+    } else if operation == b'+' && target.iter().any(|entry| entry.value == value) {
+        return;
+    }
     let Some(package_path) = struct_field(raw_value, field) else {
         return;
     };
     if !is_valid_package_path(&package_path) {
         return;
     }
-    if remove {
-        target.remove(&package_path);
-        return;
-    }
-    target.insert(
-        package_path.clone(),
-        ConfigReference {
+    target.push(CookEntry {
+        value: value.to_owned(),
+        reference: ConfigReference {
             key: key.to_string(),
             source: source.to_string(),
             object_path: package_path.clone(),
             package_path,
         },
-    );
+    });
 }
 
 /// Pulls one `Field="value"` out of an ini struct literal like
