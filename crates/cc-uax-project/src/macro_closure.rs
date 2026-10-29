@@ -58,39 +58,62 @@ impl ProjectIndex {
                     .map(|s| (p.clone(), s.clone()))
             })
             .collect();
-        let mut visited: BTreeSet<_> = focused.keys().map(|p| p.to_ascii_lowercase()).collect();
-        let mut queue: Vec<_> = catalogs
-            .values()
-            .flat_map(|s| s.macros.iter())
-            .filter_map(|m| m.target_graph.as_deref())
-            .filter_map(package_path_from_object_path)
+        let mut catalog_keys: HashMap<_, _> = catalogs
+            .keys()
+            .map(|package| (package.to_ascii_lowercase(), package.clone()))
             .collect();
-        while let Some(package) = queue.pop() {
-            let key = package.to_ascii_lowercase();
-            if !visited.insert(key.clone()) {
+        let mut loaded: BTreeSet<_> = focused.keys().map(|p| p.to_ascii_lowercase()).collect();
+        let mut visited = BTreeSet::new();
+        let mut queue: Vec<_> = catalogs
+            .iter()
+            .flat_map(|(package, semantics)| {
+                semantics.macros.iter().filter_map(|instance| {
+                    instance
+                        .target_graph
+                        .as_deref()
+                        .map(|graph| absolute(package, graph))
+                })
+            })
+            .collect();
+        while let Some(graph) = queue.pop() {
+            if !visited.insert(graph.to_ascii_lowercase()) {
                 continue;
             }
-            let Some(record) = records.get(&key) else {
-                issues.insert(
-                    key,
-                    "Macro dependency is not indexed in the supplied mounts".to_owned(),
-                );
+            let Some(package) = package_path_from_object_path(&graph) else {
                 continue;
             };
-            match load(record) {
-                Ok(semantic) => {
-                    queue.extend(
-                        semantic
-                            .macros
-                            .iter()
-                            .filter_map(|m| m.target_graph.as_deref())
-                            .filter_map(package_path_from_object_path),
+            let key = package.to_ascii_lowercase();
+            if loaded.insert(key.clone()) {
+                let Some(record) = records.get(&key) else {
+                    issues.insert(
+                        key,
+                        "Macro dependency is not indexed in the supplied mounts".to_owned(),
                     );
-                    catalogs.insert(package, semantic);
+                    continue;
+                };
+                match load(record) {
+                    Ok(semantic) => {
+                        catalog_keys.insert(key.clone(), record.package_path.clone());
+                        catalogs.insert(record.package_path.clone(), semantic);
+                    }
+                    Err(error) => {
+                        issues.insert(key, error);
+                        continue;
+                    }
                 }
-                Err(error) => {
-                    issues.insert(key, error);
-                }
+            }
+            if let Some(source) = catalog_keys.get(&key)
+                && let Some(semantic) = catalogs.get(source)
+                && let Some(body) = semantic
+                    .macro_bodies
+                    .iter()
+                    .find(|body| absolute(source, &body.graph_path).eq_ignore_ascii_case(&graph))
+            {
+                queue.extend(
+                    body.called_graphs
+                        .iter()
+                        .map(|target| absolute(source, target)),
+                );
             }
         }
         focused

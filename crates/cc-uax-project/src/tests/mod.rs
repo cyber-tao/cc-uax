@@ -4,6 +4,7 @@ mod common;
 mod entry_points;
 mod isolation;
 mod layout;
+mod macro_closure;
 mod model;
 mod mount;
 mod package_file;
