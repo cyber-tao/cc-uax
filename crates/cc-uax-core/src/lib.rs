@@ -5,6 +5,7 @@ mod decode;
 mod diagnostic;
 mod extent;
 mod graph_models;
+mod limits;
 mod model;
 mod name;
 mod object;

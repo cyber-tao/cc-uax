@@ -426,6 +426,35 @@ fn child_properties_decode_with_their_nested_inner_fields() {
 }
 
 #[test]
+fn child_properties_require_a_positive_array_dimension() {
+    let package = package();
+    let ctx = FieldContext {
+        package: &package,
+        filter_editor_only: false,
+    };
+    for dimension in [i32::MIN, -1, 0, 1, 3] {
+        let mut data = Vec::new();
+        push_i32(&mut data, 1);
+        push_raw_name(&mut data, 6); // IntProperty
+        let dimension_offset = data.len() + 16;
+        push_field_header(&mut data, 2);
+        put_i32(&mut data, dimension_offset, dimension);
+        let result = decode_property_list(&mut Reader::new(&data), data.len() as u64, &ctx);
+        if dimension <= 0 {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("ArrayDim must be positive"),
+                "dimension {dimension}"
+            );
+        } else {
+            assert_eq!(result.unwrap()[0].array_dim, dimension);
+        }
+    }
+}
+
+#[test]
 fn an_unrecognized_property_type_is_refused_rather_than_skipped() {
     let package = package();
     let ctx = FieldContext {

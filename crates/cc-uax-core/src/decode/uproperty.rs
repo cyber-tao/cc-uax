@@ -15,18 +15,33 @@
 
 use super::DecodedExport;
 use crate::diagnostic::{Diagnostic, DiagnosticCode};
+use crate::limits::MAX_EXPANDED_NODES;
 use crate::package::Package;
 use crate::reader::Reader;
 use crate::script::ScriptStructContext;
 use crate::script::field::DecodedField;
 use crate::structured_value::json;
 use crate::version::FReleaseObjectVersion;
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use std::collections::{HashMap, HashSet};
 
-/// Nested properties (an array of maps of arrays) stay shallow; this only bounds
-/// a malformed reference cycle.
 const MAX_FIELD_DEPTH: u32 = 32;
+
+struct FieldExpansion {
+    active: HashSet<i32>,
+    remaining: usize,
+    limit_reported: bool,
+}
+
+impl Default for FieldExpansion {
+    fn default() -> Self {
+        Self {
+            active: HashSet::new(),
+            remaining: MAX_EXPANDED_NODES,
+            limit_reported: false,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct DecodedUProperty {
@@ -110,6 +125,9 @@ pub(crate) fn decode_uproperty(
     };
     // UProperty::Serialize.
     let array_dim = reader.read_i32_within(end, "UProperty ArrayDim")?;
+    if array_dim <= 0 {
+        bail!("UProperty ArrayDim must be positive: {array_dim}");
+    }
     reader.ensure_within(end, 8, "UProperty PropertyFlags")?;
     let flags = reader.read_u64()?;
     let rep_notify = reader.read_raw_name_within(end, "UProperty RepNotifyFunc")?;
@@ -176,6 +194,7 @@ pub(super) fn assemble_property_chains(
         }
     }
 
+    let mut expansion = FieldExpansion::default();
     for slot in exports.iter_mut().flatten() {
         let (export, diagnostics) = slot;
         let Some(script) = &mut export.script_struct else {
@@ -208,7 +227,9 @@ pub(super) fn assemble_property_chains(
         script.properties = chain
             .iter()
             .filter(|index| properties.contains_key(index))
-            .filter_map(|&index| build_field(index, &properties, 0, &path, diagnostics))
+            .filter_map(|&index| {
+                build_field(index, &properties, 0, &path, diagnostics, &mut expansion)
+            })
             .collect();
     }
 }
@@ -234,30 +255,140 @@ fn build_field(
     depth: u32,
     path: &str,
     diagnostics: &mut Vec<Diagnostic>,
+    expansion: &mut FieldExpansion,
 ) -> Option<DecodedField> {
-    let property = properties.get(&index)?;
+    if expansion.remaining == 0 {
+        if !expansion.limit_reported {
+            diagnostics.push(Diagnostic::warning(
+                DiagnosticCode::UpropertyExpansionLimit,
+                path,
+                format!("UProperty expansion exceeded {MAX_EXPANDED_NODES} fields"),
+            ));
+            expansion.limit_reported = true;
+        }
+        return None;
+    }
+    let property = match properties.get(&index) {
+        Some(property) if depth <= MAX_FIELD_DEPTH && !expansion.active.contains(&index) => {
+            property
+        }
+        _ => {
+            let reason = if depth > MAX_FIELD_DEPTH {
+                format!("field nesting exceeded {MAX_FIELD_DEPTH}")
+            } else if expansion.active.contains(&index) {
+                "inner property references form a cycle".to_owned()
+            } else {
+                "export did not decode as a property".to_owned()
+            };
+            diagnostics.push(
+                Diagnostic::warning(
+                    DiagnosticCode::UpropertyInnerUnresolved,
+                    path,
+                    format!("inner property export {index}: {reason}"),
+                )
+                .with_context(json!({ "export": index })),
+            );
+            return None;
+        }
+    };
+    expansion.remaining -= 1;
+    expansion.active.insert(index);
     let mut field = property.field.clone();
     for &inner in &property.inner_refs {
         if inner == 0 {
             continue;
         }
-        let resolved = (depth < MAX_FIELD_DEPTH)
-            .then(|| build_field(inner, properties, depth + 1, path, diagnostics))
-            .flatten();
-        match resolved {
-            Some(inner_field) => field.inner.push(inner_field),
-            None => diagnostics.push(
-                Diagnostic::warning(
-                    DiagnosticCode::UpropertyInnerUnresolved,
-                    path,
-                    format!(
-                        "inner property export {inner} of `{}` did not decode as a property",
-                        field.name
-                    ),
-                )
-                .with_context(json!({ "export": index, "inner": inner })),
-            ),
+        if let Some(inner_field) =
+            build_field(inner, properties, depth + 1, path, diagnostics, expansion)
+        {
+            field.inner.push(inner_field);
         }
     }
+    expansion.active.remove(&index);
     Some(field)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn declaration(index: i32, inner_refs: Vec<i32>) -> DecodedUProperty {
+        DecodedUProperty {
+            field: DecodedField {
+                name: format!("Field{index}"),
+                type_name: "MapProperty".to_owned(),
+                array_dim: 1,
+                flags: 0,
+                rep_notify_func: None,
+                type_object: None,
+                inner: Vec::new(),
+            },
+            next_index: 0,
+            inner_refs,
+        }
+    }
+
+    fn field_count(field: &DecodedField) -> usize {
+        1 + field.inner.iter().map(field_count).sum::<usize>()
+    }
+
+    #[test]
+    fn cyclic_inner_fields_stop_at_the_cycle() {
+        let properties = HashMap::from([
+            (1, declaration(1, vec![2, 2])),
+            (2, declaration(2, vec![1, 1])),
+        ]);
+        let mut diagnostics = Vec::new();
+        let field = build_field(
+            1,
+            &properties,
+            0,
+            "/test",
+            &mut diagnostics,
+            &mut FieldExpansion::default(),
+        )
+        .unwrap();
+        assert_eq!(field_count(&field), 3);
+        assert_eq!(diagnostics.len(), 4);
+        assert!(diagnostics.iter().all(|d| d.message.contains("cycle")));
+    }
+
+    #[test]
+    fn shared_inner_fields_cannot_expand_past_the_package_budget() {
+        let properties = (1..=18)
+            .map(|index| {
+                let inner = if index == 18 {
+                    Vec::new()
+                } else {
+                    vec![index + 1, index + 1]
+                };
+                (index, declaration(index, inner))
+            })
+            .collect();
+        let mut expansion = FieldExpansion::default();
+        let mut diagnostics = Vec::new();
+        let field = build_field(
+            1,
+            &properties,
+            0,
+            "/first",
+            &mut diagnostics,
+            &mut expansion,
+        )
+        .unwrap();
+        assert_eq!(field_count(&field), MAX_EXPANDED_NODES);
+        assert!(
+            build_field(
+                1,
+                &properties,
+                0,
+                "/second",
+                &mut diagnostics,
+                &mut expansion
+            )
+            .is_none()
+        );
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].code, DiagnosticCode::UpropertyExpansionLimit);
+    }
 }

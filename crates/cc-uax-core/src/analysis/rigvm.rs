@@ -4,12 +4,45 @@ use crate::graph_models::{
     RigVmGraph, RigVmInjection, RigVmLinearColor, RigVmLink, RigVmNode, RigVmPin,
     RigVmPinDirection, RigVmVector2,
 };
+use crate::limits::MAX_EXPANDED_NODES;
 use crate::model::{AnalysisDiagnostic, DiagnosticSeverity};
 use crate::property::{PropertyEntry, PropertyParseStatus};
 use crate::structured_value::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 const MAX_PIN_DEPTH: usize = 128;
+
+struct RigVmExpansion {
+    remaining: usize,
+    limit_reported: bool,
+}
+
+impl Default for RigVmExpansion {
+    fn default() -> Self {
+        Self {
+            remaining: MAX_EXPANDED_NODES,
+            limit_reported: false,
+        }
+    }
+}
+
+impl RigVmExpansion {
+    fn claim(&mut self, path: &str, result: &mut RigVmAdapterResult) -> bool {
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            return true;
+        }
+        if !self.limit_reported {
+            result.diagnostics.push(warning(
+                "rigvm_expansion_limit",
+                path,
+                format!("RigVM expansion exceeded {MAX_EXPANDED_NODES} nodes, pins and injections"),
+            ));
+            self.limit_reported = true;
+        }
+        false
+    }
+}
 
 #[derive(Default)]
 pub(super) struct RigVmAdapterResult {
@@ -32,6 +65,11 @@ impl RigVmAdapterResult {
             && self.pins_decoded == self.pins_total
             && self.links_decoded == self.links_total
             && self.diagnostics.is_empty()
+            && self.graphs.iter().all(|graph| {
+                graph.unresolved_node_references == 0
+                    && graph.unresolved_pin_references == 0
+                    && graph.unresolved_link_references == 0
+            })
     }
 }
 
@@ -42,6 +80,7 @@ pub(super) fn build_rigvm_graphs(report: &DecodeReport<'_>) -> RigVmAdapterResul
         .map(|export| (export.identity.index, export))
         .collect::<HashMap<_, _>>();
     let mut result = RigVmAdapterResult::default();
+    let mut expansion = RigVmExpansion::default();
 
     for graph_export in report
         .exports
@@ -72,7 +111,7 @@ pub(super) fn build_rigvm_graphs(report: &DecodeReport<'_>) -> RigVmAdapterResul
         let graph_index = graph_export.identity.index;
         let graph_path = format!("/rigvm_graphs/{graph_index}");
 
-        let mut nodes = Vec::with_capacity(node_indices.len());
+        let mut nodes = Vec::with_capacity(node_indices.len().min(expansion.remaining));
         for node_index in node_indices {
             result.nodes_total += 1;
             let Some(node_export) = export_by_index.get(&node_index).copied() else {
@@ -84,6 +123,10 @@ pub(super) fn build_rigvm_graphs(report: &DecodeReport<'_>) -> RigVmAdapterResul
                 ));
                 continue;
             };
+            if !expansion.claim(&graph_path, &mut result) {
+                unresolved_node_references += 1;
+                continue;
+            }
             if properties_are_complete(node_export) {
                 result.nodes_decoded += 1;
             } else {
@@ -108,6 +151,8 @@ pub(super) fn build_rigvm_graphs(report: &DecodeReport<'_>) -> RigVmAdapterResul
                 &mut active_nodes,
                 &mut unresolved_pin_references,
                 &mut result,
+                &mut expansion,
+                0,
             ));
         }
 
@@ -144,6 +189,15 @@ pub(super) fn build_rigvm_graphs(report: &DecodeReport<'_>) -> RigVmAdapterResul
             });
         }
 
+        if unresolved_node_references + unresolved_pin_references + unresolved_link_references > 0 {
+            result.diagnostics.push(warning(
+                "rigvm_references_unresolved",
+                &graph_path,
+                format!(
+                    "RigVM graph has {unresolved_node_references} unresolved node, {unresolved_pin_references} pin and {unresolved_link_references} link references"
+                ),
+            ));
+        }
         result.graphs.push(RigVmGraph {
             index: graph_index,
             name: graph_export.identity.name.clone(),
@@ -170,6 +224,8 @@ fn node_from_export(
     active_nodes: &mut HashSet<i32>,
     unresolved_pin_references: &mut usize,
     result: &mut RigVmAdapterResult,
+    expansion: &mut RigVmExpansion,
+    depth: usize,
 ) -> RigVmNode {
     let pin_indices = property_object_indices(export, "Pins", unresolved_pin_references);
     let orphaned_pin_indices =
@@ -187,7 +243,8 @@ fn node_from_export(
                 active_nodes,
                 unresolved_pin_references,
                 result,
-                0,
+                expansion,
+                depth,
             )
         })
         .collect();
@@ -204,7 +261,8 @@ fn node_from_export(
                 active_nodes,
                 unresolved_pin_references,
                 result,
-                0,
+                expansion,
+                depth,
             )
         })
         .collect();
@@ -234,6 +292,7 @@ fn pin_from_index(
     active_nodes: &mut HashSet<i32>,
     unresolved_pin_references: &mut usize,
     result: &mut RigVmAdapterResult,
+    expansion: &mut RigVmExpansion,
     depth: usize,
 ) -> Option<RigVmPin> {
     result.pins_total += 1;
@@ -246,6 +305,11 @@ fn pin_from_index(
                 "RigVM pin hierarchy reached a cycle or exceeded depth {MAX_PIN_DEPTH} at export {pin_index}"
             ),
         ));
+        return None;
+    }
+    if !expansion.claim(graph_path, result) {
+        active_pins.remove(&pin_index);
+        *unresolved_pin_references += 1;
         return None;
     }
     let Some(export) = export_by_index.get(&pin_index).copied() else {
@@ -285,6 +349,7 @@ fn pin_from_index(
                 active_nodes,
                 unresolved_pin_references,
                 result,
+                expansion,
                 depth + 1,
             )
         })
@@ -304,6 +369,8 @@ fn pin_from_index(
                 active_nodes,
                 unresolved_pin_references,
                 result,
+                expansion,
+                depth,
             )
         })
         .collect();
@@ -343,7 +410,13 @@ fn injection_from_index(
     active_nodes: &mut HashSet<i32>,
     unresolved_references: &mut usize,
     result: &mut RigVmAdapterResult,
+    expansion: &mut RigVmExpansion,
+    depth: usize,
 ) -> Option<RigVmInjection> {
+    if !expansion.claim(graph_path, result) {
+        *unresolved_references += 1;
+        return None;
+    }
     let Some(injection_export) = export_by_index.get(&injection_index).copied() else {
         *unresolved_references += 1;
         result.diagnostics.push(warning(
@@ -385,6 +458,11 @@ fn injection_from_index(
             ));
             return None;
         };
+        if !expansion.claim(graph_path, result) {
+            active_nodes.remove(&node_index);
+            *unresolved_references += 1;
+            return None;
+        }
         if properties_are_complete(node_export) {
             result.nodes_decoded += 1;
         } else {
@@ -407,6 +485,8 @@ fn injection_from_index(
             active_nodes,
             unresolved_references,
             result,
+            expansion,
+            depth + 1,
         );
         active_nodes.remove(&node_index);
         Some(Box::new(node))
@@ -510,6 +590,7 @@ fn property_object_indices(
             return Vec::new();
         }
     };
+    let mut seen = HashSet::new();
     values
         .into_iter()
         .filter_map(|value| {
@@ -519,7 +600,7 @@ fn property_object_indices(
                 .and_then(Value::as_i64)
                 .and_then(|index| i32::try_from(index).ok());
             match index {
-                Some(index) if index > 0 => Some(index),
+                Some(index) if index > 0 && seen.insert(index) => Some(index),
                 _ => {
                     *invalid_references += 1;
                     None

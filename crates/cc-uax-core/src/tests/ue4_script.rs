@@ -186,6 +186,32 @@ fn the_logic_view_lists_the_uproperty_exports_of_a_class() {
 }
 
 #[test]
+fn uproperty_declarations_require_a_positive_array_dimension() {
+    let original = package_bytes();
+    let package = crate::Package::parse(&original).unwrap();
+    let dimension_offset = package.exports[3].serial_offset as usize + 16;
+    for dimension in [i32::MIN, -1, 0, 1, 3] {
+        let mut bytes = original.clone();
+        put_i32(&mut bytes, dimension_offset, dimension);
+        let analysis = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+        if dimension <= 0 {
+            assert_eq!(analysis.status, crate::AnalysisStatus::Partial);
+            assert!(
+                analysis.diagnostics.iter().any(|diagnostic| {
+                    diagnostic.code == "uproperty_undecoded"
+                        && diagnostic.message.contains("ArrayDim must be positive")
+                }),
+                "{:#?}",
+                analysis.diagnostics
+            );
+        } else {
+            let class = analysis.exports[0].script.as_ref().unwrap();
+            assert_eq!(class.properties[1].array_dim, dimension);
+        }
+    }
+}
+
+#[test]
 fn a_function_below_the_script_offset_decodes_the_same_bytecode_in_logic_and_full() {
     use crate::version::{FCoreObjectVersion, FFrameworkObjectVersion};
     let mut builder = PackageBuilder::new(1004, (5, 0));

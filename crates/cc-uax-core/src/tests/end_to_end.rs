@@ -170,6 +170,163 @@ fn push_name_property(data: &mut Vec<u8>, name: i32, type_name: i32, value: i32)
     push_raw_name(data, value);
 }
 
+fn push_rigvm_model_export(
+    builder: &mut PackageBuilder,
+    class: &str,
+    outer_index: i32,
+    arrays: &[(&str, Vec<i32>)],
+    object: Option<(&str, i32)>,
+) {
+    let class_index = builder.script_class("/Script/RigVMDeveloper", class);
+    let object_name = builder.name(&format!("Object{}", builder.exports.len() + 1));
+    let array_type = builder.name("ArrayProperty") as i32;
+    let object_type = builder.name("ObjectProperty") as i32;
+    let none = builder.name("None") as i32;
+    let mut payload = vec![0];
+    for (name, targets) in arrays {
+        let property_name = builder.name(name) as i32;
+        push_object_array_property(
+            &mut payload,
+            property_name,
+            array_type,
+            object_type,
+            targets,
+        );
+    }
+    if let Some((name, target)) = object {
+        let property_name = builder.name(name) as i32;
+        push_object_property(&mut payload, property_name, object_type, target);
+    }
+    push_raw_name(&mut payload, none);
+    let end = payload.len() as u64;
+    push_i32(&mut payload, 0);
+    builder.exports.push(ExportSpec {
+        class_index,
+        outer_index,
+        object_name,
+        payload,
+        script_range: Some((0, end)),
+    });
+}
+
+fn rigvm_pin_dag(levels: i32, repeated_child: bool, second_graph: bool) -> Vec<u8> {
+    let mut builder = PackageBuilder::new(1018, (5, 7));
+    push_rigvm_model_export(&mut builder, "RigVMGraph", 0, &[("Nodes", vec![2])], None);
+    push_rigvm_model_export(&mut builder, "RigVMNode", 1, &[("Pins", vec![3])], None);
+    let width = if repeated_child { 1 } else { 2 };
+    for level in 0..levels {
+        for _ in 0..width {
+            let children = if level + 1 < levels {
+                let first = 3 + (level + 1) * width;
+                vec![first, if repeated_child { first } else { first + 1 }]
+            } else {
+                Vec::new()
+            };
+            push_rigvm_model_export(&mut builder, "RigVMPin", 2, &[("SubPins", children)], None);
+        }
+    }
+    if second_graph {
+        push_rigvm_model_export(&mut builder, "RigVMGraph", 0, &[("Nodes", vec![2])], None);
+    }
+    builder.build()
+}
+
+#[test]
+fn rigvm_repeated_pin_references_are_reported_without_rebuilding_subtrees() {
+    let bytes = rigvm_pin_dag(12, true, false);
+    for view in [AssetView::Logic, AssetView::Full] {
+        let analysis = PackageView::parse(&bytes).unwrap().analyze(view);
+        assert_eq!(analysis.coverage.rigvm_pins_decoded, 12);
+        assert_eq!(analysis.rigvm_graphs[0].unresolved_pin_references, 11);
+        assert_eq!(analysis.status, AnalysisStatus::Partial);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "rigvm_references_unresolved")
+        );
+    }
+}
+
+#[test]
+fn rigvm_shared_pin_subtrees_use_one_budget_across_graphs() {
+    let bytes = rigvm_pin_dag(18, false, true);
+    let analysis = PackageView::parse(&bytes).unwrap().analyze_for_index();
+    assert_eq!(
+        analysis.coverage.rigvm_nodes_decoded + analysis.coverage.rigvm_pins_decoded,
+        crate::limits::MAX_EXPANDED_NODES,
+    );
+    assert!(analysis.rigvm_graphs[1].nodes.is_empty());
+    assert_eq!(analysis.status, AnalysisStatus::Partial);
+    assert_eq!(
+        analysis
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "rigvm_expansion_limit")
+            .count(),
+        1
+    );
+    assert_eq!(analysis.coverage.unclassified_bytes, 0);
+}
+
+fn rigvm_injection_chain(count: i32) -> Vec<u8> {
+    let mut builder = PackageBuilder::new(1018, (5, 7));
+    push_rigvm_model_export(&mut builder, "RigVMGraph", 0, &[("Nodes", vec![2])], None);
+    for index in 0..count {
+        let node = 2 + index * 3;
+        let pin = node + 1;
+        let injection = node + 2;
+        push_rigvm_model_export(&mut builder, "RigVMNode", 1, &[("Pins", vec![pin])], None);
+        let injections = if index + 1 == count {
+            Vec::new()
+        } else {
+            vec![injection]
+        };
+        push_rigvm_model_export(
+            &mut builder,
+            "RigVMPin",
+            node,
+            &[("InjectionInfos", injections)],
+            None,
+        );
+        push_rigvm_model_export(
+            &mut builder,
+            "RigVMInjectionInfo",
+            pin,
+            &[],
+            Some(("Node", if index + 1 == count { 0 } else { node + 3 })),
+        );
+    }
+    builder.build()
+}
+
+#[test]
+fn rigvm_injections_share_the_pin_hierarchy_depth_limit() {
+    let normal = rigvm_injection_chain(3);
+    let analysis = PackageView::parse(&normal)
+        .unwrap()
+        .analyze(AssetView::Logic);
+    assert_eq!(
+        analysis.status,
+        AnalysisStatus::Complete,
+        "{:#?}",
+        analysis.diagnostics
+    );
+    assert_eq!(analysis.coverage.rigvm_nodes_decoded, 3);
+    assert_eq!(analysis.coverage.rigvm_pins_decoded, 3);
+
+    let deep = rigvm_injection_chain(140);
+    let analysis = PackageView::parse(&deep).unwrap().analyze(AssetView::Logic);
+    assert_eq!(analysis.status, AnalysisStatus::Partial);
+    assert_eq!(analysis.coverage.rigvm_pins_decoded, 128);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "rigvm_pin_hierarchy_cycle")
+    );
+}
+
 /// The StateTree adapter is otherwise tested from hand-built `AssetExport`s.
 /// Here the tree, its editor data and one state are real exports with real
 /// tagged blocks, so object references resolve through the export table and the

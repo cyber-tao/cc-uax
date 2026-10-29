@@ -110,6 +110,9 @@ fn decode_field(
 
     // FProperty::Serialize.
     let array_dim = reader.read_i32_within(end, "field ArrayDim")?;
+    if array_dim <= 0 {
+        bail!("field ArrayDim must be positive: {array_dim}");
+    }
     reader.read_i32_within(end, "field ElementSize")?;
     reader.ensure_within(end, 8, "field PropertyFlags")?;
     let flags = reader.read_u64()?;

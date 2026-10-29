@@ -83,6 +83,7 @@ diagnostic_codes! {
     SoftObjectPathTableError => "soft_object_path_table_error",
     SoftPackageReferenceTableError => "soft_package_reference_table_error",
     UpropertyInnerUnresolved => "uproperty_inner_unresolved",
+    UpropertyExpansionLimit => "uproperty_expansion_limit",
     UpropertyUndecoded => "uproperty_undecoded",
     UserDefinedPinsParseFailed => "user_defined_pins_parse_failed",
     UserDefinedPinsRegionOverrun => "user_defined_pins_region_overrun",
