@@ -15,6 +15,22 @@ fn watch(path: &Path) {
     }
 }
 
+fn git_path(name: &str) -> Option<PathBuf> {
+    git(&["rev-parse", "--git-path", name]).map(PathBuf::from)
+}
+
+fn watch_reference(path: &Path) {
+    let mut existing = path;
+    while !existing.exists() {
+        let Some(parent) = existing.parent() else {
+            return;
+        };
+        existing = parent;
+    }
+    // Packed branches have no loose file yet; its creation must invalidate Cargo's cache.
+    watch(existing);
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let revision = git(&["rev-parse", "--short=12", "HEAD"])
@@ -22,16 +38,18 @@ fn main() {
         .unwrap_or_else(|| "unknown".to_owned());
     println!("cargo:rustc-env=CC_UAX_GIT_REVISION={revision}");
 
-    let Some(git_dir) = git(&["rev-parse", "--git-dir"]).map(PathBuf::from) else {
+    let Some(head) = git_path("HEAD") else {
         return;
     };
-    let head = git_dir.join("HEAD");
     watch(&head);
-    watch(&git_dir.join("packed-refs"));
+    if let Some(packed_refs) = git_path("packed-refs") {
+        watch(&packed_refs);
+    }
     if let Some(reference) = std::fs::read_to_string(&head).ok().and_then(|text| {
         text.strip_prefix("ref: ")
             .map(|name| name.trim().to_owned())
-    }) {
-        watch(&git_dir.join(reference));
+    }) && let Some(reference_path) = git_path(&reference)
+    {
+        watch_reference(&reference_path);
     }
 }
