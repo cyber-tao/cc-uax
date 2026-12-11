@@ -5,8 +5,9 @@ Reads the UE git repository through `git show` / `git grep` against release refs
 only: it never checks out, fetches or writes anything in that repository. Every
 construct it cannot parse exactly is an error; it never guesses a value.
 
-Extracts, from origin/4.0 .. origin/5.8:
-  * EUnrealEngineObjectUE4Version and EUnrealEngineObjectUE5Version (ObjectVersion.h);
+Extracts, from origin/4.0 .. origin/5.9:
+  * the UE4 and UE5 object version enums in ObjectVersion.h, renamed to
+    EUnrealEngineObjectLegacyVersion and EUnrealEngineObjectCurrentVersion in 5.9;
     the UE5 enum does not exist before 5.0 and is -1 in `LATEST_BY_RELEASE` there
   * the tracked custom versions (enum values plus GUID)
   * EExprToken (Script.h)
@@ -79,6 +80,7 @@ class FileVersionEnum:
     module: str
     enum_name: str
     latest_name: str
+    alternate_enum_name: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -103,10 +105,16 @@ class Config:
 
 DEFAULT_CONFIG = Config(
     releases=tuple((4, minor) for minor in range(0, 28))
-    + tuple((5, minor) for minor in range(0, 9)),
+    + tuple((5, minor) for minor in range(0, 10)),
     file_versions=(
-        FileVersionEnum("ue4", "EUnrealEngineObjectUE4Version", "VER_UE4_AUTOMATIC_VERSION"),
-        FileVersionEnum("ue5", "EUnrealEngineObjectUE5Version", "AUTOMATIC_VERSION"),
+        FileVersionEnum(
+            "ue4", "EUnrealEngineObjectUE4Version", "VER_UE4_AUTOMATIC_VERSION",
+            "EUnrealEngineObjectLegacyVersion",
+        ),
+        FileVersionEnum(
+            "ue5", "EUnrealEngineObjectUE5Version", "AUTOMATIC_VERSION",
+            "EUnrealEngineObjectCurrentVersion",
+        ),
     ),
     custom_versions=(
         "FReleaseObjectVersion",
@@ -548,10 +556,15 @@ def extract_enum(tree, path: str, enum_name: str) -> ParsedEnum:
 def extract_file_version_enums(tree, config: Config) -> Dict[str, Optional[ParsedEnum]]:
     result: Dict[str, Optional[ParsedEnum]] = {}
     for spec in config.file_versions:
-        try:
-            result[spec.module] = extract_enum(tree, config.object_version_header, spec.enum_name)
-        except EnumNotFound:
-            result[spec.module] = None
+        result[spec.module] = None
+        for name in (spec.enum_name, spec.alternate_enum_name):
+            if name is None:
+                continue
+            try:
+                result[spec.module] = extract_enum(tree, config.object_version_header, name)
+                break
+            except EnumNotFound:
+                continue
     return result
 
 

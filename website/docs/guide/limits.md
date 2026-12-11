@@ -5,15 +5,15 @@ description: What cc-uax targets, what it rejects, and current named gaps.
 
 # Scope and limits
 
-Serialization decisions are checked against UE4.0–5.8 source. `FileVersionUE4` 214–522 (UE4-format packages) and `FileVersionUE5` 1000–1018 (UE5-format packages) are the accepted windows. Both ends are enforced in `PackageFileSummary::parse` as out of scope, not inferred later.
+Serialization decisions are checked against UE4.0–5.9 source. `FileVersionUE4` 214–522 (UE4-format packages) and `FileVersionUE5` 1000–1018 (UE5-format packages) are the accepted windows. Both ends are enforced in `PackageFileSummary::parse` as out of scope, not inferred later.
 
 ## In scope
 
-Versioned, uncooked UE4.0–5.8 editor packages: UE4-format packages (`FileVersionUE5` = 0) with `FileVersionUE4` 214–522, and UE5-format packages with `FileVersionUE5` 1000–1018. A package may be `status=complete` when its evidence is complete.
+Versioned, uncooked UE4.0–5.9 editor packages: UE4-format packages (`FileVersionUE5` = 0) with `FileVersionUE4` 214–522, and UE5-format packages with `FileVersionUE5` 1000–1018. A package may be `status=complete` when its evidence is complete.
 
 Real projects have exercised `FileVersionUE4` 397, 451, 482, 490, 504, 514, 517, 518, 521 and 522, and `FileVersionUE5` 1002–1004, 1006–1009 and 1012–1018. The other versions have not been seen in a real asset yet: they decode per version gates checked against source, but no real package has confirmed them.
 
-A file version does not name a release: 5.7 and 5.8 both write `1018`, and 5.2 and 5.3 both write `1009`. A project report therefore also counts the packages each engine release saved (`analysis.engine_releases`). Across the reference projects every release from 5.0 to 5.8, and most 4.x releases, saved real packages, but 5.2 (18 packages), 5.4 (1) and 5.8 (22) only thinly, so evidence for those releases is less exercised.
+A file version does not name a release: 5.7–5.9 all write `1018`, and 5.2 and 5.3 both write `1009`. A project report therefore also counts the packages each engine release saved (`analysis.engine_releases`). Across the reference projects every release from 5.0 to 5.8, and most 4.x releases, saved real packages, but 5.2 (18 packages), 5.4 (1) and 5.8 (22) only thinly, so evidence for those releases is less exercised. A separate UE5.9 acceptance project covered eight packages saved by 5.9; none carried a packed offset, which is covered by a source-derived test fixture.
 
 ## Out of scope
 
@@ -46,7 +46,7 @@ Compiled Blueprint script is no longer on that list: `UStruct`, `UFunction` and 
 
 When evidence is incomplete, consumers must retain `partial`, `unsupported`, diagnostics, and capability limitations in their conclusions.
 
-The same `FileVersionUE5` (or `FileVersionUE4` between two releases) does not guarantee the same layout: UE5.7 and UE5.8 share `1018` yet diverge. Custom versions and, where needed, the engine version gate those formats.
+The same `FileVersionUE5` (or `FileVersionUE4` between two releases) does not guarantee the same layout: UE5.7–5.9 share `1018` despite layout differences. UE5.9 freezes that version and can store an optional table offset in `LegacyFileVersion`. cc-uax normalizes that field and continues to use the summary's table offsets. Custom versions and, where needed, the engine version select other layout variants.
 
 ## Resource boundaries
 
@@ -60,7 +60,7 @@ These limits bound specific expansion paths. They are not a global memory cap, a
 
 ## Validation
 
-Serialization decisions are checked against UE4.0–5.8 source and exercised against external, real editor assets. Real-corpus acceptance gates are defined by a harness that is maintained separately from the workspace crates and is not committed as a workspace member; it is separate from ordinary workspace tests. External assets and machine-specific paths stay local; the repository does not commit them.
+Serialization decisions are checked against UE4.0–5.9 source and exercised against external, real editor assets. Real-corpus acceptance gates are defined by a harness that is maintained separately from the workspace crates and is not committed as a workspace member; it is separate from ordinary workspace tests. External assets and machine-specific paths stay local; the repository does not commit them.
 
 ## License
 

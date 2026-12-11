@@ -42,6 +42,7 @@ fn generated_release_table_matches_the_documented_file_versions() {
         ((5, 6), 1017),
         ((5, 7), 1018),
         ((5, 8), 1018),
+        ((5, 9), 1018),
     ];
     let generated: Vec<_> = RELEASES
         .iter()
@@ -92,6 +93,7 @@ fn generated_release_table_matches_the_documented_ue4_file_versions() {
         ((5, 6), 522),
         ((5, 7), 522),
         ((5, 8), 522),
+        ((5, 9), 522),
     ];
     let generated: Vec<_> = RELEASES
         .iter()

@@ -17,6 +17,8 @@ mod scanner;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 32: UE5.9's packed legacy version can be parsed instead of indexed as unsupported.
+///
 /// 31: bounded core expansion and native container fixes change cached evidence;
 /// table validation and field dimension checks invalidate previously accepted input.
 ///
@@ -108,7 +110,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 31;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 32;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,

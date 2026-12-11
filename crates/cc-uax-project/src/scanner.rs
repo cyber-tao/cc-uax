@@ -1334,7 +1334,7 @@ struct ParsedAsset {
 /// Used only when a cache row records an unsupported package without its
 /// original explanation, which a hand-edited or truncated database could produce.
 fn unsupported_package_fallback_reason() -> String {
-    "package is outside the supported UE4.0–5.8 editor package range".to_string()
+    "package is outside the supported UE4.0–5.9 editor package range".to_string()
 }
 
 /// What reading one package cost and produced.

@@ -46,7 +46,7 @@ export default defineConfig({
       {
         property: 'og:description',
         content:
-          'Structured analysis of versioned UE4.0–5.8 editor packages — without loading Unreal Editor.',
+          'Structured analysis of versioned UE4.0–5.9 editor packages — without loading Unreal Editor.',
       },
     ],
     ['meta', { property: 'og:url', content: site }],
@@ -106,7 +106,7 @@ export default defineConfig({
         docFooter: { prev: 'Previous', next: 'Next' },
         footer: {
           message: 'Released under the MIT License.',
-          copyright: 'UE4.0–5.8 editor packages · evidence, not guesses',
+          copyright: 'UE4.0–5.9 editor packages · evidence, not guesses',
         },
       },
     },
@@ -138,7 +138,7 @@ export default defineConfig({
         langMenuLabel: '切换语言',
         footer: {
           message: '以 MIT 许可证发布。',
-          copyright: 'UE4.0–5.8 编辑器包 · 证据，而不是猜测',
+          copyright: 'UE4.0–5.9 编辑器包 · 证据，而不是猜测',
         },
       },
     },

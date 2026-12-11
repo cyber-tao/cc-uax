@@ -460,10 +460,28 @@ class FileVersionExtractionTests(unittest.TestCase):
                 "EV", [e["ue5"] for e in extracted], self.config.releases, "AUTOMATIC_VERSION"
             )
 
+    def test_renamed_object_version_enums_with_legacy_aliases(self):
+        header = """
+            enum EUnrealEngineObjectLegacyVersion { VER_UE4_AUTOMATIC_VERSION = 522 };
+            using EUnrealEngineObjectUE4Version = EUnrealEngineObjectLegacyVersion;
+            enum class EUnrealEngineObjectCurrentVersion : uint32 { AUTOMATIC_VERSION = 1018 };
+            using EUnrealEngineObjectUE5Version = EUnrealEngineObjectCurrentVersion;
+        """
+        config = g.DEFAULT_CONFIG
+        tree = FakeTree({config.object_version_header: header}, "origin/5.9")
+        versions = g.extract_file_version_enums(tree, config)
+        for spec, expected in zip(config.file_versions, (522, 1018)):
+            self.assertEqual(versions[spec.module].value_of(spec.latest_name), expected)
+
     def test_malformed_enum_still_raises(self):
-        tree = self.tree("enum class EV : uint32 { A = 1 << 2 };", "origin/4.27")
+        config = g.DEFAULT_CONFIG
+        header = """
+            enum EUnrealEngineObjectUE4Version { A = 1 << 2 };
+            enum EUnrealEngineObjectLegacyVersion { VER_UE4_AUTOMATIC_VERSION = 522 };
+        """
+        tree = FakeTree({config.object_version_header: header}, "origin/5.9")
         with self.assertRaisesRegex(g.ExtractError, "unsupported enumerator expression"):
-            g.extract_file_version_enums(tree, self.config)
+            g.extract_file_version_enums(tree, config)
 
     def test_missing_header_still_raises(self):
         with self.assertRaisesRegex(g.ExtractError, "not found"):

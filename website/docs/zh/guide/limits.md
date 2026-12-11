@@ -5,15 +5,15 @@ description: cc-uax 的支持范围、拒绝策略和当前具名缺口。
 
 # 范围与限制
 
-序列化判断对照 UE4.0–5.8 源码核对。接受窗口是 `FileVersionUE4` 214–522（UE4 格式的包）和 `FileVersionUE5` 1000–1018（UE5 格式的包）。两端都在 `PackageFileSummary::parse` 里按超出范围拒绝，而不是事后推断。
+序列化判断对照 UE4.0–5.9 源码核对。接受窗口是 `FileVersionUE4` 214–522（UE4 格式的包）和 `FileVersionUE5` 1000–1018（UE5 格式的包）。两端都在 `PackageFileSummary::parse` 里按超出范围拒绝，而不是事后推断。
 
 ## 支持范围内
 
-有版本信息、未 Cook 的 UE4.0–5.8 编辑器包：UE4 格式的包（`FileVersionUE5` = 0）的 `FileVersionUE4` 为 214–522，UE5 格式的包的 `FileVersionUE5` 为 1000–1018。证据完整时可以为 `status=complete`。
+有版本信息、未 Cook 的 UE4.0–5.9 编辑器包：UE4 格式的包（`FileVersionUE5` = 0）的 `FileVersionUE4` 为 214–522，UE5 格式的包的 `FileVersionUE5` 为 1000–1018。证据完整时可以为 `status=complete`。
 
 真实项目已经覆盖过 `FileVersionUE4` 397、451、482、490、504、514、517、518、521 和 522，以及 `FileVersionUE5` 1002–1004、1006–1009 和 1012–1018。其余版本尚未在真实资产中见到：它们按对照源码核对过的版本门控解码，但还没有真实包加以确认。
 
-文件版本不等于发行版：5.7 和 5.8 都写 `1018`，5.2 和 5.3 都写 `1009`。因此项目报告还会按保存包的引擎发行版统计包数（`analysis.engine_releases`）。在参考项目中，5.0 到 5.8 的每个发行版以及大部分 4.x 发行版都保存过真实的包，但 5.2（18 个包）、5.4（1 个）和 5.8（22 个）覆盖很少，这几个发行版上的证据验证得较少。
+文件版本不等于发行版：5.7–5.9 都写 `1018`，5.2 和 5.3 都写 `1009`。因此项目报告还会按保存包的引擎发行版统计包数（`analysis.engine_releases`）。在参考项目中，5.0 到 5.8 的每个发行版以及大部分 4.x 发行版都保存过真实的包，但 5.2（18 个包）、5.4（1 个）和 5.8（22 个）覆盖很少，这几个发行版上的证据验证得较少。另有一份 UE5.9 项目覆盖了 8 个由 5.9 保存的包，但都未携带打包偏移；该布局由按 UE 源码构造的测试样本覆盖。
 
 ## 超出范围
 
@@ -46,7 +46,7 @@ UE4 格式的包（`FileVersionUE5` = 0，`FileVersionUE4` 为 214–522）不�
 
 证据不完整时，下游结论必须保留 `partial`、`unsupported`、diagnostics 和 capability 限制。
 
-同一个 `FileVersionUE5`（或两个发行版之间的 `FileVersionUE4`）不保证同一种布局：UE5.7 和 UE5.8 共享 `1018` 但仍有分叉。这些格式由 custom version、必要时再加上引擎版本来门控。
+同一个 `FileVersionUE5`（或两个发行版之间的 `FileVersionUE4`）不保证同一种布局：UE5.7–5.9 共享 `1018`，但布局仍有区别。UE5.9 冻结了这个版本号，并可能把可选表的偏移编码进 `LegacyFileVersion`。cc-uax 还原该字段后，仍使用包头声明的表偏移。其他布局差异由 custom version 和必要时的引擎版本来区分。
 
 ## 资源边界
 
@@ -60,7 +60,7 @@ UE4 格式的包（`FileVersionUE5` = 0，`FileVersionUE4` 为 214–522）不�
 
 ## 验证
 
-序列化判断对照 UE4.0–5.8 源码核对，并用外部真实编辑器资产验证。真实语料的验收门禁由独立于 workspace crate 维护的 harness 定义，它不作为 workspace 成员提交，也独立于普通 workspace 测试。外部资产和机器相关路径保留在本地，仓库不提交它们。
+序列化判断对照 UE4.0–5.9 源码核对，并用外部真实编辑器资产验证。真实语料的验收门禁由独立于 workspace crate 维护的 harness 定义，它不作为 workspace 成员提交，也独立于普通 workspace 测试。外部资产和机器相关路径保留在本地，仓库不提交它们。
 
 ## 许可
 

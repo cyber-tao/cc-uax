@@ -194,8 +194,8 @@ pub struct AssetAnalysisSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_version_ue4: Option<i32>,
     /// The engine release that saved an analysed package. The file versions
-    /// cannot say: 5.7 and 5.8 both write `FileVersionUE5` 1018 yet diverge in
-    /// layout, and 5.2 and 5.3 both write 1009. Absent for a package never
+    /// cannot say: 5.7–5.9 all write `FileVersionUE5` 1018 despite differences
+    /// in layout, and 5.2 and 5.3 both write 1009. Absent for a package never
     /// analysed and for a source build, which writes no release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_release: Option<EngineRelease>,
@@ -634,8 +634,8 @@ pub struct ProjectAnalysisSummary {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ue4_file_versions: BTreeMap<i32, usize>,
     /// How many analysed packages were saved by each engine release. The file
-    /// versions alone cannot tell 5.7 from 5.8 (both 1018) or 5.2 from 5.3 (both
-    /// 1009), which decide how a package is laid out.
+    /// versions alone cannot distinguish the 5.7–5.9 releases (all 1018) or 5.2
+    /// and 5.3 (both 1009).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub engine_releases: BTreeMap<EngineRelease, usize>,
     /// Analysed packages that name no release (a source build writes 0.0.0), so

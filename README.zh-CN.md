@@ -6,7 +6,7 @@
 
 [![Rust](https://img.shields.io/badge/Rust-2024%20edition-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/cyber-tao/cc-uax/ci.yml?branch=master&label=CI)](https://github.com/cyber-tao/cc-uax/actions/workflows/ci.yml)
-[![UE](https://img.shields.io/badge/UE-4.0–5.8-0E1128?logo=unrealengine&logoColor=white)](https://www.unrealengine.com/)
+[![UE](https://img.shields.io/badge/UE-4.0–5.9-0E1128?logo=unrealengine&logoColor=white)](https://www.unrealengine.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
 [网站](https://cyber-tao.github.io/cc-uax/zh/) · [English](README.md) · **简体中文**
@@ -146,7 +146,7 @@ Skill 要求 Agent 先收集项目证据，再描述玩法或资产使用情况�
 
 ## 支持范围与证据
 
-cc-uax 支持**有版本信息、未 Cook 的 UE4.0–5.8 编辑器包**。Cooked 或无版本包、UE3 及更早版本、未知的更新文件版本、大端包以及包级压缩均不在支持范围内。精确的版本门槛与已验证发行版见[范围与限制](website/docs/zh/guide/limits.md)。
+cc-uax 支持**有版本信息、未 Cook 的 UE4.0–5.9 编辑器包**。Cooked 或无版本包、UE3 及更早版本、未知的更新文件版本、大端包以及包级压缩均不在支持范围内。精确的版本门槛与已验证发行版见[范围与限制](website/docs/zh/guide/limits.md)。
 
 报告区分 `complete`、`partial` 和 `unsupported`。`complete` 表示所请求视图的证据没有未解决的缺口；不透明区域仍会作为具名限制保留。资产保存的数据并不包含引擎构造函数或 PostLoad 可能创建的所有对象和值。
 

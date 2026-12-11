@@ -32,9 +32,9 @@ cc-uax-cli ──> cc-uax-project ──> cc-uax-core
 
 核心公开类型包括 `PackageView<'a>`、`AssetAnalysis`、`DecodedValue`、`LogicGraph`、`GraphNode`、`GraphEdge` 和 `ParseCoverage`。`PackageView<'a>` 将解析和解码绑定到同一份字节，避免调用方用 A 文件解析结果解码 B 文件。
 
-## API 迁移：schema 17 / 18 / 31
+## 从旧版 schema 迁移 API
 
-资产 schema 17 和项目 schema 18 表示当前报告语义；索引 schema 31 使旧语义的分析缓存失效。SQLite 存储 schema 没有改变。
+资产 schema 17 和项目 schema 18 表示当前报告语义；索引 schema 32 使旧语义的分析缓存失效。SQLite 存储 schema 没有改变。
 
 `ProjectIndex::resolve_class_default_fields(&[String])` 返回 `Result<BTreeMap<String, Vec<DefaultValueResolution>>, DefaultFieldError>`。调用方须传播或处理 `InvalidArrayDimension` 和 `BudgetExceeded`，不能把查询失败变成成功的空默认值。65,536 条查询预算覆盖传入的整个类列表。CLI 将这些错误记录为 `stage=focus`，保留报告，strict 模式退出 `2`，`--allow-partial` 退出 `0`。
 

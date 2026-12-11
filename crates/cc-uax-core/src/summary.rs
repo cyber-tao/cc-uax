@@ -17,6 +17,24 @@ const ENUM_CUSTOM_VERSION_ENTRY_BYTES: u64 = 8;
 /// of an empty friendly-name `FString`.
 const GUID_CUSTOM_VERSION_MIN_ENTRY_BYTES: u64 = 16 + 4 + FSTRING_LENGTH_BYTES;
 
+/// Minimum on-disk size of the primary SPOT header (`FPackageOffsetTable::FHeader`).
+const PACKAGE_OFFSET_TABLE_HEADER_BYTES: u64 = 16;
+const PACKAGE_OFFSET_TABLE_ALIGNMENT: u64 = 4;
+
+/// UE5.9's `UnpackOffsetTableOffset` restores the sign-extension bits of the
+/// legacy version when the upper bits carry a file offset instead.
+fn unpack_legacy_file_version(raw: i32) -> (i32, u64) {
+    if raw == 0xf7 {
+        // Early saves accidentally wrote only the low byte of -9 for a zero offset.
+        return (-9, 0);
+    }
+    let upper = (raw as u32) >> 8;
+    if raw >= 0 || upper == 0x00ff_ffff {
+        return (raw, 0);
+    }
+    (i32::from(raw as u8) - 256, u64::from(upper & 0x007f_ffff))
+}
+
 #[derive(Debug, Clone)]
 pub struct CustomVersion {
     pub key: Guid,
@@ -96,6 +114,11 @@ impl PackageFileSummary {
     }
 
     pub fn parse(r: &mut Reader) -> Result<Self> {
+        Self::parse_with_file_len(r, r.len())
+    }
+
+    /// An extent probe may only have the summary; offsets still describe the file.
+    pub(crate) fn parse_with_file_len(r: &mut Reader, file_len: u64) -> Result<Self> {
         let tag = r.read_u32()?;
         if tag == PACKAGE_FILE_TAG_SWAPPED {
             return Err(out_of_scope(
@@ -108,7 +131,7 @@ impl PackageFileSummary {
             );
         }
 
-        let legacy_file_version = r.read_i32()?;
+        let (legacy_file_version, offset_table_offset) = unpack_legacy_file_version(r.read_i32()?);
         if legacy_file_version >= 0 {
             return Err(out_of_scope(format!(
                 "looks like a legacy UE3 package (LegacyFileVersion={legacy_file_version}); unsupported"
@@ -157,16 +180,16 @@ impl PackageFileSummary {
         } else {
             if file_version_ue5 < ue5::INITIAL_VERSION {
                 return Err(out_of_scope(format!(
-                    "unsupported package FileVersionUE5={file_version_ue5}; this tool targets UE5.0–5.8 packages (FileVersionUE5 >= {})",
+                    "unsupported package FileVersionUE5={file_version_ue5}; this tool targets UE5.0–5.9 packages (FileVersionUE5 >= {})",
                     ue5::INITIAL_VERSION
                 )));
             }
             // UE stops reading a package whose file version it does not know
             // (PackageFileSummary.cpp bails right after FileVersionLicensee when
             // IsFileVersionTooNew, which checks both halves), because every field
-            // after this point may have changed. Assuming the 5.8 layout would
-            // parse the tables from the wrong offsets and still produce a report.
-            // `AUTOMATIC_VERSION` is shared by UE5.7 and UE5.8 (UE5.6 is 1017).
+            // after this point may have changed. Assuming the latest known layout
+            // could produce a report from the wrong offsets. UE5.7–5.9 share 1018;
+            // UE5.9 freezes this enum in UE5.
             if file_version_ue5 > ue5::AUTOMATIC_VERSION {
                 return Err(out_of_scope(format!(
                     "package FileVersionUE5={file_version_ue5} is newer than this parser understands (highest known is {})",
@@ -398,6 +421,23 @@ impl PackageFileSummary {
 
         if ue5v >= ue5::DATA_RESOURCES {
             let _data_resource_offset = r.read_i32()?;
+        }
+
+        if offset_table_offset != 0 {
+            // FLinkerLoad expects the table immediately after the aligned summary.
+            // SavePackage2 writes the Name Map after it. Validate the declared
+            // bounds without reading SPOT: the extent probe may only have the summary.
+            let table_end = offset_table_offset + PACKAGE_OFFSET_TABLE_HEADER_BYTES;
+            if offset_table_offset != r.pos().next_multiple_of(PACKAGE_OFFSET_TABLE_ALIGNMENT)
+                || table_end > file_len
+                || !u64::try_from(name_offset).is_ok_and(|offset| offset >= table_end)
+                || !u64::try_from(total_header_size).is_ok_and(|size| size >= table_end)
+            {
+                bail!(
+                    "invalid package offset table position {offset_table_offset} (summary ends at {}, NameOffset={name_offset}, TotalHeaderSize={total_header_size}, available bytes={file_len})",
+                    r.pos()
+                );
+            }
         }
 
         Ok(PackageFileSummary {

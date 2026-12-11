@@ -42,7 +42,7 @@ const t = computed(() =>
         ],
         previewOutput: '输出：结构化 JSON',
         previewConsumer: 'Claude Code · Codex · 其他编程 Agent',
-        previewHint: 'UE4.0–5.8 · 独立 CLI · MIT',
+        previewHint: 'UE4.0–5.9 · 独立 CLI · MIT',
         comparisonTitle: '相比引擎导出：部署更轻，读取更快',
         comparisonBody: '当目标是让 Agent 调查已保存的资产时，cc-uax 用独立 CLI 完成读取、项目索引和 JSON 输出，减少引擎导出流程中的环境准备与启动加载成本。',
         advantages: [
@@ -81,7 +81,7 @@ const t = computed(() =>
         questionsTitle: '让 Agent 有据可查',
         questions: ['这个蓝图事件接下来执行什么？', '子蓝图的默认值从哪里继承？', '哪些资产引用了它，修改会影响谁？'],
         scope:
-          '范围：有版本信息、未 Cook 的 UE4.0–5.8 编辑器包（FileVersionUE4 214–522，FileVersionUE5 1000–1018）。范围之外的包会被拒绝而不是猜着解析。',
+          '范围：有版本信息、未 Cook 的 UE4.0–5.9 编辑器包（FileVersionUE4 214–522，FileVersionUE5 1000–1018）。范围之外的包会被拒绝而不是猜着解析。',
         featuresTitle: '它提供什么',
         features: [
           {
@@ -146,7 +146,7 @@ const t = computed(() =>
         ],
         previewOutput: 'Output: structured JSON',
         previewConsumer: 'Claude Code · Codex · Other coding agents',
-        previewHint: 'UE4.0–5.8 · Standalone CLI · MIT',
+        previewHint: 'UE4.0–5.9 · Standalone CLI · MIT',
         comparisonTitle: 'Compared with an engine export: lighter setup, faster reads',
         comparisonBody: 'When an agent needs to investigate saved assets, cc-uax handles reading, project indexing, and JSON output in a standalone CLI, reducing the setup and startup costs of an engine export pipeline.',
         advantages: [
@@ -185,7 +185,7 @@ const t = computed(() =>
         questionsTitle: 'Give your agent evidence to investigate',
         questions: ['What executes next in this Blueprint event?', 'Where does this child Blueprint inherit its default?', 'Which assets reference this one, and what could a change affect?'],
         scope:
-          'Scope: versioned, uncooked UE4.0–5.8 editor packages (FileVersionUE4 214–522, FileVersionUE5 1000–1018). Anything outside that range is rejected rather than guessed at.',
+          'Scope: versioned, uncooked UE4.0–5.9 editor packages (FileVersionUE4 214–522, FileVersionUE5 1000–1018). Anything outside that range is rejected rather than guessed at.',
         featuresTitle: 'What it provides',
         features: [
           {

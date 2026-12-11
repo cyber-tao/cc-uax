@@ -6,7 +6,7 @@
 
 [![Rust](https://img.shields.io/badge/Rust-2024%20edition-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/cyber-tao/cc-uax/ci.yml?branch=master&label=CI)](https://github.com/cyber-tao/cc-uax/actions/workflows/ci.yml)
-[![UE](https://img.shields.io/badge/UE-4.0–5.8-0E1128?logo=unrealengine&logoColor=white)](https://www.unrealengine.com/)
+[![UE](https://img.shields.io/badge/UE-4.0–5.9-0E1128?logo=unrealengine&logoColor=white)](https://www.unrealengine.com/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
 
 [Website](https://cyber-tao.github.io/cc-uax/) · **English** · [简体中文](README.zh-CN.md)
@@ -146,7 +146,7 @@ The skill directs the agent to gather project evidence before describing gamepla
 
 ## Scope and evidence
 
-cc-uax supports **versioned, uncooked UE4.0–5.8 editor packages**. Cooked or unversioned packages, UE3 and older, unknown newer file versions, big-endian packages, and package-level compression are outside its scope. Exact version gates and exercised releases are listed in [Scope and limits](website/docs/guide/limits.md).
+cc-uax supports **versioned, uncooked UE4.0–5.9 editor packages**. Cooked or unversioned packages, UE3 and older, unknown newer file versions, big-endian packages, and package-level compression are outside its scope. Exact version gates and exercised releases are listed in [Scope and limits](website/docs/guide/limits.md).
 
 Reports distinguish `complete`, `partial`, and `unsupported`. `complete` means the evidence requested by that view has no unresolved gap; opaque regions remain named limitations. Saved asset data does not include every object or value an engine constructor or PostLoad can create.
 

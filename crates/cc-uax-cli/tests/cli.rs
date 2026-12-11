@@ -159,6 +159,56 @@ fn exit_codes_separate_run_failure_from_evidence_gaps() {
 }
 
 #[test]
+fn ue59_packed_summary_is_analyzed_in_asset_and_project_commands() {
+    let root = temp_dir("ue59-offset-table");
+    let content = root.join("Content");
+    std::fs::create_dir_all(&content).unwrap();
+    let path = content.join("Packed.uasset");
+    let mut bytes = build_minimal_package(0);
+    // The empty name map follows a minimal SPOT header. Summary field positions
+    // come from the 1018 layout written by build_minimal_package.
+    let offset = bytes.len().next_multiple_of(4);
+    bytes.resize(offset, 0);
+    bytes.extend_from_slice(b"SPOT\x01\x10\x00\x00");
+    push_u32(&mut bytes, 0);
+    push_u32(&mut bytes, 16);
+    let end = (bytes.len() as i32).to_le_bytes();
+    bytes[4..8].copy_from_slice(&(0x8000_0000u32 | ((offset as u32) << 8) | 0xf7).to_le_bytes());
+    bytes[44..48].copy_from_slice(&end); // TotalHeaderSize
+    bytes[72..76].copy_from_slice(&end); // NameOffset
+    bytes[162..164].copy_from_slice(&9_u16.to_le_bytes()); // SavedByEngineVersion.Minor
+    std::fs::write(&path, bytes).unwrap();
+
+    let asset = bin()
+        .args(["asset", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let project = bin()
+        .args(["project", root.to_str().unwrap(), "--no-cache"])
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    assert!(
+        asset.status.success(),
+        "{}",
+        String::from_utf8_lossy(&asset.stdout)
+    );
+    let asset: serde_json::Value = serde_json::from_slice(&asset.stdout).unwrap();
+    assert_eq!(asset["status"], "complete");
+    assert_eq!(asset["summary"]["legacy_file_version"], -9);
+    assert!(
+        project.status.success(),
+        "{}",
+        String::from_utf8_lossy(&project.stdout)
+    );
+    let project: serde_json::Value = serde_json::from_slice(&project.stdout).unwrap();
+    assert_eq!(project["status"], "complete");
+    assert_eq!(project["stats"]["indexed"], 1);
+    assert_eq!(project["analysis"]["engine_releases"]["5.9"], 1);
+}
+
+#[test]
 fn asset_summary_uses_the_new_subcommand_and_typed_schema() {
     let root = temp_dir("asset");
     let package = root.join("Test.uasset");

@@ -443,16 +443,21 @@ impl PackageBuilder {
     }
 
     pub fn build(&self) -> Vec<u8> {
-        self.assemble(false)
+        self.assemble(false, false)
     }
 
     /// Like [`PackageBuilder::build`], with `TotalHeaderSize` set to where the
     /// export data starts, as UE writes it.
     pub fn build_declaring_header_size(&self) -> Vec<u8> {
-        self.assemble(true)
+        self.assemble(true, false)
     }
 
-    fn assemble(&self, declare_header_size: bool) -> Vec<u8> {
+    pub fn build_with_offset_table(&self) -> Vec<u8> {
+        assert_eq!(self.legacy_file_version, -9);
+        self.assemble(true, true)
+    }
+
+    fn assemble(&self, declare_header_size: bool, with_offset_table: bool) -> Vec<u8> {
         use crate::version::{ue4, ue5};
         let ue4v = self.file_version_ue4;
         let ue5v = self.file_version_ue5;
@@ -463,6 +468,17 @@ impl PackageBuilder {
         spec.package_name = self.package_name.clone();
         spec.custom_versions = self.custom_versions.clone();
         let (mut d, at) = write_summary(&spec);
+        if with_offset_table {
+            // UE5.9 PackOffsetTableOffset and FPackageOffsetTableBuilder::WritePrimary.
+            // A header with no rows has size 16 and no overflow table.
+            let position = d.len().next_multiple_of(4);
+            d.resize(position, 0);
+            d.extend_from_slice(b"SPOT\x01\x10\x00\x00");
+            push_u32(&mut d, 0);
+            push_u32(&mut d, 16);
+            let packed = 0x8000_0000u32 | ((position as u32) << 8) | 0xf7;
+            d[4..8].copy_from_slice(&packed.to_le_bytes());
+        }
 
         let soft_as_names = ue4v >= ue4::VER_UE4_ADDED_SOFT_OBJECT_PATH;
         let mut all_names = self.names.clone();

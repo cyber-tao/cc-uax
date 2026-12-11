@@ -200,6 +200,67 @@ fn out_of_scope_packages_are_classified_apart_from_malformed_ones() {
     );
 }
 
+#[test]
+fn ue59_normalizes_legacy_versions_before_applying_version_and_layout_gates() {
+    use crate::version::{ue4, ue5};
+
+    let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 9));
+    builder.legacy_file_version = -9;
+    for raw in [-9, 0xf7] {
+        let mut bytes = builder.build();
+        put_i32(&mut bytes, 4, raw);
+        let package = Package::parse(&bytes).unwrap();
+        assert_eq!(package.summary.legacy_file_version, -9);
+        assert_eq!(package.summary.engine_version.minor, 9);
+    }
+
+    for (raw, version, message) in [
+        (-10, ue5::AUTOMATIC_VERSION, "LegacyFileVersion=-10"),
+        (
+            0x8001_00f6u32 as i32,
+            ue5::AUTOMATIC_VERSION,
+            "LegacyFileVersion=-10",
+        ),
+        (
+            0x8001_00f7u32 as i32,
+            ue5::AUTOMATIC_VERSION + 1,
+            "FileVersionUE5=",
+        ),
+    ] {
+        let bytes = version_only_header(raw, ue4::VER_UE4_AUTOMATIC_VERSION, version, 0);
+        let error = PackageView::parse(&bytes).err().unwrap();
+        assert_eq!(error.rejection(), PackageRejection::OutOfScope);
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+#[test]
+fn ue59_offset_table_at_an_invalid_position_is_malformed() {
+    let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, (5, 9));
+    builder.legacy_file_version = -9;
+    builder.name("Name");
+    let mut bytes = builder.build_with_offset_table();
+    let packed = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+    let table_offset = ((packed >> 8) & 0x007f_ffff) as usize;
+    let error = PackageView::parse(&bytes[..table_offset]).err().unwrap();
+    assert_eq!(error.rejection(), PackageRejection::Malformed);
+
+    // Moving the offset by one breaks alignment; moving it by four skips bytes.
+    for wrong in [packed - (4 << 8), packed + (1 << 8), packed + (4 << 8)] {
+        bytes[4..8].copy_from_slice(&wrong.to_le_bytes());
+        let error = PackageView::parse(&bytes).err().unwrap();
+        assert_eq!(error.rejection(), PackageRejection::Malformed);
+        assert!(error.to_string().contains("offset table position"));
+    }
+
+    // A correctly located table still needs room before the declared header end.
+    bytes[4..8].copy_from_slice(&packed.to_le_bytes());
+    put_i32(&mut bytes, 44, (table_offset + 15) as i32);
+    let error = PackageView::parse(&bytes).err().unwrap();
+    assert_eq!(error.rejection(), PackageRejection::Malformed);
+    assert!(error.to_string().contains("offset table position"));
+}
+
 /// `build_minimal_package` with its package flags replaced.
 fn minimal_package_with_flags(flags: u32) -> Vec<u8> {
     let mut data = build_minimal_package();

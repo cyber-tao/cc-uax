@@ -445,8 +445,8 @@ def compare_with_baseline(result: Dict[str, Any], baseline: Dict[str, Any]) -> L
                     "%s %s coverage fell: %s -> %s package(s)"
                     % (label, version, before_count, now)
                 )
-    # The saving release is what tells 5.7 from 5.8 and 5.2 from 5.3, which the
-    # file versions cannot; one dropping out of the scan is lost coverage.
+    # The saving release distinguishes 5.7–5.9 and 5.2 from 5.3, which the file
+    # versions cannot; a release dropping out of the scan is lost coverage.
     if "engine_releases" in baseline:
         for release, before_count in baseline["engine_releases"].items():
             now = (result.get("engine_releases") or {}).get(release, 0)

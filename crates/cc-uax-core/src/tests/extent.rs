@@ -82,6 +82,29 @@ fn a_head_shorter_than_the_header_asks_for_the_header() {
 }
 
 #[test]
+fn ue59_extent_can_read_the_summary_before_the_offset_table_arrives() {
+    let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, (5, 9));
+    builder.legacy_file_version = -9;
+    builder.name("None");
+    let data = builder.build_with_offset_table();
+    let packed = u32::from_le_bytes(data[4..8].try_into().unwrap());
+    let table_offset = ((packed >> 8) & 0x007f_ffff) as usize;
+    let file_len = data.len() as u64;
+
+    assert_eq!(
+        package_read_extent(&data[..table_offset], file_len).unwrap(),
+        ReadExtent::NeedHeader(file_len),
+    );
+    assert_eq!(
+        package_read_extent(&data, file_len).unwrap(),
+        ReadExtent::Prefix(file_len),
+    );
+    // A prefix can omit SPOT, but a file ending at that prefix cannot.
+    let error = package_read_extent(&data[..table_offset], table_offset as u64).unwrap_err();
+    assert_eq!(error.rejection(), crate::PackageRejection::Malformed);
+}
+
+#[test]
 fn an_extent_that_cannot_be_trusted_is_an_error_so_the_caller_reads_everything() {
     // No usable TotalHeaderSize.
     let (mut data, _, _) = package_with_bulk_tail();

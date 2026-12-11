@@ -31,7 +31,7 @@ use std::process::ExitCode;
 ///
 /// Bumped to 14: `analysis` gained `engine_releases` and `engine_release_unknown`
 /// and each inventory entry `engine_release`, because `FileVersionUE5` cannot tell
-/// 5.7 from 5.8 (both 1018) or 5.2 from 5.3 (both 1009).
+/// the 5.7–5.9 releases apart (all 1018) or 5.2 from 5.3 (both 1009).
 ///
 /// Bumped to 13: `reachability.isolated_project_assets` ignores edges to
 /// `/Script` modules and unscanned packages, so it is no longer always empty on

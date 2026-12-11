@@ -50,6 +50,7 @@ fn versions_under_test() -> Vec<(i32, (u16, u16))> {
         (1013, (5, 5)),
         (1017, (5, 6)),
         (1018, (5, 8)),
+        (ue5::AUTOMATIC_VERSION, (5, 9)),
     ];
     for gate in [
         ue5::OPTIONAL_RESOURCES,
@@ -89,12 +90,24 @@ fn a_tagged_export_round_trips_through_every_version_gate() {
             payload,
             script_range: Some(block),
         });
-        let bytes = builder.build();
+        let bytes = if engine == (5, 9) {
+            builder.legacy_file_version = -9;
+            builder.build_with_offset_table()
+        } else {
+            builder.build()
+        };
 
         let view = PackageView::parse(&bytes)
             .unwrap_or_else(|error| panic!("FileVersionUE5={fv}: {error}"));
         let analysis = view.analyze(AssetView::Full);
         assert_eq!(analysis.summary.file_version_ue5, fv);
+        if engine == (5, 9) {
+            assert_eq!(analysis.summary.legacy_file_version, -9);
+            assert_eq!(
+                analysis.summary.saved_by_release().unwrap().to_string(),
+                "5.9"
+            );
+        }
         assert_eq!(analysis.exports.len(), 1, "{fv}");
         let export = &analysis.exports[0];
         assert_eq!(export.class, "/Script/Engine.Actor", "{fv}");

@@ -7,7 +7,7 @@ description: The two cc-uax workflows — analyze one asset, or scan a project.
 
 The CLI has two explicit workflows. Global options apply to both: `--compact`, `--max-output-bytes <BYTES>`, and `-o` / `--output <FILE>`. Run `cc-uax asset --help` and `cc-uax project --help` for the full surface.
 
-`cc-uax --version` prints the package version, the 12-hex-digit git revision the binary was built from (`unknown` for a build without git metadata; there is no dirty flag) and the asset, project and index schema versions it writes. The current contract is `asset schema 17, project schema 18, index schema 31`. Keep the actual version line with any report you save so it can be traced to its binary.
+`cc-uax --version` prints the package version, the 12-hex-digit git revision the binary was built from (`unknown` for a build without git metadata; there is no dirty flag) and the asset, project and index schema versions it writes. The current contract is `asset schema 17, project schema 18, index schema 32`. Keep the actual version line with any report you save so it can be traced to its binary.
 
 When a consumer's context window is limited, pass `--max-output-bytes <N>` to cap rendered JSON at N UTF-8 bytes. Output stays valid JSON with the top-level evidence skeleton intact and a top-level `output` block recording `truncated` and every elided section. `output.truncated=true` is a render budget, not incomplete evidence.
 

@@ -859,8 +859,8 @@ impl AssetSummary {
     }
 }
 
-/// An engine release (`5.7`). `FileVersionUE5` cannot name it: 5.7 and 5.8 both
-/// write 1018 yet diverge in layout, and 5.2 and 5.3 both write 1009. Rendered as
+/// An engine release (`5.7`). `FileVersionUE5` cannot name it: 5.7–5.9 all
+/// write 1018 yet their layouts can differ, and 5.2 and 5.3 both write 1009. Rendered as
 /// the string `"M.m"` so it also works as a JSON map key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EngineRelease {

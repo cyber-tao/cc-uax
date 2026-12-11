@@ -33,7 +33,7 @@ pub fn package_read_extent(head: &[u8], file_len: u64) -> Result<ReadExtent, Pac
 
 fn extent(head: &[u8], file_len: u64) -> anyhow::Result<ReadExtent> {
     let mut r = Reader::new(head);
-    let summary = PackageFileSummary::parse(&mut r)?;
+    let summary = PackageFileSummary::parse_with_file_len(&mut r, file_len)?;
     let header = u64::try_from(summary.total_header_size)
         .ok()
         .filter(|&size| size > 0)
