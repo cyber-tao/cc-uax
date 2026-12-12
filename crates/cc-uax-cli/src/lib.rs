@@ -476,7 +476,7 @@ impl ProjectReport {
             .iter()
             .map(|failure| ProjectIssue {
                 stage: failure.stage,
-                path: project_relative_path(&index, &failure.path),
+                path: issue_path(&index, failure.stage, &failure.path),
                 severity: None,
                 message: failure.message.clone(),
             })
@@ -494,7 +494,7 @@ impl ProjectReport {
             .iter()
             .map(|diagnostic| ProjectIssue {
                 stage: diagnostic.stage,
-                path: project_relative_path(&index, &diagnostic.path),
+                path: issue_path(&index, diagnostic.stage, &diagnostic.path),
                 severity: Some(diagnostic.severity),
                 message: diagnostic.message.clone(),
             })
@@ -614,9 +614,16 @@ struct ProjectIssue {
     message: String,
 }
 
-/// Placeholder for a path outside the project that the report must not print:
-/// the default cache lives under the user's profile, and a report is shared.
 const SYSTEM_CACHE_PATH_LABEL: &str = "<system cache directory>";
+
+fn issue_path(index: &ProjectIndex, stage: ScanFailureStage, path: &Path) -> String {
+    // A system cache can be redirected inside the project or a mount. Only
+    // --cache-file opts into showing the path, regardless of its location.
+    if stage == ScanFailureStage::Cache && index.cache_file.is_none() {
+        return SYSTEM_CACHE_PATH_LABEL.to_owned();
+    }
+    project_relative_path(index, path)
+}
 
 fn project_relative_path(index: &ProjectIndex, path: &Path) -> String {
     let Ok(relative) = path.strip_prefix(index.layout.project_root()) else {

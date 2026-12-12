@@ -1172,7 +1172,9 @@ fn concurrent_output_requires_exclusive_creation_and_explicit_replacement() {
 fn cache_failures_preserve_the_exit_policy_and_hide_system_paths() {
     let root = temp_dir("cache_errors");
     write_package(&root.join("Content/BP_猫.uasset"));
-    let private = root.join("private-cache-directory");
+    // Match the scanner's canonical root even on Windows and macOS. Otherwise
+    // a different path prefix can make the cache appear outside the project.
+    let private = root.canonicalize().unwrap().join("private-cache-directory");
     std::fs::write(&private, b"block directory").unwrap();
     let output = bin()
         .arg("project")
@@ -1184,6 +1186,7 @@ fn cache_failures_preserve_the_exit_policy_and_hide_system_paths() {
     assert_eq!(output.status.code(), Some(0));
     let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(doc["diagnostics"][0]["stage"], "cache");
+    assert_eq!(doc["diagnostics"][0]["path"], "<system cache directory>");
     assert!(!doc.to_string().contains("private-cache-directory"));
     assert!(doc["focused"]["/Game/BP_猫"].is_object());
     for partial in [false, true] {
@@ -1199,6 +1202,7 @@ fn cache_failures_preserve_the_exit_policy_and_hide_system_paths() {
         assert_eq!(result.status.code(), Some(if partial { 0 } else { 2 }));
         let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(doc["failures"][0]["stage"], "cache");
+        assert_eq!(doc["failures"][0]["path"], "private-cache-directory");
         assert_eq!(doc["status"], "partial");
         assert_eq!(std::fs::read(&private).unwrap(), b"block directory");
     }
