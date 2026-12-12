@@ -59,14 +59,16 @@ TOTAL_STEPS=5
 # symlink is safe, but under Git Bash a Windows junction is not a symlink to
 # bash and some MSYS builds delete the *target* through it. Mirrors
 # dev-install.sh's remove_skill_dest so both installers make the same promise.
+# In a Bash 5.2 EXIT trap a bare return can reuse the original failure code
+# and cause rollback to skip restoring a backup after successful removal.
 remove_skill_dest() {
     local dest="$1"
     if [ -L "$dest" ]; then
         rm -f "$dest"
-        return
+        return "$?"
     fi
     if [ ! -e "$dest" ]; then
-        return
+        return 0
     fi
     case "$(uname -s)" in
         MINGW*|MSYS*|CYGWIN*)
@@ -75,7 +77,7 @@ remove_skill_dest() {
                 win="$(cygpath -w "$dest")"
                 MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command \
                     "\$p = '${win//\'/\'\'}'; if (Test-Path -LiteralPath \$p) { \$i = Get-Item -LiteralPath \$p -Force; if (\$i.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete(\$p) } else { Remove-Item -LiteralPath \$p -Recurse -Force } }"
-                return
+                return "$?"
             fi
             ;;
     esac

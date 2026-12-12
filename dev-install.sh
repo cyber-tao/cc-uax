@@ -250,21 +250,23 @@ skill_dests() {
 # `rm -rf dest/` (trailing slash) and some MSYS junctions can delete the target.
 # Git Bash must not call `cmd /c` without MSYS2_ARG_CONV_EXCL -- `/c` and
 # Windows paths get rewritten and mklink/rmdir fail with a syntax error.
+# In a Bash 5.2 EXIT trap a bare return can reuse the original failure code
+# and cause rollback to skip restoring a backup after successful removal.
 remove_skill_dest() {
     local dest="$1"
     if [ -L "$dest" ]; then
         rm -f "$dest"
-        return
+        return "$?"
     fi
     if [ ! -e "$dest" ]; then
-        return
+        return 0
     fi
     if is_windows_shell && command -v cygpath >/dev/null 2>&1 && command -v powershell.exe >/dev/null 2>&1; then
         local win
         win="$(cygpath -w "$dest")"
         MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command \
             "\$p = '${win//\'/\'\'}'; if (Test-Path -LiteralPath \$p) { \$i = Get-Item -LiteralPath \$p -Force; if (\$i.Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete(\$p) } else { Remove-Item -LiteralPath \$p -Recurse -Force } }"
-        return
+        return "$?"
     fi
     rm -rf "$dest"
 }
