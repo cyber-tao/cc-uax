@@ -31,7 +31,7 @@ const t = computed(() =>
         title: ['让 AI 读懂蓝图', '与项目资产'],
         lede: 'cc-uax 是面向 Claude Code、Codex 等编程 Agent 的 Unreal 资产分析工具。直接读取 .uasset / .umap，将已保存的蓝图逻辑、变量默认值和项目引用关系转成可追溯的结构化 JSON，无需启动 Unreal Editor。',
         install: '安装',
-        docs: '阅读指南',
+        docs: '命令参考',
         github: 'GitHub',
         previewTitle: '从资产文件到 Agent 上下文',
         previewInput: '输入：已保存的编辑器资产',
@@ -71,7 +71,7 @@ const t = computed(() =>
           { value: '457 次默认值查询', title: '保存值、继承值、未知值分开', body: '231 个显式保存，76 个父 CDO 继承；150 个保留为未知，不凭空补值。' },
         ],
         methodTitle: '查看对照方法与适用边界',
-        methodRuns: '这次测试使用 368 个 ClashOfPets 项目包与 2 个引用的 Engine 宏库。两轮完整批量导出：cc-uax 为 0.829–0.836 秒、41.78 MiB；UE 为 81.80–110.83 秒、9.72–10.07 GiB。逐轮速度比为 98.6–132.5 倍。数据来自 2026-10-22 的 2bd9b96 实现快照，未在 v2.1.0 上重新测量。',
+        methodRuns: '本次测试使用 368 个 ClashOfPets 项目包与 2 个引用的引擎宏库。两轮完整批量导出中，cc-uax 用时 0.829–0.836 秒，峰值内存 41.78 MiB。UE 用时 81.80–110.83 秒，峰值内存 9.72–10.07 GiB。逐轮速度比为 98.6–132.5 倍。结果仅适用于 2026-10-22 的 2bd9b96 实现快照与这批样本。',
         methodBackend: 'cc-uax 使用 core 库的单进程批量测试程序；UE 端是由官方 UnrealEditor-Cmd.exe 承载的自定义 commandlet，并启用 NullRHI。官方可执行文件本身并非现成的蓝图解析导出器。',
         methodTiming: '每轮启动新进程，耗时包含启动、加载或分析及 JSON 写入；内存为 Windows 主进程峰值工作集。操作系统与共享引擎缓存未清空。这是一个项目、一个引擎版本的端到端对照；常驻编辑器可以摊薄启动成本。',
         methodLimits: 'cc-uax 分析磁盘保存的数据，UE 导出的是引擎加载后的对象。原生初始化、PostLoad、最终编译与运行时行为仍应由 UE 验证。默认值数量也是该快照的结果；当前报告会进一步区分蓝图声明后省略保存的默认值。',
@@ -135,7 +135,7 @@ const t = computed(() =>
         title: ['Unreal asset context', 'for your coding agent'],
         lede: 'cc-uax is a standalone Unreal asset analyzer for Claude Code, Codex, and other coding agents. It reads .uasset and .umap files and turns saved Blueprint logic, variable defaults, and project references into structured JSON, without starting Unreal Editor.',
         install: 'Install',
-        docs: 'Read the guide',
+        docs: 'CLI reference',
         github: 'GitHub',
         previewTitle: 'From asset files to agent context',
         previewInput: 'Input: saved editor assets',
@@ -175,7 +175,7 @@ const t = computed(() =>
           { value: '457 default queries', title: 'Saved, inherited, and unknown', body: '231 explicitly saved values, 76 inherited from parent CDOs, and 150 left unknown instead of invented.' },
         ],
         methodTitle: 'Comparison method and boundaries',
-        methodRuns: 'The batch contained 368 ClashOfPets project packages and two referenced Engine macro libraries. Two full batch exports took cc-uax 0.829–0.836 s at 41.78 MiB, versus UE at 81.80–110.83 s and 9.72–10.07 GiB: 98.6–132.5× the export speed, paired by run. These measurements use the 2026-10-22 implementation at 2bd9b96; they have not been rerun on v2.1.0.',
+        methodRuns: 'The batch contained 368 ClashOfPets project packages and two referenced Engine macro libraries. Two full exports took cc-uax 0.829–0.836 s at 41.78 MiB and UE 81.80–110.83 s at 9.72–10.07 GiB. Paired runs gave 98.6–132.5× the export speed. These results apply only to this sample and the implementation at 2bd9b96 on 2026-10-22.',
         methodBackend: 'cc-uax used its core library in a single-process batch harness. The UE backend was a custom commandlet hosted by the official UnrealEditor-Cmd.exe with NullRHI; the official executable is not itself a ready-made Blueprint parsing exporter.',
         methodTiming: 'Each run started a fresh process. Time includes startup, loading or analysis, and JSON writes; memory is the Windows main-process peak working set. OS and shared engine caches were not reset. This is an end-to-end comparison of one project and engine version; a persistent editor can amortize startup costs.',
         methodLimits: 'cc-uax analyzes saved files; UE exports engine-loaded objects. Use UE to verify native initialization, PostLoad, final compilation, and runtime behavior. Default-query counts also describe that snapshot; current reports further distinguish omitted Blueprint-declared defaults.',
@@ -276,7 +276,7 @@ const benchmarkCharts = computed(() => [
             {{ t.github }}
           </a>
         </div>
-        <InstallTabs compact />
+        <InstallTabs />
       </div>
 
       <aside class="panel asset-preview" :aria-label="t.previewTitle">
@@ -549,7 +549,7 @@ h1 span {
 
 .btn.primary {
   background: var(--vp-c-brand-1);
-  color: #062018;
+  color: var(--vp-c-bg);
 }
 
 .btn.primary:hover {
@@ -1004,6 +1004,11 @@ h1 span {
 }
 
 @media (max-width: 480px) {
+  .landing {
+    padding-inline: 16px;
+    overflow-wrap: anywhere;
+  }
+
   .benchmark-metrics {
     gap: 12px;
   }
