@@ -16,7 +16,11 @@ static VERSION_TEXT: LazyLock<String> = LazyLock::new(|| {
 });
 
 #[derive(Debug, Parser)]
-#[command(name = "cc-uax", about)]
+#[command(
+    name = "cc-uax",
+    about,
+    after_help = "Exit codes: 0 = report produced (check status), 2 = project report with hard failures, 1 = no usable report. Check the exit code before reading a file."
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -28,12 +32,17 @@ pub struct Cli {
         long,
         global = true,
         value_name = "BYTES",
-        help = "Cap rendered JSON at N UTF-8 bytes by eliding heavy detail; adds a top-level `output` truncation block. Evidence fields (status, coverage, capabilities, diagnostics, known_opaque) are never elided."
+        help = "Limit JSON detail to N UTF-8 bytes. Top-level evidence and the output block may exceed tiny budgets. Check output.truncated before reading details."
     )]
     pub max_output_bytes: Option<usize>,
 
+    /// Write JSON to a new file instead of stdout.
     #[arg(short, long, global = true, value_name = "FILE")]
     pub output: Option<PathBuf>,
+
+    /// Replace an existing output file. Never replaces source assets or caches.
+    #[arg(long, global = true)]
+    pub overwrite: bool,
 }
 
 impl Cli {
@@ -42,7 +51,16 @@ impl Cli {
         let matches = Self::command()
             .version(VERSION_TEXT.as_str())
             .try_get_matches()?;
-        Self::from_arg_matches(&matches)
+        // A global flag and its argument can be on opposite sides of the
+        // subcommand. Check the dependency after clap has merged both scopes.
+        let cli = Self::from_arg_matches(&matches)?;
+        if cli.overwrite && cli.output.is_none() {
+            return Err(Self::command().error(
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "--overwrite requires --output <FILE>",
+            ));
+        }
+        Ok(cli)
     }
 }
 
@@ -82,25 +100,28 @@ pub struct ProjectArgs {
     #[arg(value_name = "PROJECT_OR_CONTENT_DIR")]
     pub root: PathBuf,
 
+    /// Include full evidence for matching packages. Repeatable. ? matches one character, * stays in a segment, ** crosses directories.
     #[arg(long, value_name = "PACKAGE_OR_GLOB")]
     pub focus: Vec<String>,
 
     #[arg(
         long,
-        value_name = "PACKAGE_PREFIX=RELATIVE_DIR",
-        help = "Add a project-relative mount, for example /Plugin=Plugins/X/Content"
+        value_name = "PACKAGE_PREFIX=DIR",
+        help = "Add or replace a mount using an absolute or project-relative directory, e.g. /Plugin=Plugins/X/Content"
     )]
     pub mount: Vec<String>,
 
     #[arg(
         long,
-        help = "Return a partial report with exit code 0 when a mapped asset fails to read, index or parse, or when --focus matches nothing"
+        help = "Exit 0 instead of 2 for hard scan or focus failures. Preserve failures and status. Output errors still exit 1."
     )]
     pub allow_partial: bool,
 
+    /// Use a dedicated cc-uax cache instead of the system cache. Explicit cache failures are hard scan failures.
     #[arg(long, value_name = "FILE", conflicts_with = "no_cache")]
     pub cache_file: Option<PathBuf>,
 
+    /// Scan without reading or updating the project cache.
     #[arg(long, conflicts_with = "cache_file")]
     pub no_cache: bool,
 }

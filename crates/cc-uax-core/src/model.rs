@@ -5,6 +5,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 18 for exact tagged export ranges, validated soft names, logic-view
+/// redirectors, nested bag accounting, StateTree ownership and case-insensitive
+/// editor-only dependency classification.
 /// Bumped to 17 for bounded field/RigVM expansion, validated package table
 /// references, positive field dimensions and self-delimiting native elements.
 /// Bumped to 16 for the `not_serialized` sparse class data storage state,
@@ -41,7 +44,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 17;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 18;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.

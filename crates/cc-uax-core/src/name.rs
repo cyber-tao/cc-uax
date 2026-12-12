@@ -1,6 +1,6 @@
 use crate::reader::{FSTRING_LENGTH_BYTES, RawName, Reader, seek_to_table};
 use crate::version::ue4;
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 /// `FNameEntrySerialized` writes `uint16 DummyHashes[2]` after the string
 /// (`UnrealNames.cpp`).
@@ -40,6 +40,22 @@ impl NameMap {
     /// Lets a decoder that is guessing a layout reject bytes that are not a name.
     pub fn is_valid(&self, raw: RawName) -> bool {
         self.get(raw.index).is_some() && raw.number >= 0
+    }
+
+    /// A reference or metadata key must identify a real name. The placeholder
+    /// used for display by `resolve_raw` is never a usable dependency.
+    pub fn read_checked(&self, reader: &mut Reader, end: u64, field: &str) -> Result<String> {
+        let offset = reader.pos();
+        let raw = reader.read_raw_name_within(end, field)?;
+        if !self.is_valid(raw) {
+            bail!(
+                "{field} at offset {offset} has invalid FName (index {}, number {}, name count {})",
+                raw.index,
+                raw.number,
+                self.names.len()
+            );
+        }
+        Ok(self.resolve_raw(raw))
     }
 
     pub fn resolve(&self, index: i32, number: i32) -> String {

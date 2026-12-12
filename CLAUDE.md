@@ -76,8 +76,8 @@ The byte pipeline remains strictly ordered and bounded:
 
 1. `Reader` reads little-endian primitives, `FString`, `FName`, `FGuid`, and bounded byte ranges.
 2. `PackageFileSummary` validates the package tag and reads file/custom versions plus all table locations.
-3. Name, import, export, soft-path, and reference tables are decoded within their declared ranges.
-4. Each export uses a single bounded cursor over its `serial_offset/serial_size` window. Track the property terminator, UObject tail, pin end, and any remaining bytes.
+3. Decode tables within their declared ranges. Validate name indices and nonnegative suffix numbers in optional reference and metadata tables too. An invalid name must never become a placeholder dependency.
+4. Bound each export to its `serial_offset/serial_size` window. Within a declared tagged-property range, control bytes and the `None` terminator must fit and the list must close exactly at the declared end. Keep native-only exports distinct and track UObject tails, pin ends and remaining bytes within the outer export window.
 5. Tagged-property and native-struct decoders return typed values. A decoder must consume exactly its declared payload or return a structured error/opaque result.
 6. Graph adapters convert decoded exports into graph-specific typed models.
 7. Coverage and capability aggregation determines the final status.
@@ -136,7 +136,7 @@ Graph identity is part of correctness:
 
 - **K2/EdGraph** — group nodes by their owning graph; preserve exec/data edges, member references, defaults, pin types, and `UserDefinedPins/FUserPinInfo`. Never join nodes solely by display name.
 - **RigVM/ControlRig** — use the RigVM model as the authoritative graph and decode `URigVMLink` source/target paths. Do not double-count editor mirror graphs. Compiled VM bytecode and compressed hierarchy remain named opaque capabilities until structured support exists.
-- **StateTree** — expose states, tasks, conditions, and transitions, including the fields that are easy to miss because they live elsewhere: `SingleTask` and `Considerations` on the state, and `Evaluators`, `GlobalTasks` and `RootParameterPropertyBag` on the editor data. Retain PropertyBag gaps as PCG does.
+- **StateTree** — expose states, tasks, conditions, and transitions, including the fields that are easy to miss because they live elsewhere: `SingleTask` and `Considerations` on the state, and `Evaluators`, `GlobalTasks` and `RootParameterPropertyBag` on the editor data. Retain PropertyBag gaps as PCG does. Keep the raw editor-data index as evidence. Only an editor-data export of the correct class and ownership contributes states and decoded graph coverage.
 - **PCG** — expose nodes, pins, and edges; retain explicit PropertyBag gaps.
 - **Niagara** — normalize supported editor graphs through the EdGraph model and retain unsupported VM/GPU payloads as the `niagara_compiled` capability limitation.
 - **Kismet bytecode** — `UStruct::Serialize` (`SuperStruct`, `Children`, `ChildProperties`, the two script sizes), `UFunction::Serialize` and `UClass::Serialize` are decoded as structured fields, and the `Script` stream is disassembled per `UObject/ScriptSerialization.inl`. Two sizes bracket that stream and they are different numbers: `BytecodeBufferSize` is the in-memory buffer the VM executes (a pointer is 8 bytes, an `FScriptName` is 12) and `SerializedScriptSize` is the on-disk length (the same pointer is a 4-byte `FPackageIndex`, the same name an 8-byte linker `FName`). Agreeing with only one of them is not evidence the walk is right, so both are checked. An unknown opcode has an unknown payload and must fail rather than be skipped. Opcode values come from the generated [script/expr_token.rs](crates/cc-uax-core/src/script/expr_token.rs) (`EExprToken` under its UE names), which the generator checks for value changes across releases.
@@ -165,13 +165,13 @@ The index contains:
 - per-asset resolution evidence: a package's own export names as sorted 64-bit hashes (absolute export names stay strings), redirector destinations, Blueprint class declarations with saved CDO properties, and bounded object-reference examples;
 - `dependency_resolutions`: linker-table and value references classified by redirect chain, missing package, unavailable package, cycle or unserialized object (`object_not_serialized` says only that the saved export table lacks the object; a constructor or PostLoad may create it), without rewriting `forward`/`reverse`.
 
-Default-value provenance (`focused_defaults`, one result per focused Blueprint class and property) follows the UE save rule: `UClass::SerializeDefaultObject` writes a CDO property only when it differs from the super class value, and a property the super class lacks is compared with its type's empty value (a struct is the exception and is always written). So a property a Blueprint class declares and its CDO omits is `declared_default_omitted` at the declaring class with the type's empty value, never a materialized zero (`omitted_equals_type_default`; `struct_value_missing` and `declared_not_serialized` for the exceptions), and `native_default_unknown` is reserved for properties no indexed Blueprint class in the chain declares, whose C++ default is not in the assets. A skipped tag is not a saved value.
+Report CDO provenance in `focused_defaults`. `UClass::SerializeDefaultObject` compares a property with its super class value. For a property introduced by the declaring Blueprint, an omitted value supports the type’s empty value only when `unresolved_reason=omitted_equals_type_default`. Preserve `declared_not_serialized` for deprecated or skipped fields and `struct_value_missing` for missing struct data. Never infer an omitted default from an unclosed CDO property block. Reserve `native_default_unknown` for properties that no indexed Blueprint class in the chain declares.
 
 `ProjectIndex::resolve_class_default_fields` returns `Result<_, DefaultFieldError>` and shares a 65,536-query budget across the supplied class list. Invalid dimensions and exhausted budgets become CLI `Focus` failures while preserving the report; strict exits `2` and `--allow-partial` exits `0`. Saved CDO identity comparisons follow UE's case-insensitive naming.
 
 Macro closures are composed in `ProjectIndex::focused_macro_closures`: it loads dependencies only along actually called graph bodies, at most once per package for the focused request, from the supplied mounts (package names match case-insensitively, as in UE) and resolves each closure over the saved catalogs; the CLI only attaches the result. Unused catalog graphs introduce no dependencies. Engine standard macros live in `/Engine/EditorBlueprintResources/StandardMacros` and are a dependency like any other, so they need that package mounted.
 
-Strict mode is the default, and `ScanFailureStage::is_hard` decides what it fails on. A mapped read/index/parse failure, or a mount/cache error, returns the partial index as a structured error and causes a non-zero CLI exit. `Discovery`, `Ownership` and `Config` failures are soft: an unlistable directory entry, or a World Partition external package whose owning map was renamed away, is real evidence and stays in `failures`, but every asset the scan could reach is still indexed, so it must not abort the run. Inherent partial or unsupported evidence (for example known-opaque compiled RigVM bytecode, or a package version outside the supported range) keeps a truthful non-complete `status` but does not by itself fail the process. `--allow-partial` downgrades a hard scan failure to a zero exit; it must not change report truth.
+Strict mode is the default. `ScanFailureStage::is_hard` covers mapped read/index/parse failures, in-scan mount errors, explicit `--cache-file` failures and focus errors. Failure of the default system cache produces a `Cache` warning and does not make the evidence partial. `Discovery`, `Ownership` and `Config` failures remain in `failures` and affect completeness without aborting the scan. Inherent partial or unsupported evidence alone also exits zero. `--allow-partial` changes the exit code for hard scan failures without changing the report.
 
 A package rejection must stay classified. `PackageRejection::OutOfScope` covers readable formats this tool deliberately does not target (cooked/unversioned, UE3, big-endian, package-level compression, `FileVersionUE4` below 214, any file version above the newest known); the scanner indexes those as `unsupported` evidence with a reason, counts them in `analysis.unsupported_assets` and `reachability.unsupported_packages`, and keeps them out of `failures`. `PackageRejection::Malformed` covers bytes that are not a readable package and stays a `Parse` failure. Collapsing the two back into one error is the defect this split exists to prevent.
 
@@ -179,7 +179,9 @@ Project cache data defaults to the operating system cache directory. Never creat
 
 Cache validity is `mtime` and `size` plus the crate version *and* the analysis/index schema versions. The crate version alone is not enough: during development it stays put across decoder fixes, so a warm scan would replay pre-fix summaries for every unchanged file. Any change to what a cached summary means must bump a schema version, and `--no-cache` is the right default while iterating on a decoder.
 
-Cache initialization and identity replacement are transactional. A store rechecks identity inside its write transaction and refuses a stale writer before rows can be replaced. `ProjectLayout::plugin_content_roots` returns both roots and discovery failures; mount construction and scanning must preserve those failures.
+Verify cache ownership before any reset, migration or write. Use only new or empty files and recognized cc-uax caches. An unmarked SQLite cache with `user_version` 5 requires validation of its table structure and tool identity. Recheck ownership and identity inside write transactions and reject stale writers. Format diagnostic paths and embedded paths in messages consistently, using project-relative paths, external mount aliases and the system cache label. Only the explicit custom cache path may be echoed.
+
+`ProjectLayout::plugin_content_roots` returns both roots and discovery failures. Mount construction and scanning must preserve those failures.
 
 ## CLI contract
 
@@ -189,21 +191,26 @@ The supported command shape is:
 cc-uax asset <FILE> [--view summary|logic|properties|references|full]
 cc-uax project <PROJECT_OR_CONTENT_DIR>
   [--focus <PACKAGE_OR_GLOB>]...
-  [--mount <PACKAGE_PREFIX=RELATIVE_DIR>]...
+  [--mount <PACKAGE_PREFIX=DIR>]...
   [--allow-partial]
   [--cache-file <FILE> | --no-cache]
 
 Global options (apply to both commands):
   [--compact]                   # Emit compact JSON (no pretty-printing)
-  [--max-output-bytes <BYTES>]  # Cap rendered JSON at N UTF-8 bytes; elides heavy detail and adds an `output` truncation block
-  [-o, --output <FILE>]         # Write JSON report to FILE instead of stdout
+  [--max-output-bytes <BYTES>]  # Budget UTF-8 JSON, retaining required top-level evidence
+  [-o, --output <FILE>]         # Create a new report file instead of writing to stdout
+  [--overwrite]                 # With --output, permit replacement of an ordinary file
 ```
 
-`--view` defaults to `full` for the `asset` command. `--focus` and `--mount` are repeatable. `--focus` analyzes the selected packages in the full view (on up to 8 threads) and adds `focused_defaults` and `macro_closures` for them. `cc-uax --version` prints the package version, the 12-hex-digit git revision (`unknown` without git metadata, no dirty flag) and the asset, project and index schema versions of the build, so a report can be traced to its binary.
+`--view` defaults to `full`. `--mount` accepts project-relative and absolute directories. Both `--focus` and `--mount` are repeatable. In focus patterns `?` matches one Unicode scalar other than `/`, `*` stays within a segment and `**` can cross segments. Full analyses run on up to 8 threads and include `focused_defaults` and `macro_closures` where applicable. `cc-uax --version` prints the package version, 12-hex-digit git revision (`unknown` without git metadata, no dirty flag) and the asset, project and index schema versions.
+
+`--max-output-bytes` first removes ordered bytecode operations, property values, pins and graph elements, then shortens large sections, prioritizing focused analyses over inventory. Only the top-level evidence is protected. Mark omitted detail or a minimum report over budget with `output.truncated=true`. Count final UTF-8 bytes including `output` and excluding the trailing newline.
 
 Keep the command surface centered on the explicit `asset` and `project` workflows; do not add alternate content-selection APIs.
 
-The CLI renders typed reports, writes output, and maps outcomes to exit codes: `0` for a produced report without a hard failure (including inherent `partial` and `unsupported`, or hard failures with `--allow-partial`), `2` for a `project` hard scan failure (mapped read/index/parse, in-scan mount/cache, or a focus failure including default-field query errors), and `1` when no report could be produced at all — which emits a `{"schema_version", "status": "error", "message"}` document instead. `"error"` is that fatal document only and is never a report `status`. An out-of-scope package is one of the `1` cases for `asset`: there is no report to produce, and `project` is where it becomes `unsupported` inventory evidence. [report-contract.md](skills/cc-uax/references/report-contract.md) is the field-level and exit-code contract; keep it in sync when the rendered shape changes, and do not restate its field lists in the README or SKILL.md.
+Publish reports and error documents atomically. Refuse existing targets unless `--overwrite` is explicit. Always protect inputs, project source files, caches, sidecars and aliases. A refused or failed write exits `1` with stderr only. Never retry it with an error document.
+
+For analysis commands, exit `0` with a report when no hard failure occurred or `--allow-partial` applies. A strict `project` hard failure still writes a report and exits `2`. Exit `1` means no report. Usage errors print help or usage information to stderr and leave files alone. Runtime failures, including an out-of-scope single asset, emit an error document with `schema_version`, `status="error"` and `message` on stderr and to a permitted, writable `--output`. Check the exit code before consuming any file. Keep [report-contract.md](skills/cc-uax/references/report-contract.md) in sync with field and exit semantics. Avoid duplicating its field lists in the README or SKILL.md.
 
 The CLI must not drive parser decisions or infer graph edges from rendered text.
 
@@ -230,13 +237,13 @@ Real-corpus acceptance is separate from ordinary workspace tests, and is run by 
 python tools/corpus_acceptance.py <PROJECT_OR_CONTENT_DIR> [<MORE>...] [--update-baseline] [--no-warm-check] [--repeat N] [--output-dir <DIR>]
 ```
 
-It is not a workspace member. Corpus paths are arguments, and every report and the baseline go to `--output-dir` (default: a directory under the OS temp dir), so nothing corpus-specific enters the repository. Do not commit external assets, generated corpus reports, caches, absolute local paths, or secrets.
+The harness stores `baseline.json` in `--output-dir` (default `<temp>/cc-uax-corpus`), keeps reports in separate `run-*` directories by stable corpus ID and uses temporary caches. Validate the baseline before scanning. Use `--update-baseline` only for an intentional update of the selected projects. If an older baseline cannot be matched unambiguously, retain it and use the current harness with the original checkout and inputs in a new output directory to establish a comparable baseline. Do not commit external assets, generated reports, caches, absolute local paths or secrets.
 
 The harness checks invariants that hold for any corpus — `unclassified_bytes == 0`, `discovered == indexed + failed` (no remainder term: a remainder made it hold by construction), asset-status accounting, grouped opaque regions and bytes reconciling with `coverage` — then compares against a recorded baseline in one direction only: evidence may improve, never degrade. Run it after any decoder, classification, or report-shape change; a change that silently reclassifies packages or loses evidence shows up there and not in `cargo test`. Record the FileVersionUE5 and FileVersionUE4 distributions it reports, since it is the only statement of which version gates real assets actually exercised. The same holds for `engine_releases`, which distinguishes 5.7–5.9 where the file versions cannot, and a release falling out of the baseline is a regression. Each scan also records wall time and peak memory and compares them against the baseline as warnings only, since both depend on the machine (time only above a 5 s baseline; memory only above a 1 GiB baseline peak and a 512 MiB rise, because a smaller peak or rise is scheduling noise; `--repeat N` runs each cold scan N times and keeps the minimum time and peak, and differing cold reports are an invariant problem), and it reruns every corpus against the warm cache (skip with `--no-warm-check`) and checks that the warm report reproduces the cold one except `stats`.
 
 ## Conventions
 
-- Scripts under `tools/` are Python 3.9+ using only the standard library, so they run unchanged on Windows, Linux and macOS; each has a `test_*.py` beside it, run by `python -m unittest discover -s tools` (CI runs it on Linux).
+- Keep `tools/` scripts compatible with Python 3.9+ using only the standard library. Each has a `test_*.py` beside it. Run `python -m unittest discover -s tools` and exercise platform-specific installers in isolated environments.
 - Preserve little-endian behavior and checked window arithmetic.
 - Prefer existing dependencies; core remains small and filesystem-independent.
 - Add hand-built byte-vector regression tests for parser changes and integration tests for project/CLI behavior.

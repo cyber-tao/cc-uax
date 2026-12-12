@@ -5,7 +5,9 @@ description: Step-by-step walkthroughs for common cc-uax jobs.
 
 # Tutorials
 
-The flags below work the same on Windows, macOS, and Linux. Examples use PowerShell; replace `D:/Games/MyGame` with your project path.
+The same options work on Windows, macOS and Linux. These PowerShell examples use `D:/Games/MyGame` as a placeholder for your project.
+
+`--output` creates a new file. For a repeat run, use a fresh name or add `--overwrite` to intentionally replace an ordinary report file. Always check `$LASTEXITCODE` first. Only `0` and `2` mean this run produced a report.
 
 ## 1. Start with one project scan
 
@@ -23,12 +25,12 @@ Read these fields first, in this order:
 4. `analysis` — complete / partial / unsupported / failed counts, capability histogram, and file-version / engine-release distributions.
 5. `forward` / `reverse` (plus `value_references` and `editor_only_references`) — cross-package adjacency for the whole scan.
 
-A missing field is the default (empty / false / zero), not an unfinished scan. Field-level meaning lives in [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md); see also [Reports](./reports.md).
+Before interpreting an omitted field, confirm that the selected view requested it and that no `@elided` marker covers it. See the [report contract](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md) and [Reports](./reports.md).
 
 If several `.uproject` files share one Content tree, the scan still runs: entry points then come from the shared `Config/`, and a `config` diagnostic lists the candidates. Pass one file explicitly when you need that descriptor's own entry points:
 
 ```powershell
-cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
+cc-uax project D:/Games/MyGame/MyGame.uproject --output descriptor-report.json
 ```
 
 ## 2. Choose an asset view
@@ -37,7 +39,7 @@ cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
 
 ```powershell
 cc-uax asset Content/Blueprints/BP_Player.uasset --view summary
-cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --output BP_Player.logic.json
+cc-uax asset Content/Blueprints/BP_Player.uasset --view logic
 cc-uax asset Content/Blueprints/BP_Player.uasset --view properties --output BP_Player.props.json
 cc-uax asset Content/Blueprints/BP_Player.uasset --view references
 ```
@@ -82,7 +84,7 @@ A UE4-format package that was never resaved in UE5 (`FileVersionUE5` = 0) is ana
 ## 5. Trace gameplay from the startup map
 
 ```powershell
-cc-uax project D:/Games/MyGame --output project-report.json --focus "/Game/Maps/L_Startup" --focus "/Game/Blueprints/BP_GameMode"
+cc-uax project D:/Games/MyGame --output startup-report.json --focus "/Game/Maps/L_Startup" --focus "/Game/Blueprints/BP_GameMode"
 ```
 
 1. Resolve `entry_points.defaults` (`GameDefaultMap`, `GameInstanceClass`, `GlobalDefaultGameMode`, and the other keys). Platform overrides live under `entry_points.platforms`.
@@ -92,7 +94,7 @@ cc-uax project D:/Games/MyGame --output project-report.json --focus "/Game/Maps/
 
 ## 6. Select packages with `--focus`
 
-`--focus` matches canonical package paths, case-insensitively. A trailing `.uasset` / object suffix is stripped. `?` is one non-separator character, `*` is one path segment, `**` crosses `/`.
+`--focus` matches canonical package paths, ignoring ASCII case and stripping a trailing asset extension or object suffix. `?` matches one Unicode character other than `/`, so `/Game/BP_?` matches `/Game/BP_猫`. `*` stays within a path segment and `**` can cross `/`.
 
 ```powershell
 cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/*"
@@ -112,7 +114,7 @@ Add `--mount` for content roots outside `Plugins/`, or to redirect one of the di
 ```powershell
 cc-uax project D:/Games/MyGame `
   --mount "/Extra=ExtraContent" `
-  --output project-report.json
+  --output mounts-report.json
 ```
 
 The path after `=` is project-relative, or absolute for a directory outside the project (for example one listed in the `.uproject`'s `AdditionalPluginDirectories`); report paths under such a mount are written as `<mount /Name>/…`, never as the absolute directory. An explicit mount is added to the discovered set (naming an existing root replaces just that one). A malformed `--mount` exits `1` and produces no report.
@@ -124,7 +126,7 @@ cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --
 cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --max-output-bytes 80000
 ```
 
-`--compact` removes pretty-print whitespace. `--max-output-bytes` elides heavy detail and adds a top-level `output` block (`truncated`, `elided`, …). `output.truncated=true` is a size cap, not incomplete evidence — re-query a narrower `--view` or `--focus` for dropped sections. See [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md) for what is always preserved.
+`--compact` removes formatting whitespace. `--max-output-bytes` removes ordered bytecode operations first, then property values, pins and graph elements. Focused analyses take priority over inventory when large sections must shrink. Only top-level evidence is protected. `output.truncated=true` means detail was removed or the minimum report exceeded the budget. Inspect `@elided` markers, then narrow `--view` or `--focus` or increase the budget to recover missing detail. Use `status` and coverage to judge the analysis.
 
 ## 9. Read status, coverage, and exit codes together
 
@@ -134,32 +136,34 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --max-output-bytes
 | `status=partial`, exit `0` | Usable report with a named gap (`known_opaque`, a failed region, …) | Keep the gap; do not invent the missing path |
 | `status=unsupported`, exit `0` (`project`) | Every scanned package is out of scope | Treat as a limitation, not a crash |
 | exit `1` (`asset`) on a cooked / UE3 / out-of-range package | No report: the parser does not target it | Scan the project instead: the same package is indexed as `unsupported` evidence |
-| exit `2` (`project`) | Hard scan failure: mapped read/parse/index failure, in-scan mount/cache error, or focus failure | Read `failures`; optionally rerun with `--allow-partial` |
-| exit `1` | No report at all | Fix the path, `--mount` syntax, or output location |
+| Exit `2` (`project`) | Report with a mapped asset read, parse or index failure, in-scan mount error, explicit `--cache-file` failure or focus failure | Inspect `failures` and correct the affected input |
+| Exit `1` | No report from this run | Read usage information or error JSON on stderr. Check input, mount and output paths. Ignore stale files. |
 
 An out-of-scope package is not a `status=unsupported` asset report: `cc-uax asset` cannot produce a report for one and exits `1` with an error document, while `cc-uax project` records it in `inventory` as `unsupported` with a reason and still exits `0`.
 
-`--allow-partial` only changes the exit code. It does not rewrite `status`, `failures`, or coverage.
+`--allow-partial` only changes exit `2` to `0`, preserving `status`, `failures` and coverage. A refused or failed write still exits `1` and reports the error on stderr only.
 
 ## 10. Control the project cache
 
 ```powershell
 # Default: OS cache directory, never inside the Unreal project
-cc-uax project D:/Games/MyGame --output project-report.json
+cc-uax project D:/Games/MyGame --output system-cache-report.json
 
 # Explicit cache file
-cc-uax project D:/Games/MyGame --cache-file D:/caches/mygame-uax.sqlite --output project-report.json
+cc-uax project D:/Games/MyGame --cache-file D:/caches/mygame-uax.sqlite --output custom-cache-report.json
 
 # No cache (CI, or after a decoder change)
-cc-uax project D:/Games/MyGame --no-cache --output project-report.json
+cc-uax project D:/Games/MyGame --no-cache --output uncached-report.json
 ```
+
+An unavailable system cache raises a `cache` warning and scanning continues. Failure of an explicit `--cache-file` is a hard failure. Choose a dedicated new path or a recognized cc-uax cache.
 
 Fresh cache entries reuse validated references and compact per-asset summaries for unchanged packages. A package read starts with at most 64 KiB, extends to a trusted header/export prefix, or falls back to the whole file. `stats.bytes_read` counts index-scan reads, excluding later focus/dependency reads; a cache hit reads nothing. An obsolete cache writer cannot overwrite rows after another process changes the cache's analysis identity.
 
 ## 11. Run from a source checkout
 
 ```powershell
-cargo run -p cc-uax-cli --release --locked -- project D:/Games/MyGame --output project-report.json
+cargo run -p cc-uax-cli --release --locked -- project D:/Games/MyGame --output checkout-report.json
 cargo run -p cc-uax-cli --release --locked -- asset Content/Blueprints/BP_Player.uasset --view logic
 ```
 
@@ -170,14 +174,14 @@ Install the whole [`skills/cc-uax/`](https://github.com/cyber-tao/cc-uax/tree/ma
 ## 13. Explain where a Blueprint default comes from
 
 ```powershell
-cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --output bp.json
+cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --output bp-defaults.json
 ```
 
 `focused_defaults` has one list per focused Blueprint class (key `/Game/Blueprints/BP_Player.BP_Player_C`), one result per property. Read each result's `source`:
 
 - `explicit_serialized`: this class's own CDO saved the value (`value` is the saved value, including an explicit zero or false).
 - `inherited_parent_cdo`: a Blueprint parent's CDO saved it; `source_class` names that parent and `inheritance_chain` shows the walk.
-- `declared_default_omitted`: the Blueprint class that declares the property did not save it. Unreal writes a CDO property only when it differs from the super class value, and a property the super class lacks is compared with its type's empty value, so the default is that empty value (0, false, `None`, empty). `value` stays absent on purpose; `unresolved_reason` says `omitted_equals_type_default`.
+- `declared_default_omitted` means the declaring class omitted the value. Check `unresolved_reason`. Only `omitted_equals_type_default` justifies inferring the type’s empty value. Preserve `struct_value_missing` for missing struct data and `declared_not_serialized` for deprecated or skipped properties. Leave those values unknown.
 - `native_default_unknown`: no indexed Blueprint class in the chain declares the property, so the value is the C++ class default, which is not in the assets. Treat any claim built on it as partial.
 - `unresolved`: read `unresolved_reason` (for example an incomplete CDO or a missing parent package).
 
@@ -186,8 +190,11 @@ If a Blueprint calls macros, its `macro_closures` entry says whether every macro
 ## 14. Find broken redirectors and missing packages
 
 ```powershell
-cc-uax project D:/Games/MyGame --compact --output project-report.json
-$report = Get-Content project-report.json -Raw | ConvertFrom-Json
+$cli = (Get-Command cc-uax -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+& $cli project D:/Games/MyGame --compact --output dependencies.json
+if ($LASTEXITCODE -notin 0, 2) { throw "No report from this run. Check stderr." }
+$report = Get-Content -LiteralPath dependencies.json -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+if ($LASTEXITCODE -eq 2) { $report.failures }
 $report.dependency_resolutions |
   Where-Object { $_.resolution.status -ne 'resolved' } |
   Select-Object source_package, @{n='target';e={$_.resolution.serialized_target}}, @{n='status';e={$_.resolution.status}}

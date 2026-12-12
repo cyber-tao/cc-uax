@@ -46,7 +46,7 @@ description: 如何阅读 cc-uax 的资产报告和项目报告，不要把缺�
 }
 ```
 
-稀疏输出：空值或默认字段（`null`、`[]`、`false`、`""`、`"None"`、`0`）被省略。缺省字段表示默认值，不是错误。
+报告会省略部分空集合和零计数。请先检查当前视图和 `@elided` 标记。属性值可能显式保存 `false`、`0` 或 `null`，不能仅根据缺失字段推断默认值。
 
 ## 项目报告（缩略）
 
@@ -86,10 +86,10 @@ description: 如何阅读 cc-uax 的资产报告和项目报告，不要把缺�
 
 ## 派生的 Blueprint 证据
 
-- **语义记录指向 export。** `blueprint_semantics` 的记录（macro 实例、Timeline 轨道、曲线通道、动画节点、变量声明）只携带身份、链接、计数和标量摘要。它们的 `evidence`（`export_index`、`property_path`）指明保存结构化设置的 export 属性；请在同一报告的 `exports[]` 中读取。
+- **语义记录指向导出项。** 对于 `blueprint_semantics`，先查找满足 `exports[].index == evidence.export_index` 的项，再沿 `evidence.property_path` 读取其 `properties`。编号从 1 开始，不要直接用作数组下标。若条目或属性被省略，请补查后再引用。
 - **`sparse_class_data`** 的存储状态有 `absent`、`empty`、`serialized` 和 `not_serialized`。`not_serialized` 表示保存了指针但没有载荷（UE 只在某个仅编辑器标志被设置时才写载荷），这是完整证据，不是缺口。
-- **`focused_defaults`** 用 `source` 给出每个默认值的来源：`explicit_serialized`（该类自己的 CDO 保存了它）、`inherited_parent_cdo`、`declared_default_omitted`、`native_default_unknown` 或 `unresolved`，并附带 `source_class`、`source_object`、`inheritance_chain` 和 `unresolved_reason`。`declared_default_omitted` 表示声明该属性的 Blueprint 的 CDO 省略了它，因此它是该类型的空值（0、false、`None`、空容器）；不会凭空生成取值。只有当链上没有任何已索引的 Blueprint 类声明该属性时才是 `native_default_unknown`，因为 C++ 默认值不在资产里。
-- **`dependency_resolutions`** 只列出值得阅读的引用，每条带 `resolution` 状态：`missing_package`、`package_unavailable`、`object_not_serialized`、`redirect_cycle`、`redirect_destination_undecoded`、`null_redirect_destination`、`invalid_reference`，或经重定向链得到的 `resolved`。`object_not_serialized` 只说明已保存的 export 表里没有该对象；构造函数或 PostLoad 可能在运行时创建它。
+- **`focused_defaults`** 区分显式保存值 `explicit_serialized`、父类继承值 `inherited_parent_cdo`、声明后省略 `declared_default_omitted`、原生默认值未知 `native_default_unknown` 和未解析 `unresolved`。声明后省略时，只有 `unresolved_reason=omitted_equals_type_default` 才能推断类型空值。`struct_value_missing` 和 `declared_not_serialized` 都要保留原因，取值未知。
+- **`dependency_resolutions`** 只列出值得阅读的引用，每条带 `resolution` 状态：`missing_package`、`package_unavailable`、`object_not_serialized`、`redirect_cycle`、`redirect_destination_undecoded`、`null_redirect_destination`、`invalid_reference`、重定向后超出挂载范围的 `outside_indexed_mounts`，或经重定向链得到的 `resolved`。`object_not_serialized` 只说明已保存的 export 表里没有该对象；构造函数或 PostLoad 可能在运行时创建它。
 - **`macro_closures`** 报告 `complete`、所到达的 `graphs`、`unresolved_targets`、`cycles` 和 `dependency_issues`。依赖包在所提供的 mount 中按不区分大小写的方式查找；需要未挂载库（例如引擎的标准 macro）的 closure 是不完整的，并会指出缺哪个包。
 - **非有限浮点数**渲染为 `{"@float": "nan" | "inf" | "-inf"}`，永远不会是 `null`。
 
@@ -105,14 +105,14 @@ coverage 把类自身 serializer 写下的尾巴（`class_payload_bytes`）和�
 
 ## 退出码
 
-`status` 描述证据，退出码描述这次运行本身有没有撑住。
+先用退出码判断本次是否生成了报告，再用 `status` 和 coverage 判断证据完整性。
 
 | 退出码 | 含义 |
 |---|---|
-| `0` | 产出了报告且没有 hard failure，或使用了 `--allow-partial`。包括 `partial`、`unsupported`，以及 `discovery`/`ownership`/`config` 这类软失败。 |
-| `2` | `project` 的 hard scan failure：mapped 资产读/索引/解析失败、mount 或 cache 错误，或 focus failure（未命中、读取/解析错误、默认字段维度无效或查询预算超限）。报告仍会写出。 |
-| `1` | 没有报告：资产不可读/超范围、项目无法发现、`--mount` 错误、命令行本身非法，或写出失败。 |
+| `0` | 已生成报告，包括存在证据缺口、软失败、系统缓存告警或使用 `--allow-partial` 接受硬失败的情形。 |
+| `2` | `project` 写出报告，但发生映射资产读取、索引、解析失败，或扫描中的挂载、显式 `--cache-file`、聚焦错误。 |
+| `1` | 未生成报告。可能是资产不可读或超出范围、项目无法发现、命令行无效、目标已存在或写入失败。 |
 
-`"error"` 只用于致命失败文档，永远不是报告的 `status`。
+参数用法错误在 stderr 打印使用说明。运行时错误会向 stderr 和允许写入的 `--output` 目标发送 `status="error"` 错误文档。拒写或写入失败时仅在 stderr 报错。请勿将旧文件当成本次结果。
 
-`--allow-partial` 将 hard failure 的退出码改为 `0`，保留 partial 状态和 failures。插件发现错误属于软失败：会影响完整性，但不增加 `stats.failed`，也不会引起 strict 退出码 `2`。
+`--allow-partial` 仅把 `2` 改为 `0`，保留报告状态与失败列表。插件发现错误属于软失败，会影响完整性，但不增加 `stats.failed`。系统缓存不可用时扫描继续，仅记录警告。

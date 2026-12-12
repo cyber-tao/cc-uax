@@ -153,6 +153,12 @@ fn analyze_package_of_file(
         .map(diagnostic_to_model)
         .collect::<Vec<_>>();
     diagnostics.extend(rigvm_adapter.diagnostics.iter().cloned());
+    diagnostics.extend(
+        state_tree_adapter
+            .diagnostics
+            .iter()
+            .map(diagnostic_to_model),
+    );
 
     let graph_coverage =
         compute_graph_coverage(&report, wants_logic, &control_rig_mirrors, &graphs);

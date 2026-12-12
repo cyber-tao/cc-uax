@@ -46,7 +46,7 @@ An empty diagnostics array alone does not prove completeness. Check `status`, `c
 }
 ```
 
-Sparse output: empty or default fields (`null`, `[]`, `false`, `""`, `"None"`, `0`) are omitted. A missing field means the default, not an error.
+Some empty collections and zero counters are omitted. Check the selected view and any `@elided` markers first. An asset may explicitly store `false`, `0` or `null`. Missing fields alone do not establish a saved default.
 
 ## Project report (abbreviated)
 
@@ -86,10 +86,10 @@ Use package path plus adapter and graph/model identity as the namespace. Display
 
 ## Derived Blueprint evidence
 
-- **Semantic records point at exports.** `blueprint_semantics` records (macro instances, Timeline tracks, curve channels, animation nodes, variable declarations) carry identity, links, counts and scalar summaries. Their `evidence` (`export_index`, `property_path`) names the export property that holds the structured settings; read it from `exports[]` in the same report.
+- **Semantic records point at exports.** For `blueprint_semantics`, find the entry where `exports[].index == evidence.export_index`, then follow `evidence.property_path` in its `properties`. Package indices start at 1. Never use them as zero-based array offsets. Retrieve elided exports or values before citing the setting.
 - **`sparse_class_data`** has the storage states `absent`, `empty`, `serialized` and `not_serialized`. `not_serialized` is a saved pointer with no payload (UE writes the payload only when an editor-only flag was set) and is complete evidence, not a gap.
-- **`focused_defaults`** gives each default's `source`: `explicit_serialized` (the class's own CDO saved it), `inherited_parent_cdo`, `declared_default_omitted`, `native_default_unknown` or `unresolved`, with `source_class`, `source_object`, `inheritance_chain` and `unresolved_reason`. `declared_default_omitted` means the declaring Blueprint's CDO omitted the property, so it holds the type's empty value (0, false, `None`, empty); no value is invented. `native_default_unknown` applies only when no indexed Blueprint class in the chain declares the property, because the C++ default is not in the assets.
-- **`dependency_resolutions`** lists references worth reading, each with a `resolution` status: `missing_package`, `package_unavailable`, `object_not_serialized`, `redirect_cycle`, `redirect_destination_undecoded`, `null_redirect_destination`, `invalid_reference`, or `resolved` through a redirect chain. `object_not_serialized` only says the saved export table lacks the object; a constructor or PostLoad may create it at runtime.
+- **`focused_defaults`** distinguishes `explicit_serialized`, `inherited_parent_cdo`, `declared_default_omitted`, `native_default_unknown` and `unresolved`. For `declared_default_omitted`, infer the type’s empty value only when `unresolved_reason=omitted_equals_type_default`. Preserve `struct_value_missing` and `declared_not_serialized` as reasons the value remains unknown.
+- **`dependency_resolutions`** lists references worth reading, each with a `resolution` status: `missing_package`, `package_unavailable`, `object_not_serialized`, `redirect_cycle`, `redirect_destination_undecoded`, `null_redirect_destination`, `invalid_reference`, `outside_indexed_mounts` after redirection, or `resolved` through a redirect chain. `object_not_serialized` only says the saved export table lacks the object; a constructor or PostLoad may create it at runtime.
 - **`macro_closures`** reports `complete`, the reached `graphs`, `unresolved_targets`, `cycles` and `dependency_issues`. Dependency packages are looked up case-insensitively in the supplied mounts; a closure that needs an unmounted library (for example the engine's standard macros) is incomplete and says which package is missing.
 - **Non-finite floats** render as `{"@float": "nan" | "inf" | "-inf"}`, never as `null`.
 
@@ -105,14 +105,14 @@ Coverage separates expected class serializer tails (`class_payload_bytes`) from 
 
 ## Exit codes
 
-`status` describes the evidence. The exit code describes whether the run itself held together.
+Check the exit code to see whether this run produced a report. Then use `status` and coverage to judge completeness.
 
 | Code | Meaning |
 |---|---|
-| `0` | A report was produced without a hard failure, or `--allow-partial` was used. Includes `partial` and `unsupported`, and soft `discovery`/`ownership`/`config` failures. |
-| `2` | `project` hard scan failure: a mapped asset that could not be read, indexed or parsed, a mount or cache error, or a focus failure (no match, read/parse error, invalid default-field dimension or exceeded query budget). The report is still written. |
-| `1` | No report: unreadable/out-of-scope asset, undiscoverable project, bad `--mount`, an invalid command line, or a failed write. |
+| `0` | Report produced, including evidence gaps, soft failures, system cache warnings and hard failures accepted with `--allow-partial`. |
+| `2` | `project` wrote a report with a hard failure in mapped asset reads, indexing, parsing, mount processing, explicit `--cache-file` use or focus analysis. |
+| `1` | No report. Possible causes include unreadable or out-of-scope assets, failed project discovery, invalid arguments, an existing destination or a failed write. |
 
-`"error"` is the fatal document only. It is never a report `status`.
+Usage errors print instructions on stderr. Runtime failures emit an error document with `status="error"` on stderr and to any permitted, writable `--output`. A refused or failed write reports the error on stderr only. Ignore any previous output file.
 
-`--allow-partial` changes hard failures to exit `0`; the partial status and failures remain. Plugin discovery errors are soft failures: they affect completeness without increasing `stats.failed` or causing strict exit `2`.
+`--allow-partial` changes only exit `2` to `0` and preserves the report status and failures. Plugin discovery errors affect completeness without increasing `stats.failed`. If the system cache is unavailable, the scan continues with a warning.

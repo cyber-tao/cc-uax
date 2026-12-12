@@ -11,6 +11,7 @@ const PCG_NODE_CLASS: &str = "/Script/PCG.PCGNode";
 const PCG_PIN_CLASS: &str = "/Script/PCG.PCGPin";
 const PCG_EDGE_CLASS: &str = "/Script/PCG.PCGEdge";
 
+#[derive(Default)]
 pub(crate) struct PcgAdapterResult {
     pub(crate) graph_exports_total: usize,
     pub(crate) graphs: Vec<PcgGraph>,
@@ -18,30 +19,27 @@ pub(crate) struct PcgAdapterResult {
 }
 
 pub(crate) fn build_pcg_graphs(exports: &[AssetExport]) -> PcgAdapterResult {
-    let by_index = exports
-        .iter()
-        .map(|export| (export.index, export))
-        .collect::<BTreeMap<_, _>>();
     let graph_exports = exports
         .iter()
         .filter(|export| export.class == PCG_GRAPH_CLASS)
         .collect::<Vec<_>>();
+    if graph_exports.is_empty() {
+        return PcgAdapterResult::default();
+    }
+    let by_index = exports
+        .iter()
+        .map(|export| (export.index, export))
+        .collect::<BTreeMap<_, _>>();
     let mut graphs = graph_exports
         .iter()
         .map(|export| build_graph(export, &by_index))
         .collect::<Vec<_>>();
     graphs.sort_by_key(|graph| graph.index);
 
-    let known_opaque = if graph_exports.is_empty() {
-        Vec::new()
-    } else {
-        collect_property_bag_gaps(exports)
-    };
-
     PcgAdapterResult {
         graph_exports_total: graph_exports.len(),
         graphs,
-        known_opaque,
+        known_opaque: collect_property_bag_gaps(exports),
     }
 }
 

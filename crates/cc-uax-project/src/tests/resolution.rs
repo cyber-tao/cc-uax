@@ -76,6 +76,44 @@ fn reference(asset: &mut AssetRecord, target: &str) {
 }
 
 #[test]
+fn an_external_linker_target_cannot_make_a_value_only_referencer_nonisolated() {
+    let root = temp_project("value_reference_isolation");
+    let mut a = record(&root, "/Game/A", &["A"]);
+    a.value_references.insert("/example/x".to_owned());
+    let mut b = record(&root, "/Game/B", &["B"]);
+    b.forward_references.insert("/Example/X".to_owned());
+    let alone = index(&root, vec![a.clone()], Vec::new());
+    let external = index(&root, vec![a.clone(), b.clone()], Vec::new());
+    for project in [&alone, &external] {
+        assert!(
+            project
+                .reachability
+                .isolated_project_assets
+                .contains("/Game/A")
+        );
+        assert!(!project.value_references.contains_key("/Game/A"));
+    }
+    assert!(external.forward["/Game/B"].contains("/Example/X"));
+
+    let plugin = root.join("Plugins/Example");
+    std::fs::create_dir_all(plugin.join("Content")).unwrap();
+    std::fs::write(plugin.join("Example.uplugin"), b"{}").unwrap();
+    let mut x = record(&root, "/Game/X", &["X"]);
+    x.package_path = "/Example/X".to_owned();
+    x.mount_root = "/Example".to_owned();
+    x.file_path = plugin.join("Content/X.uasset");
+    let mounted = index(&root, vec![a, b, x], Vec::new());
+    assert!(mounted.value_references["/Game/A"].contains("/Example/X"));
+    assert!(
+        !mounted
+            .reachability
+            .isolated_project_assets
+            .contains("/Game/A")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn redirect_resolution_keeps_the_saved_target_and_every_hop_without_rewriting_edges() {
     let root = temp_project("redirect_chain");
     let mut source = record(&root, "/Game/Source", &["Source"]);
@@ -451,11 +489,13 @@ fn inherited_saved_overrides_do_not_consume_the_field_budget_twice() {
     parent.analysis.resolution.classes[0].declared_properties[0].array_dim = 65_536;
     for repeats_declaration in [false, true] {
         let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", Some(0));
+        child.analysis.resolution.classes[0].saved_properties[0].name = "count".into();
         if repeats_declaration {
             child.analysis.resolution.classes[0].declared_properties =
                 parent.analysis.resolution.classes[0]
                     .declared_properties
                     .clone();
+            child.analysis.resolution.classes[0].declared_properties[0].name = "COUNT".into();
         }
         let project = index(&root, vec![parent.clone(), child], Vec::new());
         let values = project
@@ -463,6 +503,12 @@ fn inherited_saved_overrides_do_not_consume_the_field_budget_twice() {
             .unwrap();
         let fields = &values["/Game/Child.Child_C"];
         assert_eq!(fields.len(), 65_536);
+        let spelling = if repeats_declaration {
+            "COUNT"
+        } else {
+            "Count"
+        };
+        assert!(fields.iter().all(|field| field.property == spelling));
         assert_eq!(fields[0].source, DefaultValueSource::ExplicitSerialized);
         assert_eq!(fields[0].value, Some(DecodedValue::Integer(0)));
         assert_eq!(fields[65_535].array_index, 65_535);
@@ -483,6 +529,32 @@ fn inherited_saved_overrides_do_not_consume_the_field_budget_twice() {
 }
 
 #[test]
+fn mixed_case_saved_values_keep_one_spelling_without_hiding_ambiguous_overrides() {
+    let root = temp_project("saved_field_spellings");
+    let mut child = defaults(&root, "Child", "/Script/Engine.Actor", Some(13));
+    let class = &mut child.analysis.resolution.classes[0];
+    class.declared_properties.clear();
+    let mut sibling = class.saved_properties[0].clone();
+    sibling.name = "count".into();
+    class.saved_properties.push(sibling.clone());
+    sibling.array_index = 1;
+    class.saved_properties.push(sibling);
+    let project = index(&root, vec![child], Vec::new());
+    let values = project
+        .resolve_class_default_fields(&["/Game/Child.Child_C".into()])
+        .unwrap();
+    let fields = &values["/Game/Child.Child_C"];
+    assert_eq!(fields.len(), 2);
+    assert!(fields.iter().all(|field| field.property == "Count"));
+    assert_eq!(
+        fields[0].unresolved_reason,
+        Some(DefaultUnresolvedReason::AmbiguousSavedProperty)
+    );
+    assert_eq!(fields[1].value, Some(DecodedValue::Integer(13)));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn fixed_array_defaults_and_cdo_gaps_match_after_cache_reload() {
     use crate::cache::{CacheEntry, CachedParse, ProjectCache};
     use std::collections::HashMap;
@@ -498,6 +570,7 @@ fn fixed_array_defaults_and_cdo_gaps_match_after_cache_reload() {
         .saved_properties
         .push(last_value);
     let mut child = defaults(&root, "Child", "/Game/Parent.Parent_C", Some(0));
+    child.analysis.resolution.classes[0].saved_properties[0].name = "count".into();
     child.analysis.resolution.classes[0].saved_properties[0].array_index = 1;
     child.analysis.resolution.classes[0].archetype = Some("/Game/OldCdo.OldCdo".to_owned());
     let mut no_cdo = defaults(&root, "NoCdo", "/Game/Parent.Parent_C", None);
@@ -536,6 +609,7 @@ fn fixed_array_defaults_and_cdo_gaps_match_after_cache_reload() {
         (2, 30, DefaultValueSource::InheritedParentCdo),
     ] {
         let field = &fields[array_index];
+        assert_eq!(field.property, "Count");
         assert_eq!(field.array_index, array_index as i32);
         assert_eq!(field.value, Some(DecodedValue::Integer(value)));
         assert_eq!(field.source, source);
@@ -585,7 +659,7 @@ fn fixed_array_defaults_and_cdo_gaps_match_after_cache_reload() {
         .collect();
     {
         let mut cache = ProjectCache::open(&path).unwrap();
-        assert!(cache.store(&entries).unwrap());
+        assert!(cache.store(entries).unwrap());
     }
     let cache = ProjectCache::open(&path).unwrap();
     let warm_records = records
@@ -797,7 +871,7 @@ fn warm_cache_retains_typed_saved_defaults_and_redirector_evidence() {
     {
         let mut cache = ProjectCache::open(&path).unwrap();
         cache
-            .store(&HashMap::from([("Child".to_owned(), entry.clone())]))
+            .store(HashMap::from([("Child".to_owned(), entry.clone())]))
             .unwrap();
     }
     let cache = ProjectCache::open(&path).unwrap();
@@ -951,7 +1025,7 @@ fn cached_default_floats_keep_their_exact_bits_and_public_json() {
     {
         let mut cache = ProjectCache::open(&path).unwrap();
         cache
-            .store(&HashMap::from([("Child".to_owned(), entry)]))
+            .store(HashMap::from([("Child".to_owned(), entry)]))
             .unwrap();
     }
     let cache = ProjectCache::open(&path).unwrap();
@@ -1010,8 +1084,8 @@ fn nonfinite_saved_defaults_are_cached_and_reload_intact() {
         };
         let current = HashMap::from([("Child".to_owned(), entry)]);
         let mut cache = ProjectCache::open(&path).unwrap();
-        assert!(cache.store(&current).unwrap());
-        assert!(!cache.store(&current).unwrap());
+        assert!(cache.store(current.clone()).unwrap());
+        assert!(!cache.store(current).unwrap());
         drop(cache);
         let cache = ProjectCache::open(&path).unwrap();
         let entry = cache

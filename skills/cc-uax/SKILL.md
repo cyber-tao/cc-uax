@@ -16,22 +16,21 @@ A project report also carries the `FileVersionUE5` of each UE5-format package (`
 ## Establish the project report
 
 1. Locate the `.uproject` or `Content` directory. If several `.uproject` files share one Content tree (platform variants such as `Game.uproject`/`Game_Steam.uproject`), a directory or Content scan still succeeds: it reads the shared `Config/`, leaves `layout.project_file` unset, and records the candidates as a `config` diagnostic. Pass one `.uproject` explicitly only when you need that descriptor's own entry points. Plugin content roots under `Plugins/` are mounted automatically under their `.uplugin` name — read `mounts` in the report rather than assuming a plugin's directory name.
-2. Read the project report's config-derived `entry_points` first. Inspect raw `Config/DefaultEngine.ini`, `DefaultGame.ini`, or platform overrides only when a reported diagnostic or missing key requires it; do not copy unrelated config values into the analysis.
-3. Run exactly one project scan for the investigation:
+2. Create a base report in a new file. Include known focus packages and extra mounts in this scan.
 
-```bash
-cc-uax project "<PROJECT_OR_CONTENT_DIR>" --output "<REPORT.json>"
-```
+   ```bash
+   cc-uax project "<PROJECT_OR_CONTENT_DIR>" --output "<REPORT.json>"
+   ```
 
-Add content roots outside `Plugins/` with `--mount <PACKAGE_PREFIX=RELATIVE_DIR>`; it adds to the discovered mounts, and replaces only a root it names by name. Use `--focus <PACKAGE_OR_GLOB>` to attach full typed analyses for selected packages while retaining the single project inventory and reference graph. Both flags are repeatable.
+3. Check the exit code before reading the file. `0` and `2` produce reports. For `2`, inspect the hard failures before using any evidence. For `1`, read stderr and stop or correct the command. An existing output may be stale. Use `--overwrite` only for a disposable report you intend to replace.
 
-Keep strict mode enabled: it exits nonzero only for hard scan failures, while inherent partial or unsupported evidence keeps a truthful non-complete `status` and exits zero. A cooked, UE3, or otherwise out-of-scope package is `unsupported` evidence in the inventory, not a failure. Use `--allow-partial` only when the user explicitly accepts hard failures with a zero exit, and carry every failure and non-complete status into the conclusion. See [references/report-contract.md](references/report-contract.md) for the exact exit-code contract.
+4. Keep strict mode enabled unless the user explicitly accepts `--allow-partial`. A system cache warning allows the scan to continue. Failure of an explicit `--cache-file` is a hard failure. Inherent partial evidence and unsupported inventory entries can still exit zero. Carry every relevant failure and limitation into the conclusion.
 
-4. Inspect `schema_version`, `status`, `stats`, `reachability`, aggregate `analysis`, per-asset coverage/capabilities, `failures`, and `diagnostics` before analyzing gameplay. Read [references/report-contract.md](references/report-contract.md) when interpreting these fields.
+5. Inspect `schema_version`, `status`, `stats`, `reachability`, aggregate `analysis`, per-asset coverage and capabilities, `failures`, and `diagnostics`. Then use `entry_points` to trace configured roots. Inspect raw project config only to clarify a diagnostic or missing key and avoid copying unrelated settings. See [references/report-contract.md](references/report-contract.md) for field meanings and exit codes.
 
-Reports are sparse: empty or default fields (`null`, `[]`, `false`, `""`, `"None"`, `0`) are omitted. A missing field means the default — read it as absent, not as an error or an unfinished scan. See [references/report-contract.md](references/report-contract.md) for the current asset and project `schema_version` numbers.
+Reports are sparse. Check the requested view, `output.truncated` and any `@elided` markers before interpreting omitted counters or collections as zero or empty. Never infer a saved property value from a missing field.
 
-Do not run one reverse scan per asset. Reuse the project report's inventory and bidirectional adjacency.
+Reuse the inventory and both adjacency maps for related questions. If you need more evidence, rerun `project` with targeted `--focus <PACKAGE_OR_GLOB>` or `--mount <PACKAGE_PREFIX=DIR>` options. Both are repeatable. A mount can use a project-relative or absolute directory and replaces only the named root. Avoid a separate reverse scan per asset.
 
 ## Trace gameplay from configured roots
 
@@ -49,19 +48,19 @@ Start with the report's generated `reachability.configured_roots` and `reachabil
 6. Request a focused asset view when the project report lacks needed detail:
 
 ```bash
-cc-uax asset "<FILE.uasset>" --view logic --output "<ASSET.json>"
-cc-uax asset "<FILE.uasset>" --view properties --output "<ASSET.json>"
-cc-uax asset "<FILE.uasset>" --view references --output "<ASSET.json>"
+cc-uax asset "<FILE.uasset>" --view logic --output "<ASSET.logic.json>"
+cc-uax asset "<FILE.uasset>" --view properties --output "<ASSET.properties.json>"
+cc-uax asset "<FILE.uasset>" --view references --output "<ASSET.references.json>"
 ```
 
 Use `--view full` only for a bounded asset; it can be large.
 
-When the caller's context window is limited, pass `--max-output-bytes <N>` (UTF-8 bytes) to cap any `asset` or `project` render to the space that is actually available. The report stays valid JSON and preserves the top-level evidence skeleton; a top-level `output` block reports `truncated` and every elided section with its dropped-element count. `output.truncated=true` means the render was size-capped, not that evidence is incomplete — keep using `status` / coverage / capabilities, and re-query a narrower `--focus` or `--view` only to recover elided detail. [references/report-contract.md](references/report-contract.md) lists exactly which fields survive and the two limits of the guarantee.
+Use `--max-output-bytes <N>` to budget rendered UTF-8 JSON. Ordered bytecode operations are the first detail removed. Focused analyses take priority over inventory when shortening sections, but an elided package loses its nested evidence. Only top-level evidence is protected. The minimum report can exceed the budget. `output.truncated=true` signals omitted detail or an over-budget minimum report. Use `status`, coverage and capabilities to judge completeness. Narrow `--focus` or `--view`, or raise the budget to recover missing detail.
 
 ## Use derived Blueprint and dependency evidence
 
-- The logic view carries `blueprint_semantics` (macros, Timelines, curves, animation nodes, variable declarations). Its records hold identity, links and scalar summaries only; read structured settings from `exports[evidence.export_index].properties` at `evidence.property_path`. Request `--view full` (or `--focus`) only when ordered bytecode `operations` matter; the logic view keeps the bytecode summary and references.
-- For every default-value claim, cite `focused_defaults` `source`, `source_class` and `unresolved_reason`. `declared_default_omitted` with `omitted_equals_type_default` means the declaring Blueprint's CDO left the property at its type's empty value (0, false, empty); say so without inventing a value. Treat `native_default_unknown` as a `partial` claim: the C++ default is not in the assets.
+- The logic view carries `blueprint_semantics` for macros, Timelines, curves, animation nodes and variable declarations. Find the entry where `exports[].index == evidence.export_index` and follow `evidence.property_path` in its `properties`. The package index starts at 1. If the export or property was elided, recover it before citing the setting. Use `--view full` or `--focus` when ordered bytecode `operations` matter.
+- For every default-value claim, cite `focused_defaults` fields `source`, `source_class` and `unresolved_reason`. For `declared_default_omitted`, infer the type’s empty value only with `omitted_equals_type_default`. Keep `declared_not_serialized` and `struct_value_missing` unresolved. Treat `native_default_unknown` as a partial claim because the assets do not include the C++ default.
 - Use `macro_closures` for macro bodies. When one is incomplete only because engine macros are missing (`dependency_issues` names a package under `/Engine/EditorBlueprintResources/`), mount that directory with `--mount "/Engine/EditorBlueprintResources=<UE_ROOT>/Engine/Content/EditorBlueprintResources"` or mark the macro-dependent claims `partial`.
 - In resource audits, cite `dependency_resolutions` for redirector chains and missing packages. `object_not_serialized` says only that the saved export table lacks the object; do not treat it as proof of breakage.
 - Record the `cc-uax --version` line (build revision and schema versions) with every report you keep.

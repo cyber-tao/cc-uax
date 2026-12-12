@@ -1,5 +1,6 @@
 pub mod args;
 mod budget;
+mod output;
 
 use crate::args::{AssetArgs, AssetViewArg, Cli, Command, ProjectArgs};
 use anyhow::{Context, Result};
@@ -12,11 +13,11 @@ use cc_uax_project::{
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
+/// Bumped to 19 for corrected reachability, default-field and coverage semantics.
 /// Bumped to 18 for bounded default queries with Focus failures, independent cook
 /// configurations, transitive ownership and plugin discovery failure evidence.
 /// Bumped to 17: `focused_defaults` gained the `declared_default_omitted` source, so
@@ -54,66 +55,76 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 18;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 19;
 
 pub fn run(cli: Cli) -> ExitCode {
-    match execute(&cli) {
-        Ok(exit) => exit,
-        Err(error) => {
-            // Error documents use the schema of the command that produced them, so an
-            // asset failure is not mislabeled with the project report schema.
-            let schema_version = match &cli.command {
-                Command::Asset(_) => cc_uax_core::ASSET_ANALYSIS_SCHEMA_VERSION,
-                Command::Project(_) => PROJECT_REPORT_SCHEMA_VERSION,
-            };
-            let failure = CommandFailure {
-                schema_version,
-                status: "error",
-                message: format!("{error:#}"),
-            };
-            let text = render_json(&failure, cli.compact)
-                .unwrap_or_else(|_| "{\"status\":\"error\"}".to_string());
-            // Overwrite --output with the error document so a stale prior report
-            // is never left behind to be read as a fresh success.
-            if let Some(path) = cli.output.as_deref() {
-                let _ = fs::write(path, format!("{text}\n"));
+    let result = match &cli.command {
+        Command::Asset(args) => {
+            if let Err(error) = output::validate(&cli, &args.file, None) {
+                return fail(&cli, error, false);
             }
-            let _ = writeln!(io::stderr().lock(), "{text}");
-            ExitCode::FAILURE
+            analyze_asset(args)
+                .and_then(|asset| render_report(asset, &cli))
+                .map(|text| (text, ExitCode::SUCCESS))
         }
+        Command::Project(args) => {
+            let layout = ProjectLayout::discover(&args.root).with_context(|| {
+                format!("failed to discover project from {}", args.root.display())
+            });
+            let policy = cache_policy(args);
+            let cache = match &policy {
+                CachePathPolicy::CustomFile(path) => Some(path.clone()),
+                _ => layout
+                    .as_ref()
+                    .ok()
+                    .and_then(|layout| policy.resolve(layout).ok().flatten()),
+            };
+            if let Err(error) = output::validate(&cli, &args.root, cache.as_deref()) {
+                return fail(&cli, error, false);
+            }
+            layout
+                .and_then(|layout| analyze_project(args, layout, policy))
+                .and_then(|(report, failed)| {
+                    let exit = if failed {
+                        ExitCode::from(2)
+                    } else {
+                        ExitCode::SUCCESS
+                    };
+                    Ok((render_report(report, &cli)?, exit))
+                })
+        }
+    };
+    let (text, exit) = match result {
+        Ok(result) => result,
+        Err(error) => return fail(&cli, error, true),
+    };
+    match output::write(&cli, &text) {
+        Ok(()) => exit,
+        Err(error) => fail(&cli, error, false),
     }
 }
 
-fn execute(cli: &Cli) -> Result<ExitCode> {
-    match &cli.command {
-        Command::Asset(args) => {
-            let analysis = analyze_asset(args)?;
-            write_json(
-                analysis,
-                cli.compact,
-                cli.max_output_bytes,
-                cli.output.as_deref(),
-            )?;
-            // A produced report exits 0. `status` carries evidence completeness;
-            // inherent partial/unsupported evidence is not a process failure. Only
-            // an unreadable or unparseable file (the `?` above) exits nonzero.
-            Ok(ExitCode::SUCCESS)
-        }
-        Command::Project(args) => {
-            let (report, hard_failure) = analyze_project(args)?;
-            write_json(
-                report,
-                cli.compact,
-                cli.max_output_bytes,
-                cli.output.as_deref(),
-            )?;
-            Ok(if hard_failure {
-                ExitCode::from(2)
-            } else {
-                ExitCode::SUCCESS
-            })
-        }
+// Never try a second write after an output refusal or a failed publish.
+fn fail(cli: &Cli, error: anyhow::Error, write_document: bool) -> ExitCode {
+    let schema_version = match &cli.command {
+        Command::Asset(_) => cc_uax_core::ASSET_ANALYSIS_SCHEMA_VERSION,
+        Command::Project(_) => PROJECT_REPORT_SCHEMA_VERSION,
+    };
+    let mut failure = CommandFailure {
+        schema_version,
+        status: "error",
+        message: format!("{error:#}"),
+    };
+    let mut text = render_json(&failure, cli.compact).expect("error documents are serializable");
+    if write_document
+        && cli.output.is_some()
+        && let Err(write_error) = output::write(cli, &text)
+    {
+        failure.message.push_str(&format!("; {write_error:#}"));
+        text = render_json(&failure, cli.compact).expect("error documents are serializable");
     }
+    let _ = writeln!(io::stderr().lock(), "{text}");
+    ExitCode::FAILURE
 }
 
 fn analyze_asset(args: &AssetArgs) -> Result<AssetAnalysis> {
@@ -127,18 +138,20 @@ fn analyze_asset(args: &AssetArgs) -> Result<AssetAnalysis> {
     .map_err(|message| anyhow::anyhow!("failed to analyze {}: {message}", args.file.display()))?
 }
 
-fn analyze_project(args: &ProjectArgs) -> Result<(ProjectReport, bool)> {
-    let layout = ProjectLayout::discover(&args.root)
-        .with_context(|| format!("failed to discover project from {}", args.root.display()))?;
+fn analyze_project(
+    args: &ProjectArgs,
+    layout: ProjectLayout,
+    cache: CachePathPolicy,
+) -> Result<(ProjectReport, bool)> {
     let mounts = project_mounts(&layout, &args.mount)?;
-    let scanner = ProjectScanner::with_mounts(layout.clone(), mounts);
+    let scanner = ProjectScanner::with_mounts(layout, mounts);
     let options = ScanOptions {
         mode: if args.allow_partial {
             ScanMode::AllowPartial
         } else {
             ScanMode::Strict
         },
-        cache: cache_policy(args),
+        cache,
     };
     // Strict exit 2 is reserved for hard scan failures (read/parse/index/mount/
     // cache). Inherent partial evidence — e.g. known-opaque compiled RigVM
@@ -199,8 +212,9 @@ fn analyze_focused_assets(
     let mut selected = BTreeSet::new();
     for pattern in focus {
         let mut matched = false;
+        let matches = package_matcher(pattern);
         for package in index.assets.keys() {
-            if package_matches(pattern, package) {
+            if matches(package) {
                 matched = true;
                 selected.insert(package.clone());
             }
@@ -286,10 +300,13 @@ fn analyze_focused_package(index: &ProjectIndex, package: &str) -> FocusOutcome 
     }
 }
 
-fn package_matches(pattern: &str, package: &str) -> bool {
-    let pattern = strip_asset_extension(pattern);
-    let pattern = strip_object_name(pattern);
-    glob_match(pattern, package)
+fn package_matcher(pattern: &str) -> impl Fn(&str) -> bool + '_ {
+    let pattern = strip_object_name(strip_asset_extension(pattern));
+    let glob = pattern.contains(['*', '?']).then(|| glob_tokens(pattern));
+    move |package| match &glob {
+        Some(tokens) => glob_match(tokens, package),
+        None => pattern.eq_ignore_ascii_case(package),
+    }
 }
 
 fn strip_object_name(value: &str) -> &str {
@@ -305,116 +322,55 @@ enum GlobToken {
     Star,
     GlobStar,
     AnyChar,
-    Literal(u8),
+    Literal(char),
 }
 
 fn glob_tokens(pattern: &str) -> Vec<GlobToken> {
-    let bytes = pattern.as_bytes();
     let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'*' => {
-                if bytes.get(i + 1) == Some(&b'*') {
-                    tokens.push(GlobToken::GlobStar);
-                    i += 2;
-                    while bytes.get(i) == Some(&b'*') {
-                        i += 1;
-                    }
-                } else {
-                    tokens.push(GlobToken::Star);
-                    i += 1;
-                }
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        tokens.push(match c {
+            '*' if chars.next_if_eq(&'*').is_some() => {
+                while chars.next_if_eq(&'*').is_some() {}
+                GlobToken::GlobStar
             }
-            b'?' => {
-                tokens.push(GlobToken::AnyChar);
-                i += 1;
-            }
-            byte => {
-                tokens.push(GlobToken::Literal(byte));
-                i += 1;
-            }
-        }
+            '*' => GlobToken::Star,
+            '?' => GlobToken::AnyChar,
+            c => GlobToken::Literal(c),
+        });
     }
     tokens
 }
 
-fn glob_match(pattern: &str, value: &str) -> bool {
-    let value = value.as_bytes();
-    let value_len = value.len();
-    let mut prev = vec![false; value_len + 1];
-    let mut curr = vec![false; value_len + 1];
-    prev[0] = true;
-    for token in glob_tokens(pattern) {
-        curr.iter_mut().for_each(|slot| *slot = false);
-        match token {
-            // `*` extends the match only over non-separator characters.
-            GlobToken::Star => {
-                curr[0] = prev[0];
-                for index in 1..=value_len {
-                    curr[index] = prev[index] || (curr[index - 1] && value[index - 1] != b'/');
-                }
-            }
-            // `**` extends the match over any characters, separators included.
-            GlobToken::GlobStar => {
-                curr[0] = prev[0];
-                for index in 1..=value_len {
-                    curr[index] = prev[index] || curr[index - 1];
-                }
-            }
-            GlobToken::AnyChar => {
-                for index in 1..=value_len {
-                    curr[index] = prev[index - 1] && value[index - 1] != b'/';
-                }
-            }
-            GlobToken::Literal(byte) => {
-                for index in 1..=value_len {
-                    curr[index] = prev[index - 1] && byte.eq_ignore_ascii_case(&value[index - 1]);
-                }
-            }
-        }
-        std::mem::swap(&mut prev, &mut curr);
+fn glob_match(tokens: &[GlobToken], value: &str) -> bool {
+    // matches[i] tracks the first i tokens. A star can either consume the
+    // current character or match nothing after the preceding token.
+    let mut matches = vec![false; tokens.len() + 1];
+    matches[0] = true;
+    for (i, token) in tokens.iter().enumerate() {
+        matches[i + 1] = matches[i] && matches!(token, GlobToken::Star | GlobToken::GlobStar);
     }
-    prev[value_len]
+    for c in value.chars() {
+        let mut diagonal = matches[0];
+        matches[0] = false;
+        for (i, token) in tokens.iter().enumerate() {
+            let previous = matches[i + 1];
+            matches[i + 1] = match token {
+                GlobToken::Star => matches[i] || (previous && c != '/'),
+                GlobToken::GlobStar => matches[i] || previous,
+                GlobToken::AnyChar => diagonal && c != '/',
+                GlobToken::Literal(literal) => diagonal && c.eq_ignore_ascii_case(literal),
+            };
+            diagonal = previous;
+        }
+    }
+    matches[tokens.len()]
 }
 
-fn write_json<T: budget::BudgetSource>(
-    value: T,
-    compact: bool,
-    max_output_bytes: Option<usize>,
-    output: Option<&Path>,
-) -> Result<()> {
-    let text = match max_output_bytes {
-        Some(budget) => budget::render_within_budget(value, budget, compact)?,
-        None => render_json(&value, compact)?,
-    };
-    match output {
-        Some(path) => {
-            // Write atomically: render to a sibling temp file, then rename it over the
-            // target, so an interrupted run never leaves a truncated report that a
-            // caller could read as a successful one. The sibling carries the process
-            // id so two runs writing the same `-o` cannot race on one temp file.
-            let mut tmp = path.as_os_str().to_os_string();
-            tmp.push(format!(".{}.tmp", std::process::id()));
-            let tmp = PathBuf::from(tmp);
-            // A failure of either step must not leave the sibling behind: it is named
-            // by process id, so nothing would ever reuse or clean it.
-            if let Err(error) = fs::write(&tmp, format!("{text}\n")) {
-                let _ = fs::remove_file(&tmp);
-                return Err(error).with_context(|| format!("failed to write {}", tmp.display()));
-            }
-            if let Err(error) = fs::rename(&tmp, path) {
-                let _ = fs::remove_file(&tmp);
-                return Err(error).with_context(|| format!("failed to write {}", path.display()));
-            }
-            Ok(())
-        }
-        None => {
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(text.as_bytes())?;
-            stdout.write_all(b"\n")?;
-            Ok(())
-        }
+fn render_report<T: budget::BudgetSource>(value: T, cli: &Cli) -> Result<String> {
+    match cli.max_output_bytes {
+        Some(budget) => budget::render_within_budget(value, budget, cli.compact),
+        None => render_json(&value, cli.compact),
     }
 }
 
@@ -709,47 +665,53 @@ mod tests {
 
     #[test]
     fn report_contract_declares_the_code_schema_versions() {
-        // report-contract.md is the single source of truth for schema numbers,
-        // so the versions it declares must equal the constants the code emits.
+        let asset = cc_uax_core::ASSET_ANALYSIS_SCHEMA_VERSION;
+        let project = PROJECT_REPORT_SCHEMA_VERSION;
+        let index = cc_uax_project::PROJECT_INDEX_SCHEMA_VERSION;
         let contract = include_str!("../../../skills/cc-uax/references/report-contract.md");
-        let marker = "schema version `";
-        let declared: std::collections::BTreeSet<u32> = contract
-            .match_indices(marker)
-            .filter_map(|(index, _)| {
-                let rest = &contract[index + marker.len()..];
-                rest[..rest.find('`')?].parse::<u32>().ok()
-            })
-            .collect();
-        assert!(
-            !declared.is_empty(),
-            "no schema versions declared in report-contract.md"
-        );
-        let expected: std::collections::BTreeSet<u32> = [
-            cc_uax_core::ASSET_ANALYSIS_SCHEMA_VERSION,
-            PROJECT_REPORT_SCHEMA_VERSION,
-        ]
-        .into();
-        assert_eq!(
-            declared, expected,
-            "report-contract.md schema numbers drifted from the code constants"
-        );
+        let versions =
+            format!("asset schema {asset}, project schema {project}, index schema {index}");
+        for document in [
+            contract,
+            include_str!("../../../website/docs/guide/cli.md"),
+            include_str!("../../../website/docs/zh/guide/cli.md"),
+        ] {
+            assert!(document.contains(&versions), "missing {versions}");
+        }
+        assert!(contract.contains(&format!("Asset reports use schema version `{asset}`")));
+        assert!(contract.contains(&format!("Project reports use schema version `{project}`")));
+        for (guide, labels) in [
+            (
+                include_str!("../../../website/docs/guide/architecture.md"),
+                ["Asset", "project", "index"],
+            ),
+            (
+                include_str!("../../../website/docs/zh/guide/architecture.md"),
+                ["资产", "项目", "索引"],
+            ),
+        ] {
+            for (label, version) in labels.into_iter().zip([asset, project, index]) {
+                let expected = format!("{label} schema {version}");
+                assert!(guide.contains(&expected), "missing {expected}");
+            }
+        }
     }
 
     #[test]
     fn glob_matching_is_case_insensitive_and_supports_wildcards() {
-        assert!(glob_match("/Game/**/BP_*", "/game/Actors/BP_Player"));
-        assert!(glob_match("/Game/Map?", "/Game/Map1"));
-        assert!(!glob_match("/Game/Map?", "/Game/Map12"));
-        // `*` stays within a path segment; `**` crosses separators.
-        assert!(glob_match(
-            "/Game/Blueprints/*",
-            "/Game/Blueprints/BP_Player"
-        ));
-        assert!(!glob_match(
+        let matches = |pattern: &str, value: &str| package_matcher(pattern)(value);
+        assert!(matches("/Game/**/BP_*", "/game/Actors/BP_Player"));
+        assert!(matches("/Game/Map?", "/Game/Map1"));
+        assert!(!matches("/Game/Map?", "/Game/Map12"));
+        assert!(matches("/Game/BP_?", "/Game/BP_猫"));
+        assert!(!matches("/Game/BP_???", "/Game/BP_猫"));
+        assert!(!matches("/Game/?", "/Game//"));
+        assert!(matches("/Game/Blueprints/*", "/Game/Blueprints/BP_Player"));
+        assert!(!matches(
             "/Game/Blueprints/*",
             "/Game/Blueprints/Sub/BP_Player"
         ));
-        assert!(glob_match(
+        assert!(matches(
             "/Game/Blueprints/**",
             "/Game/Blueprints/Sub/BP_Player"
         ));
@@ -757,13 +719,11 @@ mod tests {
 
     #[test]
     fn exact_package_match_is_supported() {
-        assert!(package_matches(
+        for pattern in [
             "/Game/Actors/BP_Player",
-            "/Game/Actors/BP_Player"
-        ));
-        assert!(package_matches(
             "/Game/Actors/BP_Player.BP_Player_C",
-            "/Game/Actors/BP_Player"
-        ));
+        ] {
+            assert!(package_matcher(pattern)("/game/Actors/BP_Player"));
+        }
     }
 }

@@ -146,20 +146,10 @@ pub(crate) fn render_within_budget<T: BudgetSource>(
     }
 
     let mut elided: Vec<Value> = Vec::new();
-    // Nothing to elide when the whole report plus its (then empty) `output` block
-    // already fits. Charging the flat reserve here made every budget behave as if
-    // it were 512 bytes smaller, so a report that fit comfortably still lost
-    // property values and pins and was labelled truncated.
-    if measure(&root, compact) <= elision_target(budget, compact, &elided) {
-        insert_output_block(&mut root, false, budget, 0, &elided);
-        let emitted = measure(&root, compact);
-        insert_output_block(&mut root, false, budget, emitted, &elided);
-        // The probe that sized the block was `{"output":…}` with `truncated:true`;
-        // appending to a real document also costs the separating comma and the
-        // longer `false`, so a report within a byte or two of the target could
-        // still land over the cap. Check the real render and fall through to
-        // elision rather than trust the estimate.
-        if measure(&root, compact) <= budget {
+    // Count the actual document, including the comma, indentation and
+    // emitted_bytes digits. A reserve would discard detail from reports that fit.
+    if measure(&root, compact) <= budget {
+        if size_with_output(&mut root, compact, false, budget, &elided) <= budget {
             return render(&root, compact);
         }
         if let Value::Object(map) = &mut root {
@@ -210,18 +200,32 @@ pub(crate) fn render_within_budget<T: BudgetSource>(
         }
     }
 
-    let truncated = !elided.is_empty();
-    // Two-pass to report the emitted size: render once with a zero placeholder to
-    // size the document, then embed that length. The embedded value is within a
-    // few bytes of the true final length (digit count of the number itself).
-    // `truncated` also covers the case where the skeleton floor alone still
-    // exceeds a very small budget with nothing left to elide.
-    let reduced = measure(&root, compact);
-    let truncated = truncated || reduced > budget;
-    insert_output_block(&mut root, truncated, budget, 0, &elided);
-    let emitted = measure(&root, compact);
-    insert_output_block(&mut root, truncated, budget, emitted, &elided);
+    // We already tried the complete document. Even when nothing could be
+    // elided the minimum document (including output) exceeds this budget.
+    size_with_output(&mut root, compact, true, budget, &elided);
     render(&root, compact)
+}
+
+// Replacing a one-digit placeholder changes no other serialized bytes.
+// A carry (e.g. 999 -> 1002) may add another digit.
+fn size_with_output(
+    root: &mut Value,
+    compact: bool,
+    truncated: bool,
+    budget: usize,
+    elided: &[Value],
+) -> usize {
+    insert_output_block(root, truncated, budget, 0, elided);
+    let measured = measure(root, compact);
+    let mut bytes = measured;
+    loop {
+        let exact = measured.saturating_add(bytes.ilog10() as usize);
+        if exact == bytes {
+            root["output"]["emitted_bytes"] = json!(bytes);
+            return bytes;
+        }
+        bytes = exact;
+    }
 }
 
 /// What appending the `output` block costs a real document, for a given set of
@@ -242,11 +246,6 @@ fn output_block_size(budget: usize, compact: bool, elided: &[Value]) -> usize {
     }
 }
 
-/// How large the report may be before the `output` block is appended.
-fn elision_target(budget: usize, compact: bool, elided: &[Value]) -> usize {
-    budget.saturating_sub(output_block_size(budget, compact, elided))
-}
-
 /// An upper bound on the `output` block: every tier reporting, with the widest
 /// numbers any of its fields could hold.
 ///
@@ -257,7 +256,7 @@ fn worst_case_block_size(compact: bool) -> usize {
         .iter()
         .map(|label| json!({ "section": label, "dropped_elements": usize::MAX }))
         .collect();
-    output_block_size(usize::MAX, compact, &elided)
+    output_block_size(usize::MAX, compact, &elided).saturating_add(1) // separating comma
 }
 
 fn insert_output_block(
@@ -422,7 +421,8 @@ fn tier_graph_elements(value: &mut Value) -> usize {
 /// Top-level detail sections, in priority order, that the truncation and
 /// wholesale-elision tiers operate on. The evidence skeleton
 /// (status/coverage/capabilities/diagnostics/known_opaque/reachability) is not
-/// listed here and is therefore always preserved. `imports`/`references` rank
+/// listed here and is therefore always preserved. Explicitly requested focused
+/// analyses take precedence over unrelated inventory entries. `imports`/`references` rank
 /// below the decoded exports and graphs: reference metadata is shed before core
 /// evidence when the budget is tight. `editor_only_references` repeats a subset of
 /// `forward`, so it goes right after the adjacency it annotates. `value_references`
@@ -437,10 +437,10 @@ const DETAIL_SECTION_KEYS: [&str; 18] = [
     "state_tree_graphs",
     "imports",
     "references",
-    "inventory",
     "focused",
     "focused_defaults",
     "macro_closures",
+    "inventory",
     "dependency_resolutions",
     "forward",
     "reverse",
@@ -1263,6 +1263,39 @@ mod tests {
             ] {
                 assert!(parsed[key]["@elided"].is_number(), "{key}: {parsed}");
             }
+        }
+    }
+
+    #[test]
+    fn output_block_counts_towards_the_minimum_document() {
+        for compact in [true, false] {
+            for width in [32, 910, 990, 9_906] {
+                let report = json!({"status":"complete","summary":"猫".repeat(width / 3)});
+                let bare = measure(&report, compact);
+                for budget in [bare, bare + 1, bare + 60, bare + 120, bare + 150] {
+                    let text = render_within_budget(&report, budget, compact).unwrap();
+                    let doc: Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(doc["output"]["emitted_bytes"], text.len());
+                    assert_eq!(doc["output"]["truncated"], text.len() > budget);
+                    assert_eq!(doc["output"]["elided"], json!([]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn focused_packages_take_precedence_over_the_inventory_prefix() {
+        let report = json!({
+            "inventory": (0..100).map(|i|json!({"package":i,"detail":"x".repeat(400)})).collect::<Vec<_>>(),
+            "focused": {"/Game/One":{"status":"complete"},"/Game/Two":{"status":"partial"}},
+        });
+        for compact in [true, false] {
+            let text = render_within_budget(&report, 3000, compact).unwrap();
+            let doc: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(doc["focused"], report["focused"]);
+            assert!(doc["inventory"].as_array().unwrap().len() < 100);
+            assert_eq!(doc["output"]["emitted_bytes"], text.len());
+            assert!(text.len() <= 3000);
         }
     }
 }

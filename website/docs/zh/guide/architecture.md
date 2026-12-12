@@ -34,13 +34,13 @@ cc-uax-cli ──> cc-uax-project ──> cc-uax-core
 
 ## 从旧版 schema 迁移 API
 
-资产 schema 17 和项目 schema 18 表示当前报告语义；索引 schema 32 使旧语义的分析缓存失效。SQLite 存储 schema 没有改变。
+资产 schema 18 和项目 schema 19 表示当前报告语义。索引 schema 33 会使旧的分析摘要失效。SQLite 的 `user_version` 仍为 5。写入前会检查缓存归属，旧版未标记的缓存还需核验表结构与工具身份。
 
 `ProjectIndex::resolve_class_default_fields(&[String])` 返回 `Result<BTreeMap<String, Vec<DefaultValueResolution>>, DefaultFieldError>`。调用方须传播或处理 `InvalidArrayDimension` 和 `BudgetExceeded`，不能把查询失败变成成功的空默认值。65,536 条查询预算覆盖传入的整个类列表。CLI 将这些错误记录为 `stage=focus`，保留报告，strict 模式退出 `2`，`--allow-partial` 退出 `0`。
 
 `ProjectLayout::plugin_content_roots()` 返回 `(Vec<PluginContentRoot>, Vec<ScanFailure>)`。直接调用方须随 roots 保留发现失败。`MountTable::default_for` 和 `MountTable::resolve` 会自动保留它们；不经过 `ProjectScanner` 使用 mounts 时，可通过 `discovery_failures()` 读取。
 
-没有新增 CLI 选项或 `ConfigReference` 字段。cook 根集合合并默认配置与各平台独立求值结果，归属闭包包含传递子级，宏依赖只沿被调用的图体加载。输出和失败语义见 [CLI](./cli.md) 与[报告](./reports.md)。
+迁移调用脚本时，为 `--output` 使用新文件名。需要替换已有普通文件时显式加 `--overwrite`。只有退出码为 `0` 或 `2` 才能读取本次报告。详见 [CLI](./cli.md) 和[报告](./reports.md)。
 
 `website/` 中的公开站点不是 Cargo workspace 成员，由 GitHub Actions（`.github/workflows/pages.yml`）构建并发布到 GitHub Pages。在本地开发站点：
 

@@ -366,11 +366,6 @@ impl StateTreeCoverage {
 pub(super) fn compute_state_tree_coverage(
     adapter: &state_tree::StateTreeAdapterResult,
 ) -> StateTreeCoverage {
-    let graphs_decoded = adapter
-        .graphs
-        .iter()
-        .filter(|graph| graph.editor_data_index.is_some())
-        .count();
     let states_decoded = adapter.graphs.iter().map(|graph| graph.states.len()).sum();
     let states = || adapter.graphs.iter().flat_map(|graph| &graph.states);
     // Tree-wide evaluators/global tasks and per-state single tasks are logic too;
@@ -400,7 +395,7 @@ pub(super) fn compute_state_tree_coverage(
         .sum::<usize>();
     let transitions_decoded = states().map(|state| state.transitions.len()).sum::<usize>();
     StateTreeCoverage {
-        graphs_decoded,
+        graphs_decoded: adapter.graphs_decoded,
         states_decoded,
         tasks_decoded,
         conditions_decoded,

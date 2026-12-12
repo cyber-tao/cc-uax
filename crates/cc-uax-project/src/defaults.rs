@@ -100,6 +100,25 @@ pub struct DefaultValueResolution {
     pub unresolved_reason: Option<DefaultUnresolvedReason>,
 }
 
+/// One case-insensitive field across the class chain. The closest declaration
+/// supplies the spelling for every element, including overrides on a child.
+/// Without a declaration, keep the first saved spelling.
+struct FieldIndices<'a> {
+    name: &'a str,
+    declared_dimension: i32,
+    indices: BTreeSet<i32>,
+}
+
+impl<'a> FieldIndices<'a> {
+    fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            declared_dimension: 0,
+            indices: BTreeSet::new(),
+        }
+    }
+}
+
 impl ProjectIndex {
     /// Resolves fields named by saved Blueprint declarations and CDO overrides,
     /// including declarations inherited from indexed Blueprint parents.
@@ -115,8 +134,7 @@ impl ProjectIndex {
         classes
             .iter()
             .map(|class| {
-                let mut fields = BTreeSet::new();
-                let mut declared_dimensions = BTreeMap::new();
+                let mut fields = BTreeMap::new();
                 let mut current = class.clone();
                 let mut visited = BTreeSet::new();
                 while visited.insert(current.to_ascii_lowercase()) {
@@ -148,19 +166,17 @@ impl ProjectIndex {
                                 dimension: declaration.array_dim,
                             });
                         }
-                        let covered = declared_dimensions
-                            .get(&declaration.name)
-                            .copied()
-                            .unwrap_or(0);
+                        let field = fields
+                            .entry(declaration.name.to_ascii_lowercase())
+                            .or_insert_with(|| FieldIndices::new(&declaration.name));
+                        let covered = field.declared_dimension;
                         if declaration.array_dim <= covered {
                             continue;
                         }
-                        let existing = fields
-                            .range(
-                                (declaration.name.clone(), covered)
-                                    ..(declaration.name.clone(), declaration.array_dim),
-                            )
-                            .count();
+                        if covered == 0 {
+                            field.name = &declaration.name;
+                        }
+                        let existing = field.indices.range(covered..declaration.array_dim).count();
                         let additional = (declaration.array_dim - covered) as usize - existing;
                         remaining = remaining.checked_sub(additional).ok_or_else(|| {
                             DefaultFieldError::BudgetExceeded {
@@ -168,21 +184,20 @@ impl ProjectIndex {
                                 limit: MAX_DEFAULT_FIELD_QUERIES,
                             }
                         })?;
-                        for array_index in covered..declaration.array_dim {
-                            fields.insert((declaration.name.clone(), array_index));
-                        }
-                        declared_dimensions.insert(declaration.name.clone(), declaration.array_dim);
+                        field.indices.extend(covered..declaration.array_dim);
+                        field.declared_dimension = declaration.array_dim;
                     }
                     for property in &defaults.saved_properties {
-                        let key = (property.name.clone(), property.array_index);
-                        if !fields.contains(&key) {
+                        let field = fields
+                            .entry(property.name.to_ascii_lowercase())
+                            .or_insert_with(|| FieldIndices::new(&property.name));
+                        if field.indices.insert(property.array_index) {
                             remaining = remaining.checked_sub(1).ok_or_else(|| {
                                 DefaultFieldError::BudgetExceeded {
                                     class: class.clone(),
                                     limit: MAX_DEFAULT_FIELD_QUERIES,
                                 }
                             })?;
-                            fields.insert(key);
                         }
                     }
                     let Some(parent) = &defaults.parent_class else {
@@ -190,11 +205,17 @@ impl ProjectIndex {
                     };
                     current = qualify_object(&asset.package_path, parent);
                 }
+                let mut fields = fields.into_values().collect::<Vec<_>>();
+                fields.sort_unstable_by_key(|field| field.name);
                 let values = fields
-                    .iter()
-                    .map(|(property, index)| {
-                        self.resolve_default_using(class, property, *index, &resolver)
+                    .into_iter()
+                    .flat_map(|field| {
+                        field
+                            .indices
+                            .into_iter()
+                            .map(move |index| (field.name, index))
                     })
+                    .map(|(name, index)| self.resolve_default_using(class, name, index, &resolver))
                     .collect();
                 Ok((class.clone(), values))
             })

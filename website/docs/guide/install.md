@@ -16,20 +16,22 @@ curl -fsSL https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.sh 
 ## Windows PowerShell
 
 ```powershell
-irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1')))
 ```
 
-Set `INSTALL_DIR` to change the binary directory, `VERSION` to pin a release tag, or `NO_SKILL=1` to skip copying the agent skill.
+Run `cc-uax --version` to check which build your shell uses. Set `INSTALL_DIR` to change the binary directory or `VERSION` to pin a release tag. Set `NO_SKILL=1` to leave skills untouched during installation or removal.
 
-To uninstall a prebuilt release (binary, user `PATH` entry on Windows, and installed skills):
+## Uninstall a prebuilt release
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.sh | bash -s -- uninstall
 ```
 
 ```powershell
-$env:UNINSTALL='1'; irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1'))) -Uninstall
 ```
+
+Use the same `INSTALL_DIR` if you customized it. Uninstall removes only unchanged items owned by that channel. Pre-existing Windows user `PATH` entries, unrecognized older installations and manually changed content are preserved.
 
 ## Build from source
 
@@ -44,7 +46,7 @@ cargo build -p cc-uax-cli --release --locked
 The binary is written to `target/release/cc-uax` (`.exe` on Windows). From a checkout, install the binary **and** refresh agent skills with:
 
 ```bash
-./dev-install.sh
+bash dev-install.sh
 ```
 
 ```powershell
@@ -53,23 +55,31 @@ The binary is written to `target/release/cc-uax` (`.exe` on Windows). From a che
 
 `dev-install` incrementally `cargo build`s the release binary into `~/.cargo/bin` and links `skills/cc-uax/` into the Claude Code, Codex, and Agents skill directories. `cargo install --path crates/cc-uax-cli --locked` installs only the binary; it does not install the skill.
 
-If both a release install and a checkout install are present, the scripts explain which `cc-uax` `PATH` will run and ask whether to remove the other copy. Piped one-liners cannot prompt; they keep both. `-ReplaceOther` / `REPLACE_OTHER=1` and `-KeepBoth` / `KEEP_BOTH=1` select without a prompt.
+## Using both channels
+
+When another installation is present, choose `-KeepBoth` / `KEEP_BOTH=1` to keep both binaries or `-ReplaceOther` / `REPLACE_OTHER=1` to request replacement. Without an interactive prompt, the default is to keep both. Check which binary wins on `PATH` with `cc-uax --version`.
+
+The channels share skill directories. The last installer to update the skills owns those files or links. If you uninstall that channel, rerun the other installer to restore its skills.
+
+## Uninstall a checkout build
 
 ```bash
-./dev-install.sh uninstall
+bash dev-install.sh uninstall
 ```
 
 ```powershell
 .\dev-install.ps1 -Uninstall
 ```
 
-An older `cc-uax` on `PATH` will silently disagree with this repository. From a clone, prefer:
+## Run from the checkout
+
+Use the command below to analyze a project with the code in this checkout. Choose a fresh `--output` name for repeat runs or add `--overwrite` to replace a previous report intentionally.
 
 ```powershell
 cargo run -p cc-uax-cli --release --locked -- project D:/Games/MyGame --output project-report.json
 ```
 
-or call `target/release/cc-uax` directly.
+You can also call `target/release/cc-uax` directly.
 
 ## Contributor checks
 

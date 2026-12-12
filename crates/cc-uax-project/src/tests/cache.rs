@@ -36,8 +36,8 @@ fn incremental_store_upserts_changes_and_deletes_removed_entries() {
         let mut current = HashMap::new();
         current.insert("A".to_string(), cache_entry(1, 10, &["/Game/X"]));
         current.insert("B".to_string(), cache_entry(2, 20, &[]));
-        assert!(cache.store(&current).unwrap());
-        assert!(!cache.store(&current).unwrap());
+        assert!(cache.store(current.clone()).unwrap());
+        assert!(!cache.store(current).unwrap());
     }
 
     {
@@ -48,7 +48,7 @@ fn incremental_store_upserts_changes_and_deletes_removed_entries() {
         let mut current = HashMap::new();
         current.insert("A".to_string(), cache_entry(3, 11, &["/Game/Y"]));
         current.insert("C".to_string(), cache_entry(4, 40, &[]));
-        assert!(cache.store(&current).unwrap());
+        assert!(cache.store(current).unwrap());
     }
 
     let cache = ProjectCache::open(&path).unwrap();
@@ -72,7 +72,7 @@ fn cache_is_invalidated_when_the_tool_version_changes() {
         let mut cache = ProjectCache::open(&path).unwrap();
         let mut current = HashMap::new();
         current.insert("A".to_string(), cache_entry(1, 10, &["/Game/X"]));
-        assert!(cache.store(&current).unwrap());
+        assert!(cache.store(current).unwrap());
     }
 
     // Simulate a cache produced by an older binary with different decoders.
@@ -100,7 +100,7 @@ fn stale_cache_writer_cannot_publish_after_identity_changes() {
     let root = temp_project("cache_identity_race");
     let path = root.join("index.sqlite");
     let mut old = ProjectCache::open(&path).unwrap();
-    old.store(&HashMap::from([(
+    old.store(HashMap::from([(
         "A".to_owned(),
         cache_entry(1, 10, &["/Game/Old"]),
     )]))
@@ -121,7 +121,7 @@ fn stale_cache_writer_cannot_publish_after_identity_changes() {
         .unwrap();
     transaction.commit().unwrap();
 
-    let result = old.store(&HashMap::from([(
+    let result = old.store(HashMap::from([(
         "A".to_owned(),
         cache_entry(1, 10, &["/Game/Stale"]),
     )]));
@@ -148,7 +148,7 @@ fn failed_cache_identity_reset_rolls_back_schema_and_rows() {
     {
         let mut cache = ProjectCache::open(&path).unwrap();
         cache
-            .store(&HashMap::from([(
+            .store(HashMap::from([(
                 "A".to_owned(),
                 cache_entry(1, 10, &["/Game/Keep"]),
             )]))
@@ -222,7 +222,7 @@ fn editor_only_references_survive_a_cache_round_trip() {
     {
         let mut cache = ProjectCache::open(&path).unwrap();
         let current = HashMap::from([("A".to_string(), entry.clone())]);
-        assert!(cache.store(&current).unwrap());
+        assert!(cache.store(current).unwrap());
     }
 
     let cache = ProjectCache::open(&path).unwrap();
@@ -232,5 +232,105 @@ fn editor_only_references_survive_a_cache_round_trip() {
         ["/Game/Tool"]
     );
     drop(cache);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn foreign_databases_are_untouched_even_with_matching_version_or_table_name() {
+    let root = temp_project("foreign_cache");
+    for version in [0, 5, 42] {
+        let path = root.join(format!("foreign-{version}.sqlite"));
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .pragma_update(None, "user_version", version)
+            .unwrap();
+        connection.execute_batch("CREATE TABLE package_refs (data TEXT); INSERT INTO package_refs VALUES ('preserve');").unwrap();
+        drop(connection);
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(ProjectCache::open(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let side = path.with_extension("sqlite-wal");
+        std::fs::write(&side, b"keep").unwrap();
+        assert!(ProjectCache::open(&path).is_err());
+        assert_eq!(std::fs::read(&side).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+    let path = root.join("foreign.sqlite");
+    std::fs::write(&path, b"unrelated bytes").unwrap();
+    assert!(ProjectCache::open(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"unrelated bytes");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn unmarked_cache_requires_complete_schema_and_decoder_identity() {
+    let root = temp_project("legacy_cache");
+    let path = root.join("cache.sqlite");
+    std::fs::write(&path, []).unwrap();
+    let mut cache = ProjectCache::open(&path).unwrap();
+    cache
+        .store(HashMap::from([("A".to_owned(), cache_entry(1, 10, &[]))]))
+        .unwrap();
+    drop(cache);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.pragma_update(None, "application_id", 0).unwrap();
+    drop(db);
+    let cache = ProjectCache::open(&path).unwrap();
+    assert!(cache.lookup("A", 1, 10).is_some());
+    drop(cache);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let owner: i64 = db
+        .pragma_query_value(None, "application_id", |r| r.get(0))
+        .unwrap();
+    assert_ne!(owner, 0);
+    db.pragma_update(None, "application_id", 0).unwrap();
+    db.execute("UPDATE cache_meta SET value = 'another tool'", [])
+        .unwrap();
+    drop(db);
+    let before = std::fs::read(&path).unwrap();
+    assert!(ProjectCache::open(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn concurrent_initialization_allows_one_writer_to_finish_its_journal() {
+    let root = temp_project("parallel_cache");
+    let path = root.join("cache.sqlite");
+    let barrier = std::sync::Barrier::new(6);
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| {
+                barrier.wait();
+                let mut cache = ProjectCache::open(&path).unwrap();
+                cache
+                    .store(HashMap::from([("A".to_owned(), cache_entry(1, 10, &[]))]))
+                    .unwrap();
+            });
+        }
+    });
+    assert!(
+        ProjectCache::open(&path)
+            .unwrap()
+            .lookup("A", 1, 10)
+            .is_some()
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_recognized_cache_does_not_claim_unrelated_sidecars() {
+    let root = temp_project("foreign_sidecar");
+    let path = root.join("db");
+    drop(ProjectCache::open(&path).unwrap());
+    let before = std::fs::read(&path).unwrap();
+    for name in ["db-wal", "db-shm", "db-journal"] {
+        let other = root.join(name);
+        std::fs::write(&other, b"not a SQLite journal").unwrap();
+        assert!(ProjectCache::open(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read(&other).unwrap(), b"not a SQLite journal");
+        std::fs::remove_file(other).unwrap();
+    }
     std::fs::remove_dir_all(root).unwrap();
 }

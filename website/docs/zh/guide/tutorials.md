@@ -5,7 +5,9 @@ description: 常见 cc-uax 任务的逐步走法。
 
 # 教程
 
-下列参数在 Windows、macOS 和 Linux 上相同。示例使用 PowerShell；把 `D:/Games/MyGame` 换成你的项目路径。
+Windows、macOS 和 Linux 的参数相同。以下示例使用 PowerShell。请将 `D:/Games/MyGame` 替换为你的项目路径。
+
+`--output` 默认新建文件。重复运行时请换用新文件名，或在确定要替换已有普通报告时加 `--overwrite`。每次都先检查 `$LASTEXITCODE`。只有 `0` 或 `2` 才表示本次生成了报告。
 
 ## 1. 先做一次项目扫描
 
@@ -23,12 +25,12 @@ cc-uax project D:/Games/MyGame --output project-report.json
 4. `analysis` — complete / partial / unsupported / failed 计数、capability 直方图，以及文件版本和引擎发行版分布。
 5. `forward` / `reverse`（以及 `value_references` 和 `editor_only_references`） — 整次扫描的跨包邻接。
 
-缺省字段表示默认值（空 / false / 零），不是扫描没做完。字段级含义见 [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)；另见[报告](./reports.md)。
+读取缺省字段前，先确认相应视图已请求这些信息，报告也未用 `@elided` 标记省略相关内容。详见[报告契约](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)和[报告](./reports.md)。
 
 同一 Content 树下有多个 `.uproject` 时，扫描照常进行：入口点取自共享的 `Config/`，并由一条 `config` 诊断列出候选文件。需要某个描述文件自己的入口点时，再显式传入该文件：
 
 ```powershell
-cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
+cc-uax project D:/Games/MyGame/MyGame.uproject --output descriptor-report.json
 ```
 
 ## 2. 选择资产 view
@@ -37,7 +39,7 @@ cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
 
 ```powershell
 cc-uax asset Content/Blueprints/BP_Player.uasset --view summary
-cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --output BP_Player.logic.json
+cc-uax asset Content/Blueprints/BP_Player.uasset --view logic
 cc-uax asset Content/Blueprints/BP_Player.uasset --view properties --output BP_Player.props.json
 cc-uax asset Content/Blueprints/BP_Player.uasset --view references
 ```
@@ -82,7 +84,7 @@ forward["/Game/Blueprints/BP_Player"] →  它引用的包
 ## 5. 从启动地图追踪玩法
 
 ```powershell
-cc-uax project D:/Games/MyGame --output project-report.json --focus "/Game/Maps/L_Startup" --focus "/Game/Blueprints/BP_GameMode"
+cc-uax project D:/Games/MyGame --output startup-report.json --focus "/Game/Maps/L_Startup" --focus "/Game/Blueprints/BP_GameMode"
 ```
 
 1. 解析 `entry_points.defaults`（`GameDefaultMap`、`GameInstanceClass`、`GlobalDefaultGameMode` 等）。平台覆盖在 `entry_points.platforms`。
@@ -92,7 +94,7 @@ cc-uax project D:/Games/MyGame --output project-report.json --focus "/Game/Maps/
 
 ## 6. 用 `--focus` 选择包
 
-`--focus` 按规范包路径匹配，不区分大小写。末尾的 `.uasset` / 对象后缀会被去掉。`?` 匹配一个非分隔符字符，`*` 匹配单个路径段，`**` 可跨越 `/`。
+`--focus` 按规范包路径匹配，忽略 ASCII 字母的大小写，去掉末尾的资产扩展名或对象后缀。`?` 匹配除 `/` 外的一个 Unicode 字符，因此 `/Game/BP_?` 能匹配 `/Game/BP_猫`。`*` 在单个路径段内匹配，`**` 可跨越 `/`。
 
 ```powershell
 cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/*"
@@ -112,7 +114,7 @@ cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player.uasset"
 ```powershell
 cc-uax project D:/Games/MyGame `
   --mount "/Extra=ExtraContent" `
-  --output project-report.json
+  --output mounts-report.json
 ```
 
 `=` 后面的路径相对项目根；项目之外的目录（例如 `.uproject` 的 `AdditionalPluginDirectories` 里列出的目录）可以写绝对路径，报告里该 mount 下的路径写成 `<mount /Name>/…`，不会出现绝对目录。显式 mount 是在自动发现的集合上追加（指定同名根时只替换那一个）。`--mount` 语法错误会以退出码 `1` 结束，且不会产出报告。
@@ -124,7 +126,7 @@ cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --
 cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --max-output-bytes 80000
 ```
 
-`--compact` 去掉 pretty-print 空白。`--max-output-bytes` 会省略较重的细节，并在顶层增加 `output` 块（`truncated`、`elided` 等）。`output.truncated=true` 只表示体积被截断，不表示证据不完整 — 用更窄的 `--view` 或 `--focus` 把丢掉的区段再查回来。始终保留哪些字段见 [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md)。
+`--compact` 去掉缩进和换行。`--max-output-bytes` 先省略有序字节码操作，再省略属性值、引脚和图元素。缩减大区段时，优先保留聚焦分析。只有顶层关键证据受保护。`output.truncated=true` 表示有细节被省略，或最小报告已超过预算。查看 `@elided` 标记定位缺失内容，再缩小 `--view` 或 `--focus` 范围，或增加预算。分析的完整性由 `status` 和 coverage 反映。
 
 ## 9. 把 status、coverage 和退出码一起看
 
@@ -134,32 +136,34 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view logic --max-output-bytes
 | `status=partial`，退出码 `0` | 报告可用，但有具名缺口（`known_opaque`、某区域失败等） | 结论里保留缺口，不要补造缺失路径 |
 | `status=unsupported`，退出码 `0`（`project`） | 扫描到的每个包都超出支持范围 | 当作限制，不是崩溃 |
 | 对 cooked / UE3 / 超范围包执行 `asset` 时退出码 `1` | 没有报告：本工具按设计不处理它 | 改扫整个项目：同一个包会作为 `unsupported` 证据进入 inventory |
-| 退出码 `2`（`project`） | Hard scan failure：mapped 资产读/解析/索引失败、扫描中的 mount/cache 错误，或 focus failure | 读 `failures`；必要时加 `--allow-partial` 重跑 |
-| 退出码 `1` | 根本没有报告 | 检查路径、`--mount` 语法或输出位置 |
+| 退出码 `2`（`project`） | 已写出报告。映射资产的读取、解析或索引失败，挂载、显式 `--cache-file` 或聚焦分析出错 | 检查 `failures` 并修正相应输入 |
+| 退出码 `1` | 没有本次报告 | 查看 stderr 中的用法说明或错误 JSON。检查输入、挂载和输出路径，勿读取旧文件 |
 
 超出支持范围的包不会产出 `status=unsupported` 的资产报告：`cc-uax asset` 无法为它生成报告，会以退出码 `1` 输出 error 文档；而 `cc-uax project` 会把它记入 `inventory` 并标为 `unsupported` 附带原因，进程仍以 `0` 退出。
 
-`--allow-partial` 只改退出码，不会改写 `status`、`failures` 或 coverage。
+`--allow-partial` 只会把 `2` 改为 `0`，保留 `status`、`failures` 和 coverage。拒写或写入失败时仍退出 `1`，仅向 stderr 报错。
 
 ## 10. 控制项目缓存
 
 ```powershell
 # 默认：操作系统缓存目录，不会写进 Unreal 项目
-cc-uax project D:/Games/MyGame --output project-report.json
+cc-uax project D:/Games/MyGame --output system-cache-report.json
 
 # 指定缓存文件
-cc-uax project D:/Games/MyGame --cache-file D:/caches/mygame-uax.sqlite --output project-report.json
+cc-uax project D:/Games/MyGame --cache-file D:/caches/mygame-uax.sqlite --output custom-cache-report.json
 
 # 不用缓存（CI，或刚改过 decoder）
-cc-uax project D:/Games/MyGame --no-cache --output project-report.json
+cc-uax project D:/Games/MyGame --no-cache --output uncached-report.json
 ```
+
+系统缓存不可用时，扫描继续并记录 `cache` 警告。显式 `--cache-file` 出错属于硬失败。请指定新的专用路径或可识别的 cc-uax 缓存，避免使用其他程序的数据库。
 
 对未变化的包，fresh cache entry 会复用已验证的引用列表和紧凑逐资产分析摘要。包读取先取至多 64 KiB，再扩展至可信的头部表和 export 前缀，或回退为整文件读取。`stats.bytes_read` 只统计索引扫描读取，不含随后的 focus/依赖读取；缓存命中不读任何字节。其他进程切换缓存分析身份后，旧身份的写入者不能覆盖其中的记录。
 
 ## 11. 从源码 checkout 运行
 
 ```powershell
-cargo run -p cc-uax-cli --release --locked -- project D:/Games/MyGame --output project-report.json
+cargo run -p cc-uax-cli --release --locked -- project D:/Games/MyGame --output checkout-report.json
 cargo run -p cc-uax-cli --release --locked -- asset Content/Blueprints/BP_Player.uasset --view logic
 ```
 
@@ -170,14 +174,14 @@ cargo run -p cc-uax-cli --release --locked -- asset Content/Blueprints/BP_Player
 ## 13. 解释 Blueprint 的默认值从何而来
 
 ```powershell
-cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --output bp.json
+cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --output bp-defaults.json
 ```
 
 `focused_defaults` 为每个 focus 的 Blueprint 类给出一个列表（键为 `/Game/Blueprints/BP_Player.BP_Player_C`），每个属性一条结果。阅读每条结果的 `source`：
 
 - `explicit_serialized`：该类自己的 CDO 保存了这个值（`value` 即保存的值，包括显式的 0 或 false）。
 - `inherited_parent_cdo`：某个 Blueprint 父类的 CDO 保存了它；`source_class` 指明该父类，`inheritance_chain` 显示查找路径。
-- `declared_default_omitted`：声明该属性的 Blueprint 类没有保存它。Unreal 只有在 CDO 属性与父类取值不同时才写入，而父类没有的属性是与其类型的空值比较的，所以默认值就是这个空值（0、false、`None`、空容器）。`value` 有意保持缺省；`unresolved_reason` 为 `omitted_equals_type_default`。
+- `declared_default_omitted` 表示声明属性的类没有保存该值。查看 `unresolved_reason`。只有 `omitted_equals_type_default` 才能推断类型的空值。`struct_value_missing` 表示缺少结构体数据，`declared_not_serialized` 表示属性已弃用或跳过序列化。保留这两种未决原因，不能补成零或 `false`。
 - `native_default_unknown`：链上没有任何已索引的 Blueprint 类声明该属性，所以取值是 C++ 类默认值，它不在资产里。基于它的结论应视为 partial。
 - `unresolved`：读 `unresolved_reason`（例如 CDO 不完整或缺少父类包）。
 
@@ -186,8 +190,11 @@ cc-uax project D:/Games/MyGame --focus "/Game/Blueprints/BP_Player" --compact --
 ## 14. 找出损坏的 redirector 和缺失的包
 
 ```powershell
-cc-uax project D:/Games/MyGame --compact --output project-report.json
-$report = Get-Content project-report.json -Raw | ConvertFrom-Json
+$cli = (Get-Command cc-uax -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+& $cli project D:/Games/MyGame --compact --output dependencies.json
+if ($LASTEXITCODE -notin 0, 2) { throw "No report from this run. Check stderr." }
+$report = Get-Content -LiteralPath dependencies.json -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+if ($LASTEXITCODE -eq 2) { $report.failures }
 $report.dependency_resolutions |
   Where-Object { $_.resolution.status -ne 'resolved' } |
   Select-Object source_package, @{n='target';e={$_.resolution.serialized_target}}, @{n='status';e={$_.resolution.status}}

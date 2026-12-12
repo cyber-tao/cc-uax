@@ -236,3 +236,15 @@ fn soft_package_references_use_their_own_bits() {
     let imports = [package_import(3, 0)];
     assert!(editor_only_of(&imports, &["/Game/A"], Some(&flags(&[false], &[true]))).is_empty());
 }
+
+#[test]
+fn dependency_flags_merge_package_spellings_before_classification() {
+    let imports = [package_import(3, 0)];
+    for (hard, soft) in [(true, false), (false, true), (true, true)] {
+        assert!(editor_only_of(&imports, &["/game/a"], Some(&flags(&[hard], &[soft]))).is_empty());
+    }
+    assert_eq!(
+        editor_only_of(&imports, &["/game/a"], Some(&flags(&[false], &[false]))),
+        ["/Game/A"]
+    );
+}

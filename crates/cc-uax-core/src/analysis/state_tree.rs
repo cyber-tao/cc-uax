@@ -2,6 +2,7 @@ use super::typed::{
     array, boolean, collect_property_bag_gaps, float, nested_properties, nested_property, object,
     object_ref_index, object_ref_indices, object_ref_path, property, resolved_object_refs, string,
 };
+use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::graph_models::{
     StateTreeCondition, StateTreeGraph, StateTreeState, StateTreeStateLink, StateTreeTask,
     StateTreeTransition,
@@ -13,11 +14,14 @@ const STATE_TREE_CLASS: &str = "/Script/StateTreeModule.StateTree";
 const STATE_TREE_EDITOR_DATA_CLASS: &str = "/Script/StateTreeEditorModule.StateTreeEditorData";
 const STATE_TREE_STATE_CLASS: &str = "/Script/StateTreeEditorModule.StateTreeState";
 
+#[derive(Default)]
 pub(crate) struct StateTreeAdapterResult {
     pub(crate) graph_exports_total: usize,
+    pub(crate) graphs_decoded: usize,
     pub(crate) state_exports_total: usize,
     pub(crate) states_incomplete: usize,
     pub(crate) graphs: Vec<StateTreeGraph>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
     /// PropertyBag payloads that stayed opaque. StateTree carries its parameters
     /// and node bindings in bags, so these are missing semantics and must block
     /// the capability the same way PCG's do.
@@ -25,10 +29,6 @@ pub(crate) struct StateTreeAdapterResult {
 }
 
 pub(crate) fn build_state_tree_graphs(exports: &[AssetExport]) -> StateTreeAdapterResult {
-    let by_index = exports
-        .iter()
-        .map(|export| (export.index, export))
-        .collect::<BTreeMap<_, _>>();
     let graph_exports = exports
         .iter()
         .filter(|export| export.class == STATE_TREE_CLASS)
@@ -50,40 +50,65 @@ pub(crate) fn build_state_tree_graphs(exports: &[AssetExport]) -> StateTreeAdapt
                 )
         })
         .count();
+    // A package can contain detached states even when it has no tree export.
+    if graph_exports.is_empty() {
+        return StateTreeAdapterResult {
+            state_exports_total,
+            states_incomplete,
+            ..Default::default()
+        };
+    }
+    let by_index = exports
+        .iter()
+        .map(|export| (export.index, export))
+        .collect::<BTreeMap<_, _>>();
+    let mut graphs_decoded = 0;
+    let mut diagnostics = Vec::new();
     let mut graphs = graph_exports
         .iter()
-        .map(|export| build_graph(export, exports, &by_index))
+        .map(|graph| {
+            // Keep the saved index even if it names the wrong class or tree.
+            // Only a verified editor object can own the states counted below.
+            let editor_data_index = property(graph, "EditorData").and_then(object_ref_index);
+            let editor_data = editor_data_index
+                .and_then(|index| by_index.get(&index).copied())
+                .filter(|export| {
+                    export.class == STATE_TREE_EDITOR_DATA_CLASS
+                        && is_descendant_of(export, graph.index, &by_index)
+                });
+            if editor_data.is_some() {
+                graphs_decoded += 1;
+            } else {
+                diagnostics.push(Diagnostic::warning(
+                    DiagnosticCode::StateTreeEditorDataUnresolved,
+                    format!("/exports/{}/properties/EditorData", graph.index),
+                    "StateTree EditorData does not identify a saved StateTreeEditorData export owned by this tree",
+                ));
+            }
+            build_graph(graph, editor_data_index, editor_data, exports, &by_index)
+        })
         .collect::<Vec<_>>();
     graphs.sort_by_key(|graph| graph.index);
 
-    let known_opaque = if graph_exports.is_empty() {
-        Vec::new()
-    } else {
-        collect_property_bag_gaps(exports)
-    };
-
     StateTreeAdapterResult {
         graph_exports_total: graph_exports.len(),
+        graphs_decoded,
         state_exports_total,
         states_incomplete,
         graphs,
-        known_opaque,
+        diagnostics,
+        known_opaque: collect_property_bag_gaps(exports),
     }
 }
 
 fn build_graph(
     graph: &AssetExport,
+    editor_data_index: Option<i32>,
+    editor_data: Option<&AssetExport>,
     exports: &[AssetExport],
     by_index: &BTreeMap<i32, &AssetExport>,
 ) -> StateTreeGraph {
-    let editor_data_index = property(graph, "EditorData").and_then(object_ref_index);
-    let mut unresolved_state_references = usize::from(editor_data_index.is_none());
-    let editor_data = editor_data_index
-        .and_then(|index| by_index.get(&index).copied())
-        .filter(|export| export.class == STATE_TREE_EDITOR_DATA_CLASS);
-    if editor_data_index.is_some() && editor_data.is_none() {
-        unresolved_state_references += 1;
-    }
+    let mut unresolved_state_references = usize::from(editor_data.is_none());
 
     let roots_value = editor_data.and_then(|export| property(export, "SubTrees"));
     let (root_state_indices, dropped_roots) = roots_value
@@ -114,12 +139,12 @@ fn build_graph(
         .map(nested_properties)
         .unwrap_or_default();
 
-    let mut states = editor_data_index.map_or_else(Vec::new, |editor_index| {
+    let mut states = editor_data.map_or_else(Vec::new, |editor| {
         exports
             .iter()
             .filter(|export| {
                 export.class == STATE_TREE_STATE_CLASS
-                    && is_descendant_of(export, editor_index, by_index)
+                    && is_descendant_of(export, editor.index, by_index)
             })
             .map(build_state)
             .collect::<Vec<_>>()
@@ -382,6 +407,47 @@ fn non_null(value: Option<&DecodedValue>) -> Option<DecodedValue> {
 mod tests {
     use super::*;
     use crate::model::ValueMap;
+
+    #[test]
+    fn only_resolved_editor_data_owned_by_the_tree_contributes_states_and_coverage() {
+        for invalid in [2, 5, 99] {
+            // wrong class, another tree's editor, missing export
+            let exports = vec![
+                export(
+                    1,
+                    "Broken",
+                    STATE_TREE_CLASS,
+                    0,
+                    vec![prop("EditorData", object_ref(invalid, "Broken.EditorData"))],
+                ),
+                export(2, "WrongClass", "/Script/Engine.Actor", 1, vec![]),
+                export(3, "WrongState", STATE_TREE_STATE_CLASS, 2, vec![]),
+                export(
+                    4,
+                    "Valid",
+                    STATE_TREE_CLASS,
+                    0,
+                    vec![prop("EditorData", object_ref(5, "Valid.EditorData"))],
+                ),
+                export(5, "EditorData", STATE_TREE_EDITOR_DATA_CLASS, 4, vec![]),
+                export(6, "RightState", STATE_TREE_STATE_CLASS, 5, vec![]),
+            ];
+            let result = build_state_tree_graphs(&exports);
+            let coverage = crate::analysis::coverage::compute_state_tree_coverage(&result);
+            assert_eq!(result.graphs[0].editor_data_index, Some(invalid));
+            assert!(result.graphs[0].states.is_empty());
+            assert_eq!(result.graphs[0].unresolved_state_references, 1);
+            assert_eq!(result.diagnostics.len(), 1);
+            assert_eq!(
+                result.diagnostics[0].path,
+                "/exports/1/properties/EditorData"
+            );
+            assert_eq!(result.graphs[1].states[0].index, 6);
+            assert_eq!(coverage.graphs_decoded, 1);
+            assert_eq!(coverage.states_decoded, 1);
+            assert!(coverage.is_partial(&result));
+        }
+    }
 
     #[test]
     fn editor_hierarchy_builds_tasks_conditions_and_transitions() {

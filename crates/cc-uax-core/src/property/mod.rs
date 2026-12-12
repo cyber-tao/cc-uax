@@ -203,7 +203,7 @@ pub fn parse_object_properties_report(
     if ctx.file_version_ue5
         >= crate::version::ue5::PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION
     {
-        let control = match r.read_u8() {
+        let control = match r.read_u8_within(end_limit, "object property control") {
             Ok(c) => c,
             Err(err) => {
                 return PropertyParse {
@@ -222,7 +222,7 @@ pub fn parse_object_properties_report(
             }
         };
         if control & OVERRIDABLE_SERIALIZATION_BIT != 0 {
-            if let Err(err) = r.read_u8() {
+            if let Err(err) = r.read_u8_within(end_limit, "overridden property operation") {
                 return PropertyParse {
                     entries: Vec::new(),
                     diagnostics: vec![

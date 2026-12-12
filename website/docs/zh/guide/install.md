@@ -16,20 +16,22 @@ curl -fsSL https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.sh 
 ## Windows PowerShell
 
 ```powershell
-irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1')))
 ```
 
-可通过环境变量 `INSTALL_DIR` 指定二进制安装目录、`VERSION` 指定发行版标签，或设置 `NO_SKILL=1` 跳过安装 Agent Skill。
+安装后运行 `cc-uax --version`，确认实际调用的版本。环境变量 `INSTALL_DIR` 指定二进制安装目录，`VERSION` 固定发行标签。设置 `NO_SKILL=1` 可在安装或卸载时保留现有 Skill。
 
-卸载预编译版本（移除二进制、Windows 用户 `PATH` 条目及已安装的 skill）：
+## 卸载预编译版本
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.sh | bash -s -- uninstall
 ```
 
 ```powershell
-$env:UNINSTALL='1'; irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1'))) -Uninstall
 ```
+
+如果安装时自定义了目录，请使用相同的 `INSTALL_DIR`。卸载只清理本渠道能确认归属、且未被修改的内容。已有的 Windows 用户 `PATH` 条目、无法确认归属的旧安装项和手动修改过的内容会保留。
 
 ## 从源码构建
 
@@ -44,7 +46,7 @@ cargo build -p cc-uax-cli --release --locked
 二进制位于 `target/release/cc-uax`（Windows 上为 `.exe`）。在 checkout 里安装二进制**并**刷新 Agent Skill：
 
 ```bash
-./dev-install.sh
+bash dev-install.sh
 ```
 
 ```powershell
@@ -53,23 +55,31 @@ cargo build -p cc-uax-cli --release --locked
 
 `dev-install` 会增量 `cargo build` 出 release 二进制并拷到 `~/.cargo/bin`，再把 `skills/cc-uax/` 链接到 Claude Code、Codex 和 Agents 的 skill 目录。`cargo install --path crates/cc-uax-cli --locked` 只装二进制，不会安装 skill。
 
-如果正式安装和 checkout 安装同时存在，脚本会说明 `PATH` 会命中哪一份，并询问是否卸掉另一份。管道一行安装无法提问，默认保留两边。可用 `-ReplaceOther` / `REPLACE_OTHER=1` 或 `-KeepBoth` / `KEEP_BOTH=1` 跳过提问。
+## 同时使用两个版本
+
+检测到另一个渠道的程序时，可用 `-KeepBoth` / `KEEP_BOTH=1` 保留两者，或用 `-ReplaceOther` / `REPLACE_OTHER=1` 请求替换另一份。无法交互时默认保留两者。请用 `cc-uax --version` 核对 `PATH` 实际选中的版本。
+
+两个渠道共用 Skill 目录，最后一次成功更新 Skill 的渠道拥有这些文件或链接。卸载它之后，若仍要使用另一渠道的 Skill，请重新运行另一渠道的安装命令。
+
+## 卸载源码安装的版本
 
 ```bash
-./dev-install.sh uninstall
+bash dev-install.sh uninstall
 ```
 
 ```powershell
 .\dev-install.ps1 -Uninstall
 ```
 
-`PATH` 上的旧版 `cc-uax` 会静默给出和本仓库不一致的结果。在 clone 里更稳妥的做法是：
+## 直接运行源码版本
+
+要确保分析使用当前仓库的实现，可以直接运行下方命令。重复运行时，请为 `--output` 选择新文件名，或在确认替换原报告时加 `--overwrite`。
 
 ```powershell
 cargo run -p cc-uax-cli --release --locked -- project D:/Games/MyGame --output project-report.json
 ```
 
-或直接调用 `target/release/cc-uax`。
+也可以直接调用 `target/release/cc-uax`。
 
 ## 贡献者检查
 

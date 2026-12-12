@@ -401,9 +401,10 @@ impl Package {
                 || is_state_tree_model_object_class(class_full))
             || deprecated_pin_object
             || (options.blueprint_semantics && is_blueprint_semantic_class(class_full));
-        // `account_export_tail` finds the `UStruct`/`UProperty` block where the tagged
-        // block ends, so a view that captures no properties still has to walk it.
+        // Native tails (including redirector destinations) start after the
+        // tagged block, even in a view that retains none of its properties.
         let walks_block_for_tail = is_script_bytecode_class(class_full)
+            || is_object_redirector_class(class_full)
             || (!script_ctx.has_child_properties() && is_uproperty_class(class_full))
             || is_sparse_cdo;
         let mut export = DecodedExport {
@@ -592,13 +593,9 @@ impl Package {
         if let Some(window) = serial_window
             && is_sparse_cdo
             && let Some(reflection) = reflection
-            && matches!(
-                export.property_status,
-                Some(PropertyParseStatus::Complete | PropertyParseStatus::Empty)
-            )
+            && export.property_block_closed
             && let Some(start) = export.property_block_end
             && start <= window.serial_end
-            && (!window.has_declared_property_range || start == window.property_end)
             && reader.seek(start).is_ok()
         {
             match reader.with_limit(window.serial_end, |reader| {
@@ -725,12 +722,7 @@ fn account_export_tail(
     // `property_end`, and a failed pin decode leaves it exactly there, so reading
     // the mark inverted the two cases. `property_end` only marks the real end of
     // the block when UE declared one; otherwise it is just `serial_end`.
-    let property_block_closed = matches!(
-        export.property_status,
-        Some(PropertyParseStatus::Complete | PropertyParseStatus::Empty)
-    ) && (!window.has_declared_property_range
-        || export.property_block_end == Some(window.property_end));
-    export.property_block_closed = property_block_closed;
+    let property_block_closed = export.property_block_closed;
     let is_cdo = script_ctx
         .package
         .exports

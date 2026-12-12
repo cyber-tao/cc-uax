@@ -10,12 +10,16 @@ mod mount;
 mod package_file;
 mod resolution;
 mod scanner;
+mod write_target;
 
 /// Shape version of the scanned index and its per-asset summaries.
 ///
 /// Distinct from the CLI's report schema: this one also gates cache reuse, so any
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
+///
+/// 33: property windows, reference validation, editor-only edges and graph
+/// evidence changed. Old cache entries cannot establish the new classifications.
 ///
 /// 32: UE5.9's packed legacy version can be parsed instead of indexed as unsupported.
 ///
@@ -110,7 +114,7 @@ mod scanner;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 32;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 33;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,
@@ -140,6 +144,7 @@ pub use resolution::{
     SerializedClassDefaults, SerializedRedirector,
 };
 pub use scanner::{ProjectScanError, ProjectScanner, ScanMode, ScanOptions};
+pub use write_target::check_write_target;
 
 #[cfg(test)]
 mod tests;

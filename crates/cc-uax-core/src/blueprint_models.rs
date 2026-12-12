@@ -1,9 +1,9 @@
 use crate::model::DecodedValue;
 use serde::{Deserialize, Serialize};
 
-/// Derived Blueprint records carry identity, links and scalar summaries. Structured
-/// settings are not copied: they stay on `exports[evidence.export_index].properties`
-/// at `evidence.property_path`.
+/// Derived Blueprint records carry identity, links and scalar summaries. Find the
+/// export whose `index` equals `evidence.export_index` (a 1-based package index)
+/// and read its properties at `evidence.property_path`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct BlueprintSemantics {
     pub macros: Vec<BlueprintMacroInstance>,

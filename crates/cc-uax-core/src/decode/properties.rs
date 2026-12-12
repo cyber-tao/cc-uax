@@ -24,27 +24,55 @@ pub(super) fn decode_properties_for_export(
 ) {
     let start = window.property_start;
     let end = window.property_end;
-    if end == start {
-        if capture_properties {
-            export.properties = Some(Vec::new());
-            export.property_status = Some(PropertyParseStatus::Empty);
-        }
-        return;
-    }
     if end < start || reader.seek(start).is_err() {
         return;
     }
 
     let prop_path = format!("{export_path}/properties");
-    let parsed = parse_object_properties_report(reader, ctx, end, &prop_path, owner);
+    let parsed = reader.with_limit(end, |reader| {
+        parse_object_properties_report(reader, ctx, end, &prop_path, owner)
+    });
     let PropertyParse {
         entries,
         diagnostics: prop_diags,
-        status,
+        mut status,
         decoded_end,
     } = parsed;
-    export.property_status = Some(status);
     diagnostics.extend(prop_diags);
+    // A closed export block needs a real None terminator. On older packages
+    // without a script range the serializer may append data immediately after it.
+    if matches!(
+        status,
+        PropertyParseStatus::Complete | PropertyParseStatus::Empty
+    ) {
+        if decoded_end.is_none() || (window.has_declared_property_range && decoded_end != Some(end))
+        {
+            let (offset, message) = match decoded_end {
+                Some(actual) => (
+                    actual,
+                    format!(
+                        "property list terminator ends at {actual}, before the declared end {end}"
+                    ),
+                ),
+                None => (
+                    end,
+                    "property list ended without a None terminator".to_owned(),
+                ),
+            };
+            diagnostics.push(
+                Diagnostic::warning(
+                    DiagnosticCode::PropertyTagTerminatorMissing,
+                    &prop_path,
+                    message,
+                )
+                .with_offset(offset),
+            );
+            status = PropertyParseStatus::FailedAfterEntries;
+        } else {
+            export.property_block_closed = true;
+        }
+    }
+    export.property_status = Some(status);
     // A non-tagged payload is the one incomplete outcome the tag loop reaches
     // without saying anything: it decodes nothing and leaves the whole window
     // opaque, yet it still counts against tagged-property coverage. Without this
@@ -89,8 +117,16 @@ pub(super) fn decode_properties_for_export(
         export.properties = Some(entries);
         // Known post-property serializers continue from where the tag loop
         // stopped, so anything they consume extends the decoded range.
-        if reader.seek(block_end).is_ok()
-            && consume_known_post_property_data(reader, ctx, window, class_full, export)
+        if export.property_block_closed
+            && reader.seek(block_end).is_ok()
+            && consume_known_post_property_data(
+                reader,
+                ctx,
+                window,
+                class_full,
+                export,
+                diagnostics,
+            )
         {
             // These serializers run after UObject::Serialize, so they may extend
             // past the declared property range but never past the export.
@@ -109,6 +145,7 @@ fn consume_known_post_property_data(
     window: ExportSerialWindow,
     class_full: &str,
     export: &mut DecodedExport,
+    diagnostics: &mut Vec<Diagnostic>,
 ) -> bool {
     // The maps follow `UObject::Serialize`, i.e. they sit *after* the declared
     // property range on packages that declare one (1010–1013): bounding this by
@@ -124,10 +161,19 @@ fn consume_known_post_property_data(
             true
         }
         Err(err) => {
+            let message = format!("failed to parse PackageMetaData payload: {err:#}");
+            diagnostics.push(
+                Diagnostic::warning(
+                    DiagnosticCode::MetadataUndecoded,
+                    format!("{}/metadata", export.identity.path()),
+                    &message,
+                )
+                .with_offset(metadata_start),
+            );
             let payload = preview_range(reader, metadata_start, window.serial_end);
             export.metadata = Some(Value::opaque(OpaqueValue {
                 reason: OpaqueReason::MetadataUndecoded,
-                message: format!("failed to parse PackageMetaData payload: {err:#}"),
+                message,
                 type_name: Some("PackageMetaData".to_owned()),
                 byte_range: OpaqueByteRange {
                     start: payload.start,
@@ -174,9 +220,7 @@ fn parse_package_metadata_tail(
         let root_count = reader.read_i32_within(end, "root metadata count")?;
         validate_metadata_count(root_count, reader, end, "root metadata")?;
         for _ in 0..root_count {
-            let key = ctx
-                .names
-                .resolve_raw(reader.read_raw_name_within(end, "root metadata key")?);
+            let key = ctx.names.read_checked(reader, end, "root metadata key")?;
             let value = reader.read_fstring_within(end, "root metadata value")?;
             root_metadata.insert(key, json!(value));
         }
@@ -205,9 +249,7 @@ fn parse_metadata_name_string_map(
     validate_metadata_count(count, reader, end, "metadata value")?;
     let mut map = Map::new();
     for _ in 0..count {
-        let key = ctx
-            .names
-            .resolve_raw(reader.read_raw_name_within(end, "metadata key")?);
+        let key = ctx.names.read_checked(reader, end, "metadata key")?;
         let value = reader.read_fstring_within(end, "metadata value")?;
         map.insert(key, json!(value));
     }

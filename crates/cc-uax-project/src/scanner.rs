@@ -65,21 +65,19 @@ impl ProjectScanner {
         });
 
         let discovered = files.len();
-        let cache_open = open_cache(
+        let mut cache = open_cache(
             &options.cache,
             &self.layout,
             &mut failures,
             &mut diagnostics,
         );
-        let mut cache = cache_open.cache;
-        let mut fatal_cache_error = cache_open.fatal_error;
         let mut current_cache = HashMap::<String, CacheEntry>::new();
         let mut cache_hits = 0usize;
         let mut cache_misses = 0usize;
         let mut cached_parse_failures = 0usize;
         let mut bytes_read = 0u64;
         let mut records = Vec::new();
-        let mut seen_packages = HashMap::<String, PathBuf>::new();
+        let mut seen_packages = HashMap::<String, String>::new();
 
         // Three passes, because reading and analyzing a package is the only
         // expensive part and the only one that is independent per file.
@@ -109,14 +107,11 @@ impl ProjectScanner {
                 steps.push(ScanStep::settled(SettledStep::failure(ScanFailure::new(
                     &file.path,
                     ScanFailureStage::Index,
-                    format!(
-                        "duplicate package path {package_path}; first seen at {}",
-                        previous.display()
-                    ),
+                    format!("duplicate package path {package_path}; first seen at {previous}"),
                 ))));
                 continue;
             }
-            seen_packages.insert(duplicate_key, file.path.clone());
+            seen_packages.insert(duplicate_key, file.relative_path.clone());
 
             let Some(asset_kind) = asset_kind(&file.path) else {
                 steps.push(ScanStep::settled(SettledStep::failure(ScanFailure::new(
@@ -376,9 +371,9 @@ impl ProjectScanner {
         }
 
         if let Some(cache) = cache.as_mut()
-            && let Err(message) = cache.store(&current_cache)
+            && let Err(message) = cache.store(current_cache)
         {
-            fatal_cache_error |= record_cache_issue(
+            record_cache_issue(
                 &options.cache,
                 self.layout.project_root(),
                 message,
@@ -388,7 +383,6 @@ impl ProjectScanner {
         }
 
         drop(cache);
-        drop(current_cache);
         let records = records.into_iter().map(ScanRecord::into_record).collect();
         let mut index = build_project_index(
             self.layout.clone(),
@@ -408,7 +402,7 @@ impl ProjectScanner {
             index.cache_file = Some(path.clone());
         }
         let hard_failure = index.failures.iter().any(|failure| failure.stage.is_hard());
-        if options.mode == ScanMode::Strict && (fatal_cache_error || hard_failure) {
+        if options.mode == ScanMode::Strict && hard_failure {
             return Err(ProjectScanError {
                 index: Box::new(index),
             });
@@ -624,6 +618,17 @@ pub(crate) fn build_project_index(
             )
         })
         .collect::<HashMap<_, _>>();
+    // Resolve values while the name map contains only indexed targets.
+    // External linker targets added below must not affect isolation.
+    for record in &mut records {
+        let self_key = record.package_path.to_ascii_lowercase();
+        record.value_references = record
+            .value_references
+            .iter()
+            .filter(|reference| reference.to_ascii_lowercase() != self_key)
+            .filter_map(|reference| canonical.get(&reference.to_ascii_lowercase()).cloned())
+            .collect();
+    }
     // Normalize repeated external references (no project record) to their first-seen
     // casing so one target does not appear under multiple cases in adjacency.
     for record in &records {
@@ -649,15 +654,6 @@ pub(crate) fn build_project_index(
                     .cloned()
                     .unwrap_or_else(|| reference.clone())
             })
-            .collect();
-        // Value-level edges are only useful where they name something the scan
-        // actually indexed: a path typed into a pin can be a stale or external
-        // name, and seeding `canonical` from it would invent a target.
-        record.value_references = record
-            .value_references
-            .iter()
-            .filter(|reference| reference.to_ascii_lowercase() != self_key)
-            .filter_map(|reference| canonical.get(&reference.to_ascii_lowercase()).cloned())
             .collect();
         // A subset of the forward edges, so it is canonicalized the same way and
         // an edge that did not survive there does not survive here.
@@ -1083,20 +1079,16 @@ fn collect_mounted_files(
 ) -> (Vec<MountedFile>, usize) {
     let mut files = Vec::new();
     let mut skipped_symlinks = 0usize;
-    let mut seen_mounts = HashMap::<String, PathBuf>::new();
+    let mut seen_mounts = HashSet::new();
     let mut seen_roots = HashMap::<String, String>::new();
     let mut seen_files = HashMap::<String, String>::new();
     for mount in mounts.mounts() {
         let package_key = mount.package_root().to_ascii_lowercase();
-        if let Some(previous) = seen_mounts.get(&package_key) {
+        if !seen_mounts.insert(package_key) {
             failures.push(ScanFailure::new(
                 mount.disk_root(),
                 ScanFailureStage::Mount,
-                format!(
-                    "duplicate mount package root {}; first mapped to {}",
-                    mount.package_root(),
-                    previous.display()
-                ),
+                format!("duplicate mount package root {}", mount.package_root()),
             ));
             continue;
         }
@@ -1106,13 +1098,12 @@ fn collect_mounted_files(
                 mount.disk_root(),
                 ScanFailureStage::Mount,
                 format!(
-                    "duplicate mount disk root {}; first mapped to {previous}",
-                    mount.disk_root().display()
+                    "duplicate mount disk root for {}; first mapped to {previous}",
+                    mount.package_root()
                 ),
             ));
             continue;
         }
-        seen_mounts.insert(package_key, mount.disk_root().to_path_buf());
         seen_roots.insert(disk_key, mount.package_root().to_string());
 
         let mut mounted_paths = Vec::new();
@@ -1223,59 +1214,39 @@ fn collect_asset_files(
     }
 }
 
-struct CacheOpenResult {
-    cache: Option<ProjectCache>,
-    fatal_error: bool,
-}
-
 fn open_cache(
     policy: &CachePathPolicy,
     layout: &ProjectLayout,
     failures: &mut Vec<ScanFailure>,
     diagnostics: &mut Vec<ScanDiagnostic>,
-) -> CacheOpenResult {
+) -> Option<ProjectCache> {
     let path = match policy.resolve(layout) {
-        Ok(Some(path)) => path,
-        Ok(None) => {
-            return CacheOpenResult {
-                cache: None,
-                fatal_error: false,
-            };
-        }
+        Ok(path) => path?,
         Err(error) => {
-            let fatal_error = record_cache_issue(
+            record_cache_issue(
                 policy,
                 layout.project_root(),
                 error.to_string(),
                 failures,
                 diagnostics,
             );
-            return CacheOpenResult {
-                cache: None,
-                fatal_error,
-            };
+            return None;
         }
     };
     match ProjectCache::open(&path) {
         Ok(cache) => {
             if let Some(reason) = cache.reset_reason() {
                 diagnostics.push(ScanDiagnostic::info(
-                    path.clone(),
+                    path,
                     ScanFailureStage::Cache,
                     reason.to_string(),
                 ));
             }
-            CacheOpenResult {
-                cache: Some(cache),
-                fatal_error: false,
-            }
+            Some(cache)
         }
         Err(message) => {
-            let fatal_error = record_cache_issue(policy, path, message, failures, diagnostics);
-            CacheOpenResult {
-                cache: None,
-                fatal_error,
-            }
+            record_cache_issue(policy, path, message, failures, diagnostics);
+            None
         }
     }
 }
@@ -1286,19 +1257,17 @@ fn record_cache_issue(
     message: impl Into<String>,
     failures: &mut Vec<ScanFailure>,
     diagnostics: &mut Vec<ScanDiagnostic>,
-) -> bool {
+) {
     let path = path.into();
     let message = message.into();
     if matches!(policy, CachePathPolicy::CustomFile(_)) {
         failures.push(ScanFailure::new(path, ScanFailureStage::Cache, message));
-        true
     } else {
         diagnostics.push(ScanDiagnostic::warning(
             path,
             ScanFailureStage::Cache,
             message,
         ));
-        false
     }
 }
 
@@ -1375,16 +1344,17 @@ fn analyze_package_bytes(package: &PackageBytes) -> Result<ParsedAsset, ParseFil
             return Err(ParseFileError::Unsupported { reason });
         }
     };
-    let asset_references = view.references();
-    let editor_only_references = asset_references.editor_only.clone();
-    let references = flatten_references(asset_references);
     let analysis = view.analyze_for_index();
     let owned_sublevels = collect_owned_sublevels(&analysis);
+    let summary = AssetAnalysisSummary::from_analysis(&analysis);
+    let mut asset_references = analysis.references;
+    let editor_only_references = std::mem::take(&mut asset_references.editor_only);
+    let references = flatten_references(asset_references);
     Ok(ParsedAsset {
         references,
         owned_sublevels,
         editor_only_references,
-        analysis: AssetAnalysisSummary::from_analysis(&analysis),
+        analysis: summary,
     })
 }
 

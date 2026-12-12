@@ -78,9 +78,14 @@ fn editor_only_packages(
     soft_package_references: &[String],
     flags: &DependencyFlags,
 ) -> BTreeSet<String> {
-    let mut used_in_game: BTreeMap<String, bool> = BTreeMap::new();
+    // Match the project index's package identity before combining the flags.
+    // Preserve the first spelling (imports before soft references) for display.
+    let mut used_in_game: BTreeMap<String, (String, bool)> = BTreeMap::new();
     let mut note = |package: String, used: bool| {
-        *used_in_game.entry(package).or_default() |= used;
+        let (_, in_game) = used_in_game
+            .entry(package.to_ascii_lowercase())
+            .or_insert((package, false));
+        *in_game |= used;
     };
     for (index, used) in flags.import_used_in_game.iter().enumerate() {
         let mut outermost = index;
@@ -100,7 +105,7 @@ fn editor_only_packages(
         note(reference.clone(), *used);
     }
     used_in_game
-        .into_iter()
+        .into_values()
         .filter_map(|(package, used)| (!used).then_some(package))
         .collect()
 }

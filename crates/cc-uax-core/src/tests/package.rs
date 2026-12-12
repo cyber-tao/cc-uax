@@ -747,7 +747,9 @@ fn soft_object_path_table_error_is_structured() {
 fn soft_object_path_count_beyond_the_file_is_rejected_before_reading() {
     // A FileVersionUE5 = 1018 entry is two FNames plus an FString length: 20 bytes.
     const ENTRY_BYTES: usize = 20;
-    let base = build_minimal_package();
+    let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, (5, 7));
+    builder.name("None"); // zero-filled entries must still reference a real FName
+    let base = builder.build();
     // Point the table at the very end of the file so `remaining` is a known value.
     let table_offset = base.len();
 
@@ -781,6 +783,31 @@ fn soft_object_path_count_beyond_the_file_is_rejected_before_reading() {
             assert!(error.is_none(), "{label}: {error:?}");
             assert_eq!(package.soft_object_paths.len(), count as usize, "{label}");
         }
+    }
+}
+
+#[test]
+fn invalid_soft_object_names_do_not_resolve_through_placeholders() {
+    let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, (5, 7));
+    builder.name("/Game/Target");
+    builder.name("Target");
+    let mut data = builder.build();
+    let table = data.len();
+    put_i32(&mut data, 76, 1);
+    put_i32(&mut data, 80, table as i32);
+    push_raw_name(&mut data, 0);
+    push_raw_name(&mut data, 1);
+    push_fstring(&mut data, "");
+    for (offset, invalid) in [(0, 2), (4, -1), (8, 2), (12, -1)] {
+        let mut broken = data.clone();
+        put_i32(&mut broken, table + offset, invalid);
+        let package = Package::parse(&broken).unwrap();
+        assert!(package.soft_object_paths.is_empty());
+        let analysis = analyze_package(&package, &broken, AssetView::References);
+        assert_eq!(analysis.status, AnalysisStatus::Partial);
+        let diagnostic =
+            diagnostic_with_code(&analysis.diagnostics, "soft_object_path_table_error");
+        assert!(diagnostic.message.contains("invalid FName"));
     }
 }
 
@@ -1102,6 +1129,7 @@ fn metadata_export_maps_are_read_past_the_declared_property_range() {
     push_i32(&mut data, 1); // object map count
     push_i32(&mut data, 2); // FWeakObjectPtr key = export 2
     push_i32(&mut data, 1); // value count
+    let key_offset = data.len();
     push_raw_name(&mut data, 4); // "BlueprintType"
     push_fstring(&mut data, "true");
     push_i32(&mut data, 0); // root map count
@@ -1159,6 +1187,13 @@ fn metadata_export_maps_are_read_past_the_declared_property_range() {
     );
     assert_eq!(analysis.coverage.unclassified_bytes, 0);
     assert_eq!(analysis.status, AnalysisStatus::Complete);
+
+    put_i32(&mut data, key_offset + 4, -1);
+    let broken = analyze_package(&package, &data, AssetView::Full);
+    assert!(broken.exports[0].metadata.as_ref().unwrap().is_opaque());
+    let diagnostic = diagnostic_with_code(&broken.diagnostics, "metadata_undecoded");
+    assert!(diagnostic.message.contains("invalid FName"));
+    assert_eq!(broken.status, AnalysisStatus::Partial);
 }
 
 /// From `METADATA_SERIALIZATION_OFFSET` there is no `MetaData` export at all: the
@@ -1182,8 +1217,10 @@ fn package_metadata_table_is_read_from_the_summary_offset() {
     push_raw_name(&mut data, 1); // asset name
     push_fstring(&mut data, ""); // sub path
     push_i32(&mut data, 1);
+    let object_key = data.len();
     push_raw_name(&mut data, 2); // "ToolTip"
     push_fstring(&mut data, "Spawns a coin");
+    let root_key = data.len();
     push_raw_name(&mut data, 3); // "PackageLocalizationNamespace"
     push_fstring(&mut data, "Game");
     package.summary.metadata_offset = table_offset;
@@ -1212,6 +1249,20 @@ fn package_metadata_table_is_read_from_the_summary_offset() {
         metadata["root_metadata"]["PackageLocalizationNamespace"].as_str(),
         Some("Game")
     );
+    for offset in [object_key, root_key] {
+        for (field, invalid) in [(offset, 4), (offset + 4, -1)] {
+            let mut broken = data.clone();
+            put_i32(&mut broken, field, invalid);
+            let (metadata, error) =
+                crate::package::parse_package_metadata_table(&mut Reader::new(&broken), &package);
+            assert!(metadata.is_none());
+            assert!(
+                error
+                    .unwrap()
+                    .contains(&format!("offset {offset} has invalid FName"))
+            );
+        }
+    }
 }
 
 fn assert_native_only_payload(analysis: &crate::AssetAnalysis, payload_len: u64) {
@@ -1635,4 +1686,44 @@ fn soft_package_table_failure_is_not_silenced() {
             .message
             .contains("soft package reference table seek failed")
     );
+}
+
+#[test]
+fn invalid_soft_package_name_keeps_the_valid_prefix_and_reports_the_gap() {
+    let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, (5, 7));
+    builder.soft_package_references = vec!["/Game/Good".into(), "/Game/Target".into()];
+    let bytes = builder.build();
+    let second = Package::parse(&bytes)
+        .unwrap()
+        .summary
+        .soft_package_references_offset as usize
+        + 8;
+    for (offset, invalid) in [(second, 2), (second, -1), (second + 4, -1)] {
+        let mut broken = bytes.clone();
+        put_i32(&mut broken, offset, invalid);
+        let view = PackageView::parse(&broken).unwrap();
+        for analysis in [
+            view.analyze(AssetView::References),
+            view.analyze_for_index(),
+        ] {
+            assert_eq!(analysis.references.soft, ["/Game/Good"]);
+            assert_eq!(analysis.status, AnalysisStatus::Partial);
+            assert!(
+                analysis
+                    .capabilities
+                    .iter()
+                    .any(
+                        |capability| capability.kind == CapabilityKind::ReferenceTables
+                            && capability.status == AnalysisStatus::Partial
+                    )
+            );
+            let diagnostic =
+                diagnostic_with_code(&analysis.diagnostics, "soft_package_reference_table_error");
+            assert!(
+                diagnostic
+                    .message
+                    .contains(&format!("offset {second} has invalid FName"))
+            );
+        }
+    }
 }

@@ -1,8 +1,8 @@
+use super::opaque::collect_opaque_value;
 use crate::model::{
-    AssetExport, AssetProperty, DecodedValue, KnownOpaque, KnownOpaqueKind, OpaqueValue, ValueMap,
+    AssetExport, AssetProperty, DecodedValue, KnownOpaque, KnownOpaqueKind, ValueMap,
 };
 use crate::property::property_path_segment;
-use std::collections::BTreeSet;
 
 const PROPERTY_BAG_TYPE: &str = "InstancedPropertyBag";
 
@@ -131,101 +131,32 @@ pub(super) fn text(value: &DecodedValue) -> Option<String> {
 /// bags has that much less evidence, so the gap has to block its capability
 /// rather than sit in the report unremarked.
 pub(super) fn collect_property_bag_gaps(exports: &[AssetExport]) -> Vec<KnownOpaque> {
+    // Reuse the full-view walk so array indices and intermediate struct fields
+    // identify the same payload in both views.
     let mut opaque = Vec::new();
-    let mut seen_paths = BTreeSet::new();
     for export in exports {
         for property in &export.properties {
-            // Same shape as every other property path in the report (diagnostics,
-            // `known_opaque` from the value walk): raw names, no pointer escaping,
-            // so the same gap dedupes against the same region.
             let path = format!(
                 "/exports/{}/properties/{}",
                 export.index,
                 property_path_segment(&property.name, property.array_index)
             );
-            if property.type_name.contains(PROPERTY_BAG_TYPE)
-                && has_serialized_payload(&property.value)
-            {
-                push_property_bag_gap(&path, &property.value, &mut seen_paths, &mut opaque);
-            }
-            collect_nested_property_bags(&property.value, &path, &mut seen_paths, &mut opaque);
+            collect_opaque_value(
+                &property.value,
+                &path,
+                Some(&property.type_name),
+                KnownOpaqueKind::PropertyValue,
+                &mut opaque,
+            );
         }
     }
-    opaque
-}
-
-fn collect_nested_property_bags(
-    value: &DecodedValue,
-    parent_path: &str,
-    seen_paths: &mut BTreeSet<String>,
-    opaque: &mut Vec<KnownOpaque>,
-) {
-    match value {
-        DecodedValue::Array(values) => {
-            for value in values {
-                collect_nested_property_bags(value, parent_path, seen_paths, opaque);
-            }
-        }
-        DecodedValue::Object(values) => {
-            let nested_name = values.get("name").and_then(string);
-            let nested_type = values.get("type").and_then(string);
-            let nested_value = values.get("value");
-            let array_index = values
-                .get("array_index")
-                .and_then(DecodedValue::as_i64)
-                .and_then(|index| i32::try_from(index).ok())
-                .unwrap_or(0);
-            if let (Some(name), Some(type_name), Some(value)) =
-                (nested_name, nested_type, nested_value)
-                && type_name.contains(PROPERTY_BAG_TYPE)
-                && has_serialized_payload(value)
-            {
-                let path = format!("{parent_path}/{}", property_path_segment(name, array_index));
-                push_property_bag_gap(&path, value, seen_paths, opaque);
-                return;
-            }
-            for value in values.values() {
-                collect_nested_property_bags(value, parent_path, seen_paths, opaque);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn serialized_payload(value: &DecodedValue) -> Option<&OpaqueValue> {
-    object(value)
-        .and_then(|value| value.get("serialized_data"))
-        .and_then(DecodedValue::as_opaque)
-}
-
-fn has_serialized_payload(value: &DecodedValue) -> bool {
-    serialized_payload(value).is_some_and(|payload| payload.byte_range.size > 0)
-}
-
-/// `path` is the bag's own path; the gap is filed at the `serialized_data` node
-/// under it, the same path the generic value walk gives that opaque value, so
-/// the two copies collapse when known_opaque is deduplicated.
-fn push_property_bag_gap(
-    path: &str,
-    value: &DecodedValue,
-    seen_paths: &mut BTreeSet<String>,
-    opaque: &mut Vec<KnownOpaque>,
-) {
-    let Some(payload) = serialized_payload(value) else {
-        return;
-    };
-    let path = format!("{path}/serialized_data");
-    if !seen_paths.insert(path.clone()) {
-        return;
-    }
-    opaque.push(KnownOpaque {
-        path,
-        kind: KnownOpaqueKind::PropertyValue,
-        type_name: payload
-            .type_name
-            .clone()
-            .or_else(|| Some(PROPERTY_BAG_TYPE.to_owned())),
-        reason: payload.reason.description().to_owned(),
-        byte_range: Some(payload.byte_range.clone()),
+    opaque.retain(|region| {
+        region.type_name.as_deref() == Some(PROPERTY_BAG_TYPE)
+            && region.path.ends_with("/serialized_data")
+            && region
+                .byte_range
+                .as_ref()
+                .is_some_and(|range| range.size > 0)
     });
+    opaque
 }

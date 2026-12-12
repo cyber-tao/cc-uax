@@ -1,5 +1,5 @@
 use crate::{AssetAnalysisSummary, ProjectLayout};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::collections::HashMap;
 use std::env;
 use std::fmt;
@@ -13,6 +13,21 @@ const CACHE_NAMESPACE: &str = "cc-uax/projects";
 // orphaning a version-named file on every schema change.
 const CACHE_FILE_NAME: &str = "project-index.sqlite";
 const CACHE_SCHEMA_VERSION: i64 = 5;
+const META_SQL: &str = "CREATE TABLE IF NOT EXISTS cache_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+)";
+const REFS_SQL: &str = "CREATE TABLE IF NOT EXISTS package_refs (
+    file_path   TEXT PRIMARY KEY,
+    mtime       INTEGER NOT NULL,
+    size        INTEGER NOT NULL,
+    parse       INTEGER NOT NULL,
+    refs        TEXT NOT NULL,
+    owned_sublevels TEXT NOT NULL,
+    editor_only_refs TEXT NOT NULL,
+    analysis    TEXT,
+    reason      TEXT
+)";
 /// How long a scan waits for another process's write transaction on the same
 /// cache file before treating the lock as a cache failure.
 const CACHE_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -149,6 +164,129 @@ pub(crate) struct ProjectCache {
     reset_reason: Option<String>,
 }
 
+// Stored in the SQLite header, independently of table and analysis versions.
+const CACHE_APP_ID: i64 = i32::from_be_bytes(*b"UAX1") as i64;
+const FOREIGN_CACHE: &str =
+    "not a recognized cc-uax cache; choose a new --cache-file or use --no-cache";
+
+fn legacy_schema(connection: &Connection) -> rusqlite::Result<bool> {
+    // The last unmarked format has exactly these two user objects and the
+    // decoder identity. A table name or user_version alone is not ownership.
+    let mut statement = connection
+        .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name")?;
+    let mut rows = statement.query([])?;
+    for expected in [META_SQL, REFS_SQL] {
+        let Some(row) = rows.next()? else {
+            return Ok(false);
+        };
+        let sql: String = row.get(0)?;
+        if !sql
+            .split_whitespace()
+            .eq(expected.replace("IF NOT EXISTS ", "").split_whitespace())
+        {
+            return Ok(false);
+        }
+    }
+    if rows.next()?.is_some() {
+        return Ok(false);
+    }
+    connection.query_row(
+        "SELECT count(*) = 1 AND count(CASE WHEN key='tool_version' AND value GLOB '[0-9]*.[0-9]*.[0-9]*/asset-[0-9]*/project-[0-9]*' THEN 1 END) = 1 FROM cache_meta",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn verified_version(connection: &Connection, allow_empty: bool) -> Result<i64, String> {
+    let read = |key| {
+        connection
+            .pragma_query_value(None, key, |row| row.get::<_, i64>(0))
+            .map_err(|error| format!("inspect cache {key}: {error}"))
+    };
+    let id = read("application_id")?;
+    let version = read("user_version")?;
+    if id == CACHE_APP_ID && (1..=CACHE_SCHEMA_VERSION).contains(&version) {
+        return Ok(version);
+    }
+    if id == 0
+        && allow_empty
+        && version == 0
+        && connection
+            .query_row("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)", [], |r| {
+                r.get::<_, bool>(0)
+            })
+            .map_err(|error| format!("inspect empty cache: {error}"))?
+    {
+        return Ok(0);
+    }
+    if id == 0
+        && version == CACHE_SCHEMA_VERSION
+        && legacy_schema(connection).map_err(|error| format!("inspect legacy cache: {error}"))?
+    {
+        return Ok(version);
+    }
+    Err(FOREIGN_CACHE.to_owned())
+}
+
+// SQLite can delete or recover a journal before a transaction lets us
+// inspect application_id. This cache uses rollback journals, never WAL.
+fn check_sidecars(path: &Path) -> Result<(), String> {
+    use std::io::{ErrorKind, Read};
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        let sidecar = Path::new(&name);
+        // Another writer can finish and unlink its journal between any
+        // two filesystem calls. Don't turn that into a hard cache failure.
+        match crate::check_write_target(sidecar) {
+            Ok(false) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("inspect cache {suffix}: {error}")),
+            Ok(true) => {}
+        }
+        if suffix != "-journal" {
+            return Err(format!(
+                "unexpected cache {suffix} file; choose another cache path"
+            ));
+        }
+        let mut journal = match fs::File::open(sidecar) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("inspect cache journal: {error}")),
+        };
+        // SQLite pager.c writeJournalHdr leaves the magic zero until sync.
+        const JOURNAL_MAGIC: [u8; 8] = [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
+        let mut magic = [0; 8];
+        let length = journal.metadata().map_err(|e| e.to_string())?.len();
+        if length != 0
+            && (length < 512
+                || journal.read_exact(&mut magic).is_err()
+                || (magic != [0; 8] && magic != JOURNAL_MAGIC))
+        {
+            return Err("unrecognized cache journal; choose another cache path".to_owned());
+        }
+        drop(journal);
+        // Don't initialize a new file over an orphaned journal. The first
+        // writer of a new cache may still be committing its SQLite header.
+        let start = std::time::Instant::now();
+        while sidecar.try_exists().map_err(|e| e.to_string())? {
+            let mut header = [0; 72];
+            if fs::File::open(path)
+                .and_then(|mut f| f.read_exact(&mut header))
+                .is_ok()
+                && header[68..] == (CACHE_APP_ID as u32).to_be_bytes()
+            {
+                break;
+            }
+            if !path.is_file() || start.elapsed() >= CACHE_BUSY_TIMEOUT {
+                return Err(FOREIGN_CACHE.to_owned());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    Ok(())
+}
+
 impl ProjectCache {
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
         if let Some(parent) = path
@@ -156,10 +294,26 @@ impl ProjectCache {
             .filter(|parent| !parent.as_os_str().is_empty())
         {
             fs::create_dir_all(parent)
-                .map_err(|error| format!("create cache directory {}: {error}", parent.display()))?;
+                .map_err(|error| format!("create cache directory: {error}"))?;
         }
-        let mut connection = Connection::open(path)
-            .map_err(|error| format!("open cache database {}: {error}", path.display()))?;
+        let exists = crate::check_write_target(path)
+            .map_err(|error| format!("invalid cache path: {error}"))?;
+        let empty = !exists || fs::metadata(path).map_err(|e| e.to_string())?.len() == 0;
+        check_sidecars(path)?;
+        if !empty {
+            // Read ownership before opening for writes (including journal
+            // recovery). Recheck under the lock in case another writer won.
+            let read = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|error| format!("inspect cache database: {error}"))?;
+            read.busy_timeout(CACHE_BUSY_TIMEOUT)
+                .map_err(|error| error.to_string())?;
+            verified_version(&read, false)?;
+        }
+        let mut connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+        )
+        .map_err(|error| format!("open cache database: {error}"))?;
         // Two scans sharing one `--cache-file` (or the default per-project file)
         // otherwise turn a momentary write lock into SQLITE_BUSY, which is a
         // hard cache failure and an exit 2 for a run that did nothing wrong.
@@ -170,9 +324,16 @@ impl ProjectCache {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| format!("start cache initialization transaction: {error}"))?;
         let mut reset_reason: Option<String> = None;
-        let version = transaction
-            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
-            .map_err(|error| format!("read cache schema version: {error}"))?;
+        let version = verified_version(&transaction, empty)?;
+        if transaction
+            .pragma_query_value(None, "application_id", |row| row.get::<_, i64>(0))
+            .map_err(|error| error.to_string())?
+            != CACHE_APP_ID
+        {
+            transaction
+                .pragma_update(None, "application_id", CACHE_APP_ID)
+                .map_err(|error| format!("mark cc-uax cache: {error}"))?;
+        }
         if version != CACHE_SCHEMA_VERSION {
             transaction
                 .execute("DROP TABLE IF EXISTS package_refs", [])
@@ -188,29 +349,10 @@ impl ProjectCache {
             }
         }
         transaction
-            .execute(
-                "CREATE TABLE IF NOT EXISTS package_refs (
-                    file_path   TEXT PRIMARY KEY,
-                    mtime       INTEGER NOT NULL,
-                    size        INTEGER NOT NULL,
-                    parse       INTEGER NOT NULL,
-                    refs        TEXT NOT NULL,
-                    owned_sublevels TEXT NOT NULL,
-                    editor_only_refs TEXT NOT NULL,
-                    analysis    TEXT,
-                    reason      TEXT
-                )",
-                [],
-            )
+            .execute(REFS_SQL, [])
             .map_err(|error| format!("create cache table: {error}"))?;
         transaction
-            .execute(
-                "CREATE TABLE IF NOT EXISTS cache_meta (
-                    key   TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                )",
-                [],
-            )
+            .execute(META_SQL, [])
             .map_err(|error| format!("create cache meta table: {error}"))?;
         let identity = cache_identity();
         let cached_identity: Option<String> = transaction
@@ -267,10 +409,10 @@ impl ProjectCache {
                 let (path, mut entry, analysis) =
                     row.map_err(|error| format!("decode cache entry: {error}"))?;
                 if let Some(analysis) = analysis {
-                    entry.analysis =
-                        Some(Arc::new(serde_json::from_str(&analysis).map_err(
-                            |error| format!("decode cache analysis for {path}: {error}"),
-                        )?));
+                    entry.analysis = Some(Arc::new(
+                        serde_json::from_str(&analysis)
+                            .map_err(|error| format!("decode cache analysis: {error}"))?,
+                    ));
                 }
                 loaded.insert(path, entry);
             }
@@ -297,7 +439,7 @@ impl ProjectCache {
             .filter(|entry| entry.is_fresh(mtime, size))
     }
 
-    pub(crate) fn store(&mut self, current: &HashMap<String, CacheEntry>) -> Result<bool, String> {
+    pub(crate) fn store(&mut self, current: HashMap<String, CacheEntry>) -> Result<bool, String> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -313,7 +455,12 @@ impl ProjectCache {
         let schema: i64 = transaction
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(|error| format!("check cache schema before storing: {error}"))?;
-        if identity.as_deref() != Some(cache_identity().as_str()) || schema != CACHE_SCHEMA_VERSION
+        let application: i64 = transaction
+            .pragma_query_value(None, "application_id", |row| row.get(0))
+            .map_err(|error| format!("check cache ownership before storing: {error}"))?;
+        if application != CACHE_APP_ID
+            || identity.as_deref() != Some(cache_identity().as_str())
+            || schema != CACHE_SCHEMA_VERSION
         {
             return Err(
                 "cache identity changed while scanning; refusing to publish stale analysis"
@@ -337,7 +484,7 @@ impl ProjectCache {
                 if !current.contains_key(path) {
                     delete
                         .execute(params![path])
-                        .map_err(|error| format!("delete cache entry for {path}: {error}"))?;
+                        .map_err(|error| format!("delete cache entry: {error}"))?;
                 }
             }
             let mut upsert = transaction
@@ -347,7 +494,7 @@ impl ProjectCache {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 )
                 .map_err(|error| format!("prepare cache store: {error}"))?;
-            for (path, entry) in current {
+            for (path, entry) in &current {
                 // Only rewrite rows that are new or actually changed.
                 if self
                     .loaded
@@ -361,7 +508,7 @@ impl ProjectCache {
                     .as_deref()
                     .map(serde_json::to_string)
                     .transpose()
-                    .map_err(|error| format!("encode cache analysis for {path}: {error}"))?;
+                    .map_err(|error| format!("encode cache analysis: {error}"))?;
                 upsert
                     .execute(params![
                         path,
@@ -374,13 +521,13 @@ impl ProjectCache {
                         analysis.as_deref(),
                         entry.reason.as_deref(),
                     ])
-                    .map_err(|error| format!("store cache entry for {path}: {error}"))?;
+                    .map_err(|error| format!("store cache entry: {error}"))?;
             }
         }
         transaction
             .commit()
             .map_err(|error| format!("commit cache transaction: {error}"))?;
-        self.loaded = current.clone();
+        self.loaded = current;
         Ok(true)
     }
 }

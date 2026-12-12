@@ -703,17 +703,15 @@ pub(crate) fn read_soft_object_path(
         return Ok(soft_object_value(asset_path, sub_path));
     }
     let asset_path = if file_version_ue5 >= ue5::FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES {
-        let package_name =
-            names.resolve_raw(r.read_raw_name_within(value_end, "soft object package name")?);
-        let asset_name =
-            names.resolve_raw(r.read_raw_name_within(value_end, "soft object asset name")?);
+        let package_name = names.read_checked(r, value_end, "soft object package name")?;
+        let asset_name = names.read_checked(r, value_end, "soft object asset name")?;
         if asset_name.is_empty() || asset_name == "None" {
             package_name
         } else {
             format!("{package_name}.{asset_name}")
         }
     } else {
-        names.resolve_raw(r.read_raw_name_within(value_end, "soft object path")?)
+        names.read_checked(r, value_end, "soft object path")?
     };
     let sub_path = r.read_fstring_within(value_end, "soft object sub path")?;
     Ok(soft_object_value(asset_path, sub_path))

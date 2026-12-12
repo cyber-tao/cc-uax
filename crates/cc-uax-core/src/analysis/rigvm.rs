@@ -74,6 +74,14 @@ impl RigVmAdapterResult {
 }
 
 pub(super) fn build_rigvm_graphs(report: &DecodeReport<'_>) -> RigVmAdapterResult {
+    let mut graph_exports = report
+        .exports
+        .iter()
+        .filter(|export| is_rigvm_graph_class(&export.identity.class))
+        .peekable();
+    if graph_exports.peek().is_none() {
+        return RigVmAdapterResult::default();
+    }
     let export_by_index = report
         .exports
         .iter()
@@ -82,11 +90,7 @@ pub(super) fn build_rigvm_graphs(report: &DecodeReport<'_>) -> RigVmAdapterResul
     let mut result = RigVmAdapterResult::default();
     let mut expansion = RigVmExpansion::default();
 
-    for graph_export in report
-        .exports
-        .iter()
-        .filter(|export| is_rigvm_graph_class(&export.identity.class))
-    {
+    for graph_export in graph_exports {
         result.graphs_total += 1;
         if properties_are_complete(graph_export) {
             result.graphs_decoded += 1;

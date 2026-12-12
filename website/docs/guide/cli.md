@@ -5,13 +5,21 @@ description: The two cc-uax workflows — analyze one asset, or scan a project.
 
 # CLI
 
-The CLI has two explicit workflows. Global options apply to both: `--compact`, `--max-output-bytes <BYTES>`, and `-o` / `--output <FILE>`. Run `cc-uax asset --help` and `cc-uax project --help` for the full surface.
+Use `asset` for a single file or `project` to scan a project. Both accept `--compact`, `--max-output-bytes <BYTES>`, `-o` / `--output <FILE>` and `--overwrite`. See `cc-uax asset --help` and `cc-uax project --help` for all options.
 
-`cc-uax --version` prints the package version, the 12-hex-digit git revision the binary was built from (`unknown` for a build without git metadata; there is no dirty flag) and the asset, project and index schema versions it writes. The current contract is `asset schema 17, project schema 18, index schema 32`. Keep the actual version line with any report you save so it can be traced to its binary.
+`cc-uax --version` prints the package version, the 12-hex-digit git revision the binary was built from (`unknown` for a build without git metadata; there is no dirty flag) and the asset, project and index schema versions it writes. The current contract is `asset schema 18, project schema 19, index schema 33`. Keep the actual version line with any report you save so it can be traced to its binary.
 
-When a consumer's context window is limited, pass `--max-output-bytes <N>` to cap rendered JSON at N UTF-8 bytes. Output stays valid JSON with the top-level evidence skeleton intact and a top-level `output` block recording `truncated` and every elided section. `output.truncated=true` is a render budget, not incomplete evidence.
+## Writing reports safely
 
-Field-level meaning, the two documented budget limits, and the exit-code contract live in [`report-contract.md`](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md); see also [Reports](./reports.md) and [Tutorials](./tutorials.md).
+Output goes to stdout by default. `-o report.json` creates a new file. If it exists, choose a new name or use `-o report.json --overwrite` to intentionally replace an ordinary file. Linked targets, Unreal source files, SQLite databases and the active cache and its sidecars remain protected.
+
+Check the exit code before opening the file. `0` and `2` produce reports. Exit `1` means there is no new report to use. Invalid arguments print usage information to stderr. Analysis failures write error JSON to stderr and any permitted, writable output file. A refused or failed write reports the error on stderr only. An old file may still be present.
+
+## Output budget
+
+`--max-output-bytes <N>` budgets UTF-8 bytes including `output` and excluding the trailing newline. The renderer drops ordered bytecode operations first, then property values, pins and graph elements. When shortening large sections, it prioritizes analyses selected by `--focus` over inventory.
+
+Only top-level evidence is protected. Eliding an `inventory` or `focused` entry also removes its nested evidence. `output.truncated=true` means detail was removed or the minimum report exceeded the budget. The output remains valid JSON. Check `status` and coverage to judge completeness. See the [report contract](https://github.com/cyber-tao/cc-uax/blob/master/skills/cc-uax/references/report-contract.md), [Reports](./reports.md) and [Tutorials](./tutorials.md).
 
 ## Analyze one asset
 
@@ -24,7 +32,7 @@ cc-uax asset <FILE> [--view summary|logic|properties|references|full]
 | View | Use when you need | Typical sections |
 |---|---|---|
 | `summary` | Identity, versions, coverage, capabilities | `summary`, `coverage`, `capabilities`, `diagnostics` |
-| `logic` | Blueprint / Niagara / RigVM / StateTree / PCG graphs, the compiled script summary (opcode histogram and references, not ordered operations) and derived `blueprint_semantics` | `graphs`, `rigvm_graphs`, `state_tree_graphs`, `pcg_graphs`, `blueprint_semantics`, `exports[].script` |
+| `logic` | Blueprint / Niagara / RigVM / StateTree / PCG graphs, the compiled script summary (opcode histogram and references, not ordered operations) and derived `blueprint_semantics` | `graphs`, `rigvm_graphs`, `state_tree_graphs`, `pcg_graphs`, `blueprint_semantics`, `exports[].script`, `exports[].redirector_destination` |
 | `properties` | Tagged properties, class defaults, sparse class data, redirector targets, and metadata | `exports[].properties`, `exports[].sparse_class_data`, `exports[].redirector_destination`, `exports[].metadata`, `exports[].source_files`, `package_metadata` |
 | `references` | This file's imports and soft paths | `references`, `imports` |
 | `full` | One bounded asset, including export `serialization` and `reference_evidence` | all of the above + ordered bytecode `exports[].script.bytecode.operations` (and the `blueprint_bytecode_operations` capability), `exports[].serialization`, `reference_evidence` |
@@ -51,7 +59,7 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view full --output BP_Player.
 ```text
 cc-uax project <PROJECT_OR_CONTENT_DIR>
   [--focus <PACKAGE_OR_GLOB>]...
-  [--mount <PACKAGE_PREFIX=RELATIVE_DIR>]...
+  [--mount <PACKAGE_PREFIX=DIR>]...
   [--allow-partial]
   [--cache-file <FILE> | --no-cache]
 ```
@@ -60,7 +68,7 @@ cc-uax project <PROJECT_OR_CONTENT_DIR>
 # Scan a .uproject directory or Content directory once.
 # Several .uproject files sharing one Content tree still scan; pass one to use its own entry points.
 cc-uax project D:/Games/MyGame --output project-report.json
-cc-uax project D:/Games/MyGame/MyGame.uproject --output project-report.json
+cc-uax project D:/Games/MyGame/MyGame.uproject --output descriptor-report.json
 
 # Add full analyses for matching packages while retaining one shared project index.
 # --focus also adds focused_defaults and macro_closures for the focused Blueprints.
@@ -95,12 +103,14 @@ Cook arrays apply `+` (append unique), `.` (append), `-` (remove), `!` (clear), 
 
 ### Strict mode and cache
 
-Project analysis is **strict by default**. A mapped asset that cannot be read, indexed, or parsed, an in-scan mount or cache error, or a `--focus` pattern that matches nothing produces a structured failure and exit code `2`. A package this tool deliberately does not target — UE3, cooked, unversioned, a `FileVersionUE4` below 214, anything above `FileVersionUE4` 522 or `FileVersionUE5` 1018, big-endian, or package-compressed — is indexed as `unsupported` evidence and the run still exits `0` (see [Scope and limits](./limits.md)). A UE4-format package (`FileVersionUE5` = 0, `FileVersionUE4` 214–522) is analysed like any other and carries `file_version_ue4`.
+Project analysis is **strict by default**. A mapped asset read, index or parse failure, an in-scan mount error, a failed explicit `--cache-file` or a `--focus` pattern that matches nothing produces a report with `failures` and exits `2`. An unavailable system cache only raises a `cache` warning and scanning continues. Packages [outside the supported scope](./limits.md) appear in `inventory` as `unsupported` and do not cause a nonzero exit on their own.
 
-`--allow-partial` downgrades a hard scan failure to a zero exit. It does not rewrite `status`, `failures`, or coverage. Exit `1` means no report could be produced at all (unreadable asset, undiscoverable project, malformed `--mount`, failed write).
+`--allow-partial` changes only exit `2` to `0`. It preserves `status`, `failures` and coverage. It cannot bypass output protection or change exit `1`.
 
 Focus failures also include focused read/parse failures and default-field enumeration errors. All focused classes share a 65,536-query budget. `invalid_array_dimension` or `default_field_budget_exceeded` in a `stage=focus` failure leaves inventory and focused asset analyses available, omits `focused_defaults`, and exits `2` in strict mode or `0` with `--allow-partial`. Narrow the focus to reduce the total query count.
 
-Project cache data defaults to the operating system's cache directory, never the analyzed project. Fresh cache entries reuse validated references and compact per-asset analysis summaries, including the resolution evidence behind `dependency_resolutions`, `focused_defaults` and `macro_closures`, for unchanged packages; schema and analysis identity changes invalidate them. Cache identity replacement is atomic, and a stale writer is rejected before it can overwrite a newer identity's rows. This is a cache-stage hard failure with the usual strict/`--allow-partial` exit policy. Use `--cache-file` for an explicit location or `--no-cache` for a cache-free run. Setting `CC_UAX_CACHE_ROOT` redirects the default location's root (for CI or sandboxed runs); the per-project subdirectory beneath it is unchanged.
+Project data is cached under the operating system cache directory. Set `CC_UAX_CACHE_ROOT` to redirect that root, or use `--no-cache` to disable caching. Point `--cache-file` at a dedicated new file, an empty file or a recognized cc-uax cache. Choose a fresh path if the existing database cannot be identified.
+
+Unchanged packages can reuse references and summaries, including evidence for dependencies, defaults and macros. Changes to the tool version or analysis and index schemas invalidate old summaries. Cache identity changes are atomic and a stale writer cannot overwrite newer data.
 
 Focused analyses run in parallel on up to 8 threads. Package reads start with at most 64 KiB, extend to the header/export prefix when its extent is trustworthy, and otherwise fall back to the whole file. The initial read may include later bytes. `stats.bytes_read` counts index-scan reads, excluding later focus/dependency reads; a cache hit reads nothing. Macro loading follows actual called graph bodies and loads each dependency package at most once per focused request.

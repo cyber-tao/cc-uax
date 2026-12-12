@@ -395,9 +395,7 @@ fn read_package_metadata_table(r: &mut Reader, package: &Package, offset: i32) -
     }
     let mut root_metadata = crate::structured_value::Map::new();
     for _ in 0..root_count {
-        let key = package
-            .names
-            .resolve_raw(r.read_raw_name_within(end, "root metadata key")?);
+        let key = package.names.read_checked(r, end, "root metadata key")?;
         let value = r.read_fstring_within(end, "root metadata value")?;
         root_metadata.insert(key, json!(value));
     }
@@ -441,7 +439,7 @@ fn read_name_string_map(r: &mut Reader, names: &NameMap, end: u64) -> Result<Val
     )?;
     let mut map = crate::structured_value::Map::new();
     for _ in 0..count {
-        let key = names.resolve_raw(r.read_raw_name_within(end, "metadata key")?);
+        let key = names.read_checked(r, end, "metadata key")?;
         let value = r.read_fstring_within(end, "metadata value")?;
         map.insert(key, json!(value));
     }
@@ -481,7 +479,7 @@ pub(crate) fn parse_soft_package_references(
     out.reserve(count as usize);
     for i in 0..count {
         let entry = if as_names {
-            r.read_raw_name().map(|raw| names.resolve_raw(raw))
+            names.read_checked(r, r.limit(), "soft package name")
         } else {
             r.read_fstring().map(|path| {
                 if file_version_ue4

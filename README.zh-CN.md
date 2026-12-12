@@ -66,7 +66,7 @@ C++ 和配置只描述了 Unreal 项目的一部分。事件执行流、蓝图�
 <details>
 <summary>测试方法与数据说明</summary>
 
-测试于 2026-10-22，使用 v2.1.0 之前 `2bd9b96` 的实现。语料包括 368 个 ClashOfPets 项目包及两个引用的 Engine 宏库。两端各运行两个新进程：cc-uax core 通过单进程 Full 批量入口导出；UE 则由 `UnrealEditor-Cmd.exe` 以 NullRHI 运行自定义 commandlet。按对应轮次计算，速度比为 132.5 倍和 98.6 倍。
+测试于 2026-10-22，使用 `2bd9b96` 实现快照。语料包括 368 个 ClashOfPets 项目包及两个引用的 Engine 宏库。两端各运行两个新进程：cc-uax core 通过单进程 Full 批量入口导出；UE 则由 `UnrealEditor-Cmd.exe` 以 NullRHI 运行自定义 commandlet。按对应轮次计算，速度比为 132.5 倍和 98.6 倍。
 
 耗时包含启动、加载／分析和 JSON 写入，不含构建、清单生成及输入哈希计算。操作系统和引擎共享缓存未清空；常驻编辑器可以摊薄启动成本。3,992 包项目索引为另一项独立测试，使用新建 SQLite 缓存和后续命中扫描，取三轮中位数。
 
@@ -83,7 +83,7 @@ C++ 和配置只描述了 Unreal 项目的一部分。事件执行流、蓝图�
 **Windows PowerShell**
 
 ```powershell
-irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1')))
 ```
 
 **Linux / macOS**
@@ -108,7 +108,9 @@ cc-uax --version
 cc-uax project . --output project-report.json
 ```
 
-打开当前目录中的 `project-report.json`，即可查看资产清单、前向／反向关系、依赖解析和分析诊断。项目缓存默认写入操作系统的缓存目录。
+退出码为 `0` 或 `2` 时，可打开 `project-report.json` 查看本次资产清单、双向引用、依赖解析和诊断。退出码 `2` 表示存在硬失败，先查看 `failures`。退出码 `1` 表示没有可用的新报告，请检查标准错误输出。
+
+`--output` 默认新建文件。重复运行时请选择新文件名，或明确要替换已有普通报告时加 `--overwrite`。输入资产和缓存仍受保护。缓存默认写入操作系统的缓存目录。
 
 ### 3. 为 Agent 提供聚焦证据
 
@@ -142,7 +144,7 @@ cc-uax asset Content/Blueprints/BP_Player.uasset --view full --output blueprint.
 >
 > 找出哪些资产引用了这个包，并指出尚未解决的依赖。
 
-Skill 要求 Agent 先收集项目证据，再描述玩法或资产使用情况。手动安装时，请复制完整的 [`skills/cc-uax/`](skills/cc-uax/) 目录，包括 `agents/` 和 `references/`。在源码工作区中，`./dev-install.sh` / `.\dev-install.ps1` 会安装程序并链接工作区中的 Skill。客户端目录与配置方法见 [Skill 指南](website/docs/zh/guide/skill.md)。
+Skill 要求 Agent 先收集项目证据，再描述玩法或资产使用情况。手动安装时，请复制完整的 [`skills/cc-uax/`](skills/cc-uax/) 目录，包括 `agents/` 和 `references/`。在源码工作区中，`bash dev-install.sh` / `.\dev-install.ps1` 会安装程序并链接工作区中的 Skill。客户端目录与配置方法见 [Skill 指南](website/docs/zh/guide/skill.md)。
 
 ## 支持范围与证据
 

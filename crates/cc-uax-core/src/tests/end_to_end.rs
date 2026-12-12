@@ -144,6 +144,140 @@ fn a_tagged_export_round_trips_through_every_version_gate() {
     }
 }
 
+#[test]
+fn declared_property_ranges_require_a_terminator_at_the_exact_end() {
+    for (mut payload, expected_diagnostic) in [
+        (vec![0; 9], None), // control byte and a complete None
+        (vec![0; 10], Some("property_tag_terminator_missing")), // early None
+        (vec![0], Some("property_tag_terminator_missing")),
+        (vec![2], Some("property_override_byte_read_failed")),
+    ] {
+        let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 7));
+        builder.name("None");
+        let object_name = builder.name("Default__Test");
+        let end = payload.len() as u64;
+        push_i32(&mut payload, 0); // must never supply a missing operation or terminator
+        builder.exports.push(ExportSpec {
+            class_index: 0,
+            outer_index: 0,
+            object_name,
+            payload,
+            script_range: Some((0, end)),
+        });
+        let bytes = builder.build();
+        let view = PackageView::parse(&bytes).unwrap();
+        for analysis in [
+            view.analyze(AssetView::Properties),
+            view.analyze_for_index(),
+        ] {
+            let failed = expected_diagnostic.is_some();
+            let status = if failed {
+                AnalysisStatus::Partial
+            } else {
+                AnalysisStatus::Complete
+            };
+            let property_status = if failed {
+                PropertyDecodeStatus::FailedAfterEntries
+            } else {
+                PropertyDecodeStatus::Empty
+            };
+            assert_eq!(analysis.exports[0].property_status, Some(property_status));
+            assert_eq!(
+                analysis.coverage.property_exports_failed,
+                usize::from(failed)
+            );
+            assert_eq!(
+                analysis.coverage.property_exports_complete,
+                usize::from(!failed)
+            );
+            assert_eq!(analysis.coverage.unclassified_bytes, 0);
+            assert_eq!(analysis.status, status);
+            assert!(
+                analysis
+                    .capabilities
+                    .iter()
+                    .any(
+                        |capability| capability.kind == CapabilityKind::TaggedProperties
+                            && capability.status == status
+                    )
+            );
+            assert_eq!(
+                analysis.diagnostics.first().map(|d| d.code.as_str()),
+                expected_diagnostic
+            );
+        }
+    }
+}
+
+#[test]
+fn redirector_views_read_the_destination_only_when_requested() {
+    for destination in [Some(-1), Some(0), None] {
+        let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 7));
+        let class_index = builder.script_class("/Script/CoreUObject", "ObjectRedirector");
+        let object_name = builder.name("Redirect");
+        let (mut payload, block) = int_property_payload(&mut builder, 42);
+        if let Some(index) = destination {
+            push_i32(&mut payload, index);
+        } else {
+            payload.extend_from_slice(&[0; 3]);
+        }
+        builder.exports.push(ExportSpec {
+            class_index,
+            outer_index: 0,
+            object_name,
+            payload,
+            script_range: Some(block),
+        });
+        let bytes = builder.build();
+        let view = PackageView::parse(&bytes).unwrap();
+        for kind in [
+            AssetView::Logic,
+            AssetView::Full,
+            AssetView::Properties,
+            AssetView::Summary,
+            AssetView::References,
+        ] {
+            let analysis = view.analyze(kind);
+            let capability = analysis
+                .capabilities
+                .iter()
+                .find(|capability| capability.kind == CapabilityKind::RedirectorDestination);
+            if matches!(kind, AssetView::Summary | AssetView::References) {
+                assert!(capability.is_none());
+                assert!(analysis.diagnostics.is_empty());
+                assert_eq!(analysis.status, AnalysisStatus::Complete);
+                continue;
+            }
+            let export = &analysis.exports[0];
+            assert_eq!(export.properties.is_empty(), kind == AssetView::Logic);
+            let status = if destination.is_some() {
+                AnalysisStatus::Complete
+            } else {
+                AnalysisStatus::Partial
+            };
+            assert_eq!(analysis.status, status);
+            assert_eq!(capability.unwrap().status, status);
+            assert_eq!(analysis.coverage.unclassified_bytes, 0);
+            match destination {
+                Some(0) => assert!(export.redirector_destination.as_ref().unwrap().is_null()),
+                Some(_) => assert_eq!(
+                    export.redirector_destination.as_ref().unwrap()["ref"].as_str(),
+                    Some("/Script/CoreUObject")
+                ),
+                None => {
+                    assert!(export.redirector_destination.is_none());
+                    assert!(
+                        analysis
+                            .diagnostics
+                            .iter()
+                            .any(|d| d.code == "redirector_destination_undecoded")
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Complete-layout tag helpers (`FileVersionUE5` >= PROPERTY_TAG_COMPLETE_TYPE_NAME).
 fn push_object_property(data: &mut Vec<u8>, name: i32, type_name: i32, target: i32) {
     push_raw_name(data, name);
@@ -338,6 +472,81 @@ fn rigvm_injections_share_the_pin_hierarchy_depth_limit() {
             .iter()
             .any(|d| d.code == "rigvm_pin_hierarchy_cycle")
     );
+}
+
+#[test]
+fn nested_property_bags_keep_distinct_paths_and_ranges_in_every_graph_view() {
+    let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 7));
+    let class_index = builder.script_class("/Script/PCG", "PCGGraph");
+    let object_name = builder.name("Graph");
+    let none = builder.name("None") as i32;
+    let mut payload = vec![0];
+    // Items: array of tagged structs. The bag inside each element has its
+    // own declared length, even though its actual payload is undecodable.
+    push_raw_name(&mut payload, builder.name("Items") as i32);
+    for (name, parameters) in [("ArrayProperty", 1), ("StructProperty", 1), ("Item", 0)] {
+        push_raw_name(&mut payload, builder.name(name) as i32);
+        push_i32(&mut payload, parameters);
+    }
+    let size_offset = payload.len();
+    push_i32(&mut payload, 0);
+    payload.push(0);
+    let start = payload.len();
+    push_i32(&mut payload, 2);
+    let mut offsets = Vec::new();
+    for byte in [0xaa, 0xbb] {
+        push_raw_name(&mut payload, builder.name("Bag") as i32);
+        push_raw_name(&mut payload, builder.name("StructProperty") as i32);
+        push_i32(&mut payload, 1);
+        push_raw_name(&mut payload, builder.name("InstancedPropertyBag") as i32);
+        push_i32(&mut payload, 0);
+        push_i32(&mut payload, 13);
+        payload.push(0x08); // native struct
+        payload.push(0); // legacy version
+        push_i32(&mut payload, 1); // bHasData
+        offsets.push(payload.len());
+        payload.extend_from_slice(&[byte; 8]);
+        push_raw_name(&mut payload, none);
+    }
+    let size = payload.len() - start;
+    put_i32(&mut payload, size_offset, size as i32);
+    push_raw_name(&mut payload, none);
+    let end = payload.len();
+    push_i32(&mut payload, 0);
+    let payload_size = payload.len();
+    builder.exports.push(ExportSpec {
+        class_index,
+        outer_index: 0,
+        object_name,
+        payload,
+        script_range: Some((0, end as u64)),
+    });
+    let bytes = builder.build();
+    let view = PackageView::parse(&bytes).unwrap();
+    for analysis in [
+        view.analyze(AssetView::Full),
+        view.analyze(AssetView::Logic),
+        view.analyze_for_index(),
+    ] {
+        assert_eq!(
+            analysis.known_opaque.len(),
+            2,
+            "{:?}",
+            analysis.known_opaque
+        );
+        assert_eq!(analysis.coverage.opaque_value_bytes, 16);
+        assert_eq!(analysis.coverage.unclassified_bytes, 0);
+        for (index, offset) in offsets.iter().enumerate() {
+            let region = &analysis.known_opaque[index];
+            let range = region.byte_range.as_ref().unwrap();
+            let start = (bytes.len() - payload_size + offset) as u64;
+            assert_eq!(
+                region.path,
+                format!("/exports/1/properties/Items/{index}/Bag/serialized_data")
+            );
+            assert_eq!((range.start, range.end, range.size), (start, start + 8, 8));
+        }
+    }
 }
 
 /// The StateTree adapter is otherwise tested from hand-built `AssetExport`s.

@@ -66,7 +66,7 @@ The same validation checked the details an agent needs to reason about logic:
 <details>
 <summary>Test setup and interpretation</summary>
 
-Tested on 2026-10-22 with the implementation at `2bd9b96`, before v2.1.0. The corpus contains 368 ClashOfPets project packages and two referenced Engine macro libraries. Each backend ran in two fresh processes: cc-uax core through a single-process Full batch harness, and a custom commandlet hosted by `UnrealEditor-Cmd.exe` with NullRHI. The speed ratios are calculated per paired run: 132.5× and 98.6×.
+Tested on 2026-10-22 with the implementation at `2bd9b96`. The corpus contains 368 ClashOfPets project packages and two referenced Engine macro libraries. Each backend ran in two fresh processes: cc-uax core through a single-process Full batch harness, and a custom commandlet hosted by `UnrealEditor-Cmd.exe` with NullRHI. The speed ratios are calculated per paired run: 132.5× and 98.6×.
 
 Timing includes startup, loading/analysis, and JSON writes, and excludes builds, manifest creation, and input hashing. OS and shared engine caches were not reset. A persistent editor can amortize startup costs. The 3,992-package index figures are a separate workload, measured over three runs with a fresh SQLite cache followed by a warm scan.
 
@@ -83,7 +83,7 @@ Prebuilt releases are available for **Windows x64, Linux x64/ARM64, and macOS In
 **Windows PowerShell**
 
 ```powershell
-irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+& ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1')))
 ```
 
 **Linux / macOS**
@@ -108,7 +108,9 @@ Run from your Unreal project directory—the directory containing its `.uproject
 cc-uax project . --output project-report.json
 ```
 
-Open `project-report.json` in the current directory. It contains the asset inventory, forward/reverse relationships, dependency resolutions, and analysis diagnostics. Project cache data goes to the operating system's cache directory by default.
+On exit `0` or `2`, open `project-report.json` for the asset inventory, bidirectional references, dependency resolutions and diagnostics. For exit `2`, check `failures` first. On exit `1`, read stderr and ignore any earlier output file.
+
+`--output` creates a new file by default. Use a fresh name for repeat runs or add `--overwrite` to intentionally replace an ordinary report file. Source assets and caches remain protected. The project cache defaults to the operating system cache directory.
 
 ### 3. Give the agent focused evidence
 
@@ -142,7 +144,7 @@ With the bundled skill installed, ask Claude Code or Codex to investigate the pr
 >
 > Find which assets reference this package and identify unresolved dependencies.
 
-The skill directs the agent to gather project evidence before describing gameplay or asset usage. For manual installation, copy the entire [`skills/cc-uax/`](skills/cc-uax/) directory, including `agents/` and `references/`. From a checkout, `./dev-install.sh` / `.\dev-install.ps1` install the binary and link the working-tree skill. Client locations and setup are in the [skill guide](website/docs/guide/skill.md).
+The skill directs the agent to gather project evidence before describing gameplay or asset usage. For manual installation, copy the entire [`skills/cc-uax/`](skills/cc-uax/) directory, including `agents/` and `references/`. From a checkout, `bash dev-install.sh` / `.\dev-install.ps1` install the binary and link the working-tree skill. Client locations and setup are in the [skill guide](website/docs/guide/skill.md).
 
 ## Scope and evidence
 

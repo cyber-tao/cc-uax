@@ -13,7 +13,7 @@ description: 为 Claude Code、Codex 和兼容客户端安装随附的 cc-uax sk
 | Codex | `~/.codex/skills/cc-uax/` | `<repo>/.codex/skills/cc-uax/` |
 | Agents 兼容客户端 | `~/.agents/skills/cc-uax/` | `<repo>/.agents/skills/cc-uax/` |
 
-预编译安装脚本会自动把完整的 skill 目录复制安装到上述三个用户级目录（Release 归档包内也把 `skills/cc-uax/` 与二进制打在一起）。从源码 checkout 运行 `./dev-install.sh` 或 `.\dev-install.ps1` 会把工作区里的 skill 链接到上述用户级目录；详见[安装](./install.md)。
+预编译安装脚本会自动把完整的 skill 目录复制安装到上述三个用户级目录（Release 归档包内也把 `skills/cc-uax/` 与二进制打在一起）。从源码 checkout 运行 `bash dev-install.sh` 或 `.\dev-install.ps1` 会把工作区里的 skill 链接到上述用户级目录；详见[安装](./install.md)。
 
 请要求 Agent：
 

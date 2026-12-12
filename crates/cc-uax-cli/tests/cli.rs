@@ -317,7 +317,7 @@ fn focus_glob_rules_hold_through_the_binary() {
 
 // A malformed command line is not a scan result. Exit 2 is reserved for a project
 // hard scan failure that still wrote a report, so a usage error must not be
-// mistaken for one, and it must never leave a stale `--output` behind.
+// mistaken for one. Invalid arguments must leave any previous file untouched.
 #[test]
 fn a_usage_error_is_not_a_scan_failure() {
     let root = temp_dir("usage");
@@ -434,6 +434,8 @@ fn a_mount_outside_the_project_is_reported_by_package_root() {
     let extra = temp_dir("external_mount_dir");
     write_package(&root.join("Content/Good.uasset"));
     std::fs::write(extra.join("Broken.uasset"), b"not a package").unwrap();
+    write_package(&extra.join("Same.uasset"));
+    write_package(&extra.join("Same.umap"));
     let mount = format!("/Extra={}", extra.to_str().unwrap());
     let output = bin()
         .args([
@@ -465,6 +467,12 @@ fn a_mount_outside_the_project_is_reported_by_package_root() {
         report["failures"][0]["path"],
         "<mount /Extra>/Broken.uasset"
     );
+    assert!(report["failures"].as_array().unwrap().iter().any(|issue| {
+        issue["message"]
+            .as_str()
+            .unwrap()
+            .contains("duplicate package path")
+    }));
     for private in [&extra_path, &root_path, &extra_name] {
         assert!(!stdout.contains(private.as_str()), "{private} leaked");
         assert!(
@@ -706,7 +714,7 @@ fn focus_miss_with_allow_partial_exits_zero() {
 }
 
 #[test]
-fn failed_run_overwrites_a_stale_output_file() {
+fn failed_run_only_replaces_a_prior_report_with_explicit_overwrite() {
     let root = temp_dir("stale");
     let content = root.join("Content");
     write_package(&content.join("Good.uasset"));
@@ -728,13 +736,25 @@ fn failed_run_overwrites_a_stale_output_file() {
     let first = std::fs::read_to_string(&out_path).unwrap();
     assert!(first.contains("\"layout\""));
 
-    // A later failing command targeting the same file must replace its contents,
-    // so the stale success report is never read back.
+    // A failed analysis must not bypass the same output policy.
+    let refused = bin()
+        .arg("asset")
+        .arg(root.join("Nope.uasset"))
+        .arg("-o")
+        .arg(&out_path)
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("--overwrite"));
+    assert_eq!(std::fs::read_to_string(&out_path).unwrap(), first);
+
+    // With explicit overwrite an error document replaces stale success.
     let missing = root.join("Nope.uasset");
     let fail = bin()
         .args([
             "asset",
             missing.to_str().unwrap(),
+            "--overwrite",
             "--view",
             "summary",
             "--compact",
@@ -1028,5 +1048,186 @@ fn default_field_budget_is_a_focus_failure_in_strict_and_allow_partial_modes() {
             }
         }
     }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn output_protection_covers_inputs_aliases_and_cache_sidecars() {
+    let root = temp_dir("protected");
+    let asset = root.join("Content/Good.uasset");
+    let bad = root.join("Content/Bad.uasset");
+    let project = root.join("Example.uproject");
+    let cache = root.join("custom.db");
+    write_package(&asset);
+    std::fs::write(&bad, b"broken").unwrap();
+    std::fs::write(&project, b"{}").unwrap();
+    let alias = root.join("report.json");
+    std::fs::hard_link(&asset, &alias).unwrap();
+    for (cmd, source, target) in [
+        ("asset", &asset, &asset),
+        ("asset", &bad, &bad),
+        ("asset", &asset, &alias),
+        ("project", &project, &project),
+        ("project", &project, &asset),
+    ] {
+        let bytes = std::fs::read(target).unwrap();
+        let out = bin()
+            .arg(cmd)
+            .arg(source)
+            .arg("--overwrite")
+            .arg("-o")
+            .arg(target)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        let doc: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(doc["status"], "error");
+        assert_eq!(std::fs::read(target).unwrap(), bytes);
+    }
+    for name in [
+        "custom.db",
+        "custom.db-shm",
+        "custom.db-wal",
+        "custom.db-journal",
+    ] {
+        let out = bin()
+            .arg("project")
+            .arg(&project)
+            .arg("--cache-file")
+            .arg(&cache)
+            .args(["--allow-partial", "--overwrite", "-o"])
+            .arg(root.join(".").join(name))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(!cache.exists() && !root.join(name).exists());
+    }
+    assert_eq!(
+        bin()
+            .arg("asset")
+            .arg(&asset)
+            .arg("--overwrite")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn concurrent_output_requires_exclusive_creation_and_explicit_replacement() {
+    use std::process::Stdio;
+    let root = temp_dir("publish");
+    let asset = root.join("Content/Good.uasset");
+    write_package(&asset);
+    let path = root.join("report.json");
+    let spawn = || {
+        bin()
+            .arg("asset")
+            .arg(&asset)
+            .arg("-o")
+            .arg(&path)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut children = [spawn(), spawn()];
+    let mut results = children
+        .each_mut()
+        .map(|child| child.wait().unwrap().code().unwrap());
+    results.sort();
+    assert_eq!(results, [0, 1]);
+    let read =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(read()["status"], "complete");
+    let out = bin()
+        .arg("project")
+        .arg(&root)
+        .args([
+            "--no-cache",
+            "--focus",
+            "/Game/Missing",
+            "--overwrite",
+            "-o",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(read()["status"], "partial");
+    assert!(!root.read_dir().unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .ends_with(".tmp")
+    }));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cache_failures_preserve_the_exit_policy_and_hide_system_paths() {
+    let root = temp_dir("cache_errors");
+    write_package(&root.join("Content/BP_猫.uasset"));
+    let private = root.join("private-cache-directory");
+    std::fs::write(&private, b"block directory").unwrap();
+    let output = bin()
+        .arg("project")
+        .arg(&root)
+        .args(["--focus", "/Game/BP_?"])
+        .env("CC_UAX_CACHE_ROOT", &private)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["diagnostics"][0]["stage"], "cache");
+    assert!(!doc.to_string().contains("private-cache-directory"));
+    assert!(doc["focused"]["/Game/BP_猫"].is_object());
+    for partial in [false, true] {
+        let mut cmd = bin();
+        cmd.arg("project")
+            .arg(&root)
+            .arg("--cache-file")
+            .arg(&private);
+        if partial {
+            cmd.arg("--allow-partial");
+        }
+        let result = cmd.output().unwrap();
+        assert_eq!(result.status.code(), Some(if partial { 0 } else { 2 }));
+        let doc: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(doc["failures"][0]["stage"], "cache");
+        assert_eq!(doc["status"], "partial");
+        assert_eq!(std::fs::read(&private).unwrap(), b"block directory");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn global_output_flags_can_straddle_the_subcommand() {
+    let root = temp_dir("output_flags");
+    let path = root.join("report.json");
+    let asset = root.join("Good.uasset");
+    write_package(&asset);
+    std::fs::write(&path, b"replace").unwrap();
+    let first = bin()
+        .args(["--overwrite", "asset"])
+        .arg(&asset)
+        .arg("-o")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(first.status.success(), "{:?}", first.stderr);
+    let second = bin()
+        .arg("-o")
+        .arg(&path)
+        .arg("asset")
+        .arg(&asset)
+        .arg("--overwrite")
+        .output()
+        .unwrap();
+    assert!(second.status.success(), "{:?}", second.stderr);
     std::fs::remove_dir_all(root).unwrap();
 }

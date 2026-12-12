@@ -13,7 +13,7 @@ Copy the entire [`skills/cc-uax/`](https://github.com/cyber-tao/cc-uax/tree/mast
 | Codex | `~/.codex/skills/cc-uax/` | `<repo>/.codex/skills/cc-uax/` |
 | Agents-compatible clients | `~/.agents/skills/cc-uax/` | `<repo>/.agents/skills/cc-uax/` |
 
-Prebuilt installers copy the skill into those three user-level locations automatically (and release archives also bundle `skills/cc-uax/` next to the binary). From a source checkout, `./dev-install.sh` or `.\dev-install.ps1` links the working-tree skill into those user-level locations; see [Install](./install.md).
+Prebuilt installers copy the skill into those three user-level locations automatically (and release archives also bundle `skills/cc-uax/` next to the binary). From a source checkout, `bash dev-install.sh` or `.\dev-install.ps1` links the working-tree skill into those user-level locations; see [Install](./install.md).
 
 Ask the agent to:
 

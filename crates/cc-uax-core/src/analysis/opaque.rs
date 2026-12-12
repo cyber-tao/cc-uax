@@ -226,6 +226,10 @@ pub(super) fn dedupe_known_opaque(values: &mut Vec<KnownOpaque>) {
             opaque_kind_rank(value.kind),
             value.path.clone(),
             value.type_name.clone(),
+            value
+                .byte_range
+                .as_ref()
+                .map(|range| (range.start, range.end)),
         ))
     });
 }
