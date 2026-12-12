@@ -5,6 +5,8 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import corpus_acceptance as harness
 
@@ -477,36 +479,98 @@ class RunMeasuredTests(unittest.TestCase):
 
 
 class CorpusNameTests(unittest.TestCase):
-    def test_leaf_without_extension(self):
-        self.assertEqual(harness.corpus_name("D:/Work/Foo.uproject", {}), "Foo")
+    @mock.patch.object(harness, "build_release_binary", return_value="cc-uax")
+    def test_independent_invocations_and_reserved_names(self, _build):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            targets = [root / "A/Content", root / "B/Content", root / "baseline.uproject"]
+            for target in targets:
+                target.mkdir(parents=True)
+            unrelated = [root / ("Content.cache.sqlite" + suffix) for suffix in ("", "-wal", "-shm")]
+            unrelated.append(root / "Content.json")
+            for file in unrelated:
+                file.write_bytes(b"unowned")
+            seen = set()
 
-    def test_shared_leaf_is_qualified_by_parent(self):
-        taken = {}
-        first = harness.corpus_name("/x/a/trunk", taken)
-        taken[first] = {}
-        second = harness.corpus_name("/x/b/trunk", taken)
-        self.assertEqual((first, second), ("trunk", "b-trunk"))
+            def scan(cmd):
+                path = Path(cmd[cmd.index("--output") + 1])
+                self.assertNotIn(path, seen)
+                seen.add(path)
+                cache = Path(cmd[cmd.index("--cache-file") + 1])
+                self.assertEqual(cache.exists(), path.name == "warm.json")
+                cache.touch()
+                with path.open("x") as handle:
+                    json.dump(sparse_report(), handle)
+                return 0, 1.0, None
 
-    def test_trailing_separator_is_ignored(self):
-        self.assertEqual(harness.corpus_name("/x/a/trunk/", {}), "trunk")
+            def run(paths, *extra):
+                args = ["--output-dir", directory, "--repeat", "2", *extra, *map(str, paths)]
+                with mock.patch.object(harness, "run_measured", side_effect=scan):
+                    self.assertEqual(harness.run(harness.parse_args(args)), 0)
 
-    def test_exhausted_parents_is_an_error(self):
-        with self.assertRaises(harness.HarnessError):
-            harness.corpus_name("trunk", {"trunk": {}})
+            run(targets)
+            path = str(root / "baseline.json")
+            baseline = harness.read_baseline(path)
+            self.assertEqual(set(baseline), {harness.corpus_name(str(p)) for p in targets})
+            run(reversed(targets))
+            run(targets[:1], "--update-baseline")
+            self.assertEqual(harness.read_baseline(path), baseline)
+            self.assertFalse(list(root.glob("run-*/*/cache-*")))
+            self.assertTrue(all(p.read_bytes() == b"unowned" for p in unrelated))
+            with self.assertRaisesRegex(harness.HarnessError, "duplicate"):
+                run([targets[0], str(targets[0]) + "/"])
+
+    def test_case_matches_platform_identity(self):
+        self.assertEqual(harness.corpus_name("a") == harness.corpus_name("A"), os.name == "nt")
+
+    def test_failed_process_never_consumes_a_stale_report(self):
+        with mock.patch("builtins.open") as reader:
+            with self.assertRaisesRegex(harness.HarnessError, "exit code 1"):
+                harness._read_report("old-report.json", "project", 1)
+            reader.assert_not_called()
 
 
 class BaselineFileTests(unittest.TestCase):
+    def test_legacy_or_invalid_baseline_stops_before_build_even_for_update(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.json"
+            for old in (b'{"Content":{}}', b'{"x":1,"x":2}', b'{"format":"cc-uax-corpus-v2"}', b"{"):
+                path.write_bytes(old)
+                with mock.patch.object(harness, "build_release_binary") as build:
+                    with self.assertRaises(harness.HarnessError):
+                        harness.run(harness.parse_args(
+                            [directory, "--output-dir", directory, "--update-baseline"]
+                        ))
+                    build.assert_not_called()
+                self.assertEqual(path.read_bytes(), old)
+
+    def test_stale_or_interrupted_update_cannot_replace_another_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.json"
+            first = {"a" * 64: good_result()}
+            harness.write_baseline(str(path), first)
+            snapshot = path.read_bytes()
+            with self.assertRaisesRegex(harness.HarnessError, "changed while scanning"):
+                harness.write_baseline(str(path), {"b" * 64: good_result()})
+            with mock.patch.object(os, "replace", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    harness.write_baseline(str(path), {"c" * 64: good_result()}, first)
+            self.assertEqual(path.read_bytes(), snapshot)
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+
     def test_reads_utf8_bom(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "baseline.json")
+            results = {"b" * 64: good_result()}
             with open(path, "wb") as handle:
-                handle.write(b"\xef\xbb\xbf" + json.dumps({"a": {"x": 1}}).encode("utf-8"))
-            self.assertEqual(harness.read_baseline(path), {"a": {"x": 1}})
+                document = {"format": "cc-uax-corpus-v2", "corpora": results}
+                handle.write(json.dumps(document).encode("utf-8-sig"))
+            self.assertEqual(harness.read_baseline(path), results)
 
     def test_written_baseline_has_no_bom_and_round_trips(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "baseline.json")
-            results = {"a": good_result()}
+            results = {"a" * 64: good_result()}
             harness.write_baseline(path, results)
             with open(path, "rb") as handle:
                 raw = handle.read()

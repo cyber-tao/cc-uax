@@ -36,8 +36,11 @@ Usage:
 
 PROJECT is a UE project root, a .uproject file, or a Content directory.
 --output-dir is where reports and the baseline are written (default
-<temp>/cc-uax-corpus). --update-baseline overwrites the baseline with this run's
-numbers instead of comparing against it. --no-warm-check skips the second, warm-cache
+<temp>/cc-uax-corpus). Each run creates its own run-*/ report directory. The
+baseline keys are hashes of resolved input paths. To migrate a leaf-name baseline,
+rerun the original build and corpora in a fresh --output-dir before comparing
+the new build. --update-baseline replaces only the selected entries atomically.
+--no-warm-check skips the second, warm-cache
 run of each corpus.
 
 Examples:
@@ -51,6 +54,7 @@ or regression failure or a fatal error.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -533,37 +537,83 @@ def _first_difference(cold: Any, warm: Any, path: str) -> Optional[str]:
     return None
 
 
-def _split_path(path: str):
-    stripped = path.rstrip("/\\")
-    return os.path.split(stripped)
+def corpus_name(target: str) -> str:
+    """Independent of run order, safe as a directory name even for reserved names."""
+    identity = os.path.normcase(os.path.realpath(target))
+    return hashlib.sha256(os.fsencode(identity)).hexdigest()
 
 
-def corpus_name(target: str, taken: Any) -> str:
-    """Names key the baseline and the report files, so a leaf like `trunk` shared
-    by two corpora must not silently overwrite the other. Qualify with parent
-    directories until the name is unique."""
-    parent, leaf = _split_path(target)
-    parts = [os.path.splitext(leaf)[0]]
-    while "-".join(parts) in taken and parent:
-        parent, leaf = _split_path(parent)
-        if not leaf:
-            break
-        parts.insert(0, leaf)
-    name = "-".join(parts)
-    if name in taken:
-        raise HarnessError("cannot derive a unique name for %s" % target)
-    return name
+def _unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise HarnessError("ambiguous baseline: duplicate key %s" % key)
+        result[key] = value
+    return result
 
 
-def read_baseline(path: str) -> Dict[str, Any]:
-    with open(path, "r", encoding="utf-8-sig") as handle:
-        return json.load(handle)
+def read_baseline(path: str) -> Optional[Dict[str, Any]]:
+    if os.path.islink(path) or (os.path.exists(path) and not os.path.isfile(path)):
+        raise HarnessError("baseline must be a regular file: %s" % path)
+    try:
+        with open(path, "r", encoding="utf-8-sig") as handle:
+            document = json.load(handle, object_pairs_hook=_unique_keys)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise HarnessError("cannot read baseline %s: %s" % (path, error)) from error
+    if not isinstance(document, dict) or document.get("format") != "cc-uax-corpus-v2":
+        raise HarnessError(
+            "unrecognized or legacy baseline; leaf names cannot identify the original "
+            "corpora. Preserve it and rerun the original build's binary with this "
+            "harness in a fresh --output-dir before comparing changes"
+        )
+    entries = document.get("corpora")
+    if not isinstance(entries, dict) or not entries:
+        raise HarnessError("baseline is missing corpus entries")
+    for key, entry in entries.items():
+        if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+            raise HarnessError("invalid corpus identity in baseline: %s" % key)
+        try:
+            problems = check_invariants(entry) + compare_with_baseline(entry, entry)
+            performance_warnings(entry, entry)
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            raise HarnessError("invalid baseline entry %s: %s" % (key, error)) from error
+        if problems:
+            raise HarnessError("invalid baseline entry %s: %s" % (key, problems[0]))
+    return entries
 
 
-def write_baseline(path: str, results: Dict[str, Any]) -> None:
-    with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        json.dump(results, handle, indent=2)
-        handle.write("\n")
+def write_baseline(
+    path: str, results: Dict[str, Any], previous: Optional[Dict[str, Any]] = None
+) -> None:
+    # Serialize the compare-and-replace only. Independent scans never share
+    # reports or scratch files, and a stale writer cannot overwrite a newer run.
+    lock = path + ".lock"
+    try:
+        handle = open(lock, "x", encoding="utf-8")
+    except FileExistsError as error:
+        raise HarnessError("baseline update already locked: %s" % lock) from error
+    try:
+        with handle:
+            handle.write(str(os.getpid()))
+        if read_baseline(path) != previous:
+            raise HarnessError("baseline changed while scanning; rerun before updating")
+        merged = dict(previous or {})
+        merged.update(results)
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as staging:
+            temp = os.path.join(staging, "baseline.json")
+            with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+                json.dump({"format": "cc-uax-corpus-v2", "corpora": merged}, handle, indent=2)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            if previous is None:
+                os.link(temp, path)
+            else:
+                os.replace(temp, path)
+    finally:
+        os.remove(lock)
 
 
 def build_release_binary() -> str:
@@ -651,14 +701,6 @@ def run_measured(command: Sequence[str]) -> "tuple[int, float, Optional[int]]":
     return proc.returncode, time.monotonic() - started, peak
 
 
-def _remove_cache(cache_path: str) -> None:
-    for suffix in ("", "-wal", "-shm"):
-        try:
-            os.remove(cache_path + suffix)
-        except FileNotFoundError:
-            pass
-
-
 def _project_command(
     binary: str, target: str, cache_path: str, report_path: str
 ) -> List[str]:
@@ -675,6 +717,8 @@ def _project_command(
 
 
 def _read_report(path: str, target: str, exit_code: int) -> Dict[str, Any]:
+    if exit_code not in (0, 2):
+        raise HarnessError("scan of %s failed (exit code %d)" % (target, exit_code))
     if not os.path.exists(path):
         raise HarnessError(
             "no report was written for %s (exit code %d)" % (target, exit_code)
@@ -687,7 +731,7 @@ def measure_project(
     binary: str,
     target: str,
     report_path: str,
-    cache_path: str,
+    scratch: str,
     warm_report_path: Optional[str],
     repeat: int = 1,
 ) -> "tuple[Dict[str, Any], List[str]]":
@@ -699,7 +743,7 @@ def measure_project(
     report: Dict[str, Any] = {}
     exit_code = 0
     for attempt in range(repeat):
-        _remove_cache(cache_path)
+        cache_path = os.path.join(scratch, "cold-%d.sqlite" % attempt)
         path = report_path if attempt == 0 else "%s.repeat%d" % (report_path, attempt)
         # Exit code 2 is an expected outcome (a hard scan failure still writes a
         # report), so only the invariant judges the exit code.
@@ -749,7 +793,6 @@ def measure_project(
         misses = _number(warm.get("stats"), "cache_misses")
         if misses != 0:
             problems.append("warm-cache run had %s cache miss(es), expected 0" % misses)
-    _remove_cache(cache_path)
     return result, problems
 
 
@@ -848,7 +891,7 @@ def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser.add_argument(
         "--update-baseline",
         action="store_true",
-        help="overwrite the baseline with this run's numbers instead of comparing",
+        help="update the selected baseline entries instead of comparing",
     )
     parser.add_argument(
         "--repeat",
@@ -867,30 +910,35 @@ def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
 
 
 def run(args: argparse.Namespace) -> int:
-    binary = build_release_binary()
     os.makedirs(args.output_dir, exist_ok=True)
     baseline_path = os.path.join(args.output_dir, "baseline.json")
+    baseline = read_baseline(baseline_path)
+    targets = {}
+    for target in args.project:
+        if not os.path.exists(target):
+            raise HarnessError("corpus not found: %s" % target)
+        name = corpus_name(target)
+        if name in targets:
+            raise HarnessError("duplicate corpus: %s" % target)
+        targets[name] = target
+    binary = build_release_binary()
+    run_dir = tempfile.mkdtemp(prefix="run-", dir=args.output_dir)
     print("cc-uax: %s" % binary)
-    print("output: %s" % args.output_dir)
+    print("output: %s" % run_dir)
     print("")
 
     results: Dict[str, Dict[str, Any]] = {}
     warm_problems: Dict[str, List[str]] = {}
-    for target in args.project:
-        if not os.path.exists(target):
-            raise HarnessError("corpus not found: %s" % target)
-        name = corpus_name(target, results)
-        report_path = os.path.join(args.output_dir, "%s.json" % name)
-        cache_path = os.path.join(args.output_dir, "%s.cache.sqlite" % name)
-        warm_path = (
-            None
-            if args.no_warm_check
-            else os.path.join(args.output_dir, "%s.warm.json" % name)
-        )
-        print("scanning %s ..." % name)
-        result, warm_problems[name] = measure_project(
-            binary, target, report_path, cache_path, warm_path, args.repeat
-        )
+    for name, target in targets.items():
+        directory = os.path.join(run_dir, name)
+        os.mkdir(directory)
+        report_path = os.path.join(directory, "cold.json")
+        warm_path = None if args.no_warm_check else os.path.join(directory, "warm.json")
+        print("scanning %s (%s) ..." % (target, name))
+        with tempfile.TemporaryDirectory(prefix="cache-", dir=directory) as scratch:
+            result, warm_problems[name] = measure_project(
+                binary, target, report_path, scratch, warm_path, args.repeat
+            )
         results[name] = result
         print_summary(name, result)
 
@@ -903,14 +951,13 @@ def run(args: argparse.Namespace) -> int:
         if problems:
             ok = False
 
-    if args.update_baseline or not os.path.exists(baseline_path):
+    if args.update_baseline or baseline is None:
         if not ok:
             raise HarnessError("refusing to record a baseline that violates an invariant")
-        write_baseline(baseline_path, results)
+        write_baseline(baseline_path, results, baseline)
         print("baseline recorded at %s" % baseline_path)
         return 0
 
-    baseline = read_baseline(baseline_path)
     for name, result in results.items():
         if name not in baseline:
             print(
@@ -945,7 +992,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     try:
         return run(args)
-    except HarnessError as error:
+    except (HarnessError, OSError, ValueError) as error:
         sys.stdout.flush()
         print("error: %s" % error, file=sys.stderr)
         return 1
