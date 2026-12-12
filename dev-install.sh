@@ -3,8 +3,8 @@
 # cc-uax dev installer — rebuild from source and refresh local skills.
 #
 # Usage:
-#   ./dev-install.sh              build + install, link skills into agent homes
-#   ./dev-install.sh uninstall    remove the installed binary and skill links
+#   bash dev-install.sh           build + install, link skills into agent homes
+#   bash dev-install.sh uninstall remove the installed binary and skill links
 #
 # What it does:
 #   1. cargo build -p cc-uax-cli --release --locked (incremental)
@@ -147,7 +147,6 @@ transaction_paths=()
 transaction_backups=()
 transaction_existed=()
 transaction_committed=0
-INSTALL_TMP=""
 
 test_candidate() {
     local version_text
@@ -194,8 +193,44 @@ finish_install() {
             fi
         done
     fi
-    if [ -n "$INSTALL_TMP" ]; then rm -rf "$INSTALL_TMP"; fi
     exit "$status"
+}
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    else
+        die "required command not found: sha256sum or shasum"
+    fi
+}
+
+# Sidecars are part of the rename/rollback transaction. Never remove a
+# different channel's files or a binary the user replaced by hand.
+owner_of() {
+    [ -f "$1.cc-uax-owner" ] && [ ! -L "$1.cc-uax-owner" ] || return 1
+    cat "$1.cc-uax-owner"
+}
+
+set_owner() {
+    local marker="$1.cc-uax-owner" owner
+    if [ -e "$marker" ] || [ -L "$marker" ]; then
+        owner="$(owner_of "$1")" || die "unrecognized owner file: $marker"
+        [[ "$owner" =~ ^(dev|(dev|release)\ [0-9A-Fa-f]{64}(\ path\ .+)?)$ ]] ||
+            die "refusing to replace unrecognized owner file: $marker"
+    fi
+    backup_install_path "$marker"
+    printf '%s\n' "$2" > "$1.cc-uax-owner"
+}
+
+owns_binary() {
+    local owner digest
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    owner="$(owner_of "$1")" || return 1
+    digest="$(sha256_file "$1")" || return 1
+    owner="$(printf '%s' "$owner" | tr 'A-F' 'a-f')"
+    [[ "$owner" == "$2 $digest" || "$owner" == "$2 $digest path "* ]]
 }
 
 show_path_winner() {
@@ -280,28 +315,17 @@ built_bin() {
     fi
 }
 
-bin_name() {
-    case "$(built_bin)" in
-        *.exe) printf 'cc-uax.exe' ;;
-        *)     printf 'cc-uax' ;;
-    esac
-}
-
 # ── uninstall ─────────────────────────────────────────────────────────────────
 if [ "$UNINSTALL" = "1" ]; then
     printf "\n${C_BLUE}cc-uax dev uninstall${C_NC}\n"
     removed=0
-    # INSTALL_DIR / CC_UAX_HOME are sandbox overrides -- never cargo-uninstall
-    # the caller's real ~/.cargo/bin copy in that case.
-    if [ -z "${INSTALL_DIR:-}" ] && [ -z "${CC_UAX_HOME:-}" ] && command -v cargo >/dev/null 2>&1; then
-        if cargo uninstall cc-uax-cli >/dev/null 2>&1; then
-            ok "cargo uninstall cc-uax-cli"
-            removed=1
-        fi
-    fi
     for name in cc-uax cc-uax.exe; do
         if [ -e "${BIN_DIR}/${name}" ] || [ -L "${BIN_DIR}/${name}" ]; then
-            rm -f "${BIN_DIR}/${name}"
+            if ! owns_binary "${BIN_DIR}/${name}" dev; then
+                warn "keeping unowned or modified binary: ${BIN_DIR}/${name}"
+                continue
+            fi
+            rm -f "${BIN_DIR}/${name}" "${BIN_DIR}/${name}.cc-uax-owner"
             ok "removed ${BIN_DIR}/${name}"
             removed=1
         fi
@@ -309,7 +333,12 @@ if [ "$UNINSTALL" = "1" ]; then
     if [ "$NO_SKILL" != "1" ]; then
         while IFS= read -r dir; do
             if [ -e "$dir" ] || [ -L "$dir" ]; then
+                if [ "$(owner_of "$dir")" != dev ] || ! [ "$dir" -ef "$SKILL_SRC" ]; then
+                    warn "keeping unowned or modified skill: $dir"
+                    continue
+                fi
                 remove_skill_dest "$dir"
+                rm -f "$dir.cc-uax-owner"
                 ok "removed ${dir}"
                 removed=1
             fi
@@ -352,7 +381,7 @@ printf "\n${C_BLUE}[1/2]${C_NC} Build and install cc-uax\n"
 info "cargo build -p cc-uax-cli --release --locked"
 cargo build -p cc-uax-cli --release --locked --manifest-path "${SCRIPT_DIR}/Cargo.toml"
 src_bin="$(built_bin)" || die "built binary not found under ${SCRIPT_DIR}/target/release"
-name="$(bin_name)"
+name="${src_bin##*/}"
 test_candidate "$src_bin"
 trap finish_install EXIT
 trap 'exit 130' INT
@@ -370,13 +399,21 @@ if [ "$NO_SKILL" != "1" ]; then
         mkdir -p "$(dirname "$dest")"
         backup_install_path "$dest"
         link_skill "$dest"
+        set_owner "$dest" dev
         ok "skill → ${dest}"
     done < <(skill_dests)
 fi
 test_candidate "${BIN_DIR}/${name}"
+digest="$(sha256_file "$BIN_DIR/$name")"
+set_owner "$BIN_DIR/$name" "dev $digest"
 if [ "$remove_other" = "1" ]; then
     while IFS= read -r old_bin; do
+        if ! owns_binary "$old_bin" release; then
+            warn "keeping unowned or modified binary: $old_bin"
+            continue
+        fi
         backup_install_path "$old_bin"
+        backup_install_path "$old_bin.cc-uax-owner"
     done <<< "$other_list"
 fi
 test_candidate "${BIN_DIR}/${name}"

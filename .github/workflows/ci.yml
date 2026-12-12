@@ -42,6 +42,11 @@ jobs:
       # a UE source tree nor a corpus.
       - name: Tools tests
         run: python3 -m unittest discover -s tools
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - name: Tools tests (minimum Python)
+        run: python -m unittest discover -s tools
 
   windows:
     name: Windows stable
@@ -67,8 +72,6 @@ jobs:
         shell: powershell
         run: |
           $errors = @()
-          # The installers are the only PowerShell in the repository and run
-          # nowhere in CI, so nothing else would catch a syntax error in them.
           @('install.ps1', 'dev-install.ps1') | ForEach-Object {
             $tokens = $null
             $parseErrors = $null
@@ -80,6 +83,15 @@ jobs:
             if ($parseErrors) { $errors += $parseErrors }
           }
           if ($errors) { $errors | Format-List; exit 1 }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - name: Offline installer tests (Windows PowerShell and Git Bash)
+        working-directory: tools
+        run: |
+          python -c "import test_installers as t; assert t.bash_executable() and t.shutil.which('powershell')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest -v test_installers
 
   macos:
     name: macOS stable

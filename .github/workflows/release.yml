@@ -117,11 +117,22 @@ jobs:
           echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Verify packaged files and native build identity
+        shell: bash
+        run: |
+          python tools/verify_release.py "$ARCHIVE" "${{ matrix.target }}" "$VERSION" "$(git rev-parse HEAD)"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARCHIVE }}
-          path: ${{ env.ARCHIVE }}
+          path: |
+            ${{ env.ARCHIVE }}
+            ${{ env.ARCHIVE }}.sha256
           if-no-files-found: error
 
   release:
@@ -145,9 +156,13 @@ jobs:
       - name: List artifacts
         run: ls -la artifacts/
 
-      - name: Generate SHA256 checksums
+      - name: Verify all five archives against their build digests
         working-directory: artifacts
-        run: sha256sum cc-uax-* > SHA256SUMS
+        run: |
+          set -euo pipefail
+          cat cc-uax-*.sha256 > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 5
+          sha256sum --check --strict SHA256SUMS
 
       - name: Generate changelog body
         id: git-cliff
@@ -167,4 +182,7 @@ jobs:
           body: ${{ steps.git-cliff.outputs.content }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: artifacts/*
+          files: |
+            artifacts/cc-uax-*.tar.gz
+            artifacts/cc-uax-*.zip
+            artifacts/SHA256SUMS

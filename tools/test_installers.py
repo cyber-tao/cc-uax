@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -32,7 +33,8 @@ def bash_executable():
 
 def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(content)
 
 
 def directory_link(link, target):
@@ -86,6 +88,13 @@ class InstallerFixture(unittest.TestCase):
         (self.dest / name).chmod(0o755)
         (self.other / name).chmod(0o755)
 
+    def mark_other(self, dev):
+        channel = "release" if dev else "dev"
+        digest = hashlib.sha256(self.old_other).hexdigest()
+        marker = self.other / (self.name + ".cc-uax-owner")
+        added_path = " path " + self.other.as_posix() if dev and os.name == "nt" else ""
+        write(marker, "%s %s%s" % (channel, digest, added_path))
+
     def assert_restored(self):
         self.assertEqual((self.dest / self.name).read_bytes(), self.old_destination)
         self.assertEqual((self.other / self.name).read_bytes(), self.old_other)
@@ -101,6 +110,8 @@ class InstallerFixture(unittest.TestCase):
         for agent in AGENTS:
             self.assertEqual((self.home / agent / "skills/cc-uax/SKILL.md").read_text(), "old skill")
         self.assertEqual(list(self.base.rglob("*.cc-uax-backup-*")), [])
+        self.assertFalse((self.dest / (self.name + ".cc-uax-owner")).exists())
+        self.assertFalse(list(self.home.rglob("*.cc-uax-owner")))
 
     def assert_installed(self, no_skill=False):
         self.assertNotEqual((self.dest / self.name).read_bytes(), self.old_destination)
@@ -111,6 +122,33 @@ class InstallerFixture(unittest.TestCase):
             if not no_skill:
                 self.assertEqual((skill / "references/source.md").read_text(), "supporting asset")
         self.assertEqual(list(self.base.rglob("*.cc-uax-backup-*")), [])
+
+    def run_channel(self, dev, **kwargs):
+        self.env.update(
+            CC_UAX_RELEASE_DIR=self.dest.as_posix(),
+            CC_UAX_DEV_BIN=self.other.as_posix(),
+            INSTALL_DIR=(self.other if dev else self.dest).as_posix(),
+            REPLACE_OTHER="0",
+            KEEP_BOTH="1",
+        )
+        result = self.run_installer(dev=dev, **kwargs)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def check_shared_skills(self, first_dev):
+        self.run_channel(first_dev)
+        self.run_channel(not first_dev)
+        self.run_channel(first_dev, uninstall=True)
+        self.assertFalse(((self.other if first_dev else self.dest) / self.name).exists())
+        self.assertTrue(((self.dest if first_dev else self.other) / self.name).is_file())
+        for agent in AGENTS:
+            skill = self.home / agent / "skills/cc-uax"
+            self.assertTrue((skill / "SKILL.md").is_file())
+            self.assertEqual(skill.samefile(self.repo / "skills/cc-uax"), not first_dev)
+        self.run_channel(not first_dev, uninstall=True)
+        for agent in AGENTS:
+            self.assertFalse((self.home / agent / "skills/cc-uax").exists())
+        self.assertTrue((self.repo / "skills/cc-uax/SKILL.md").is_file())
 
 
 @unittest.skipUnless(bash_executable(), "Bash is unavailable")
@@ -211,6 +249,7 @@ done; '''
                     fixture = type(self)(methodName="runTest")
                     fixture.setUp()
                     try:
+                        fixture.mark_other(dev)
                         result = fixture.run_installer(dev=dev, fault=fault)
                         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                         expected = {"network": "download", "checksum": "checksum mismatch", "build": "build",
@@ -230,6 +269,7 @@ done; '''
                 fixture = type(self)(methodName="runTest")
                 fixture.setUp()
                 try:
+                    fixture.mark_other(dev)
                     result = fixture.run_installer(dev=dev, no_skill=no_skill, piped=piped)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     fixture.assert_installed(no_skill)
@@ -240,11 +280,42 @@ done; '''
                     fixture.doCleanups()
 
     def test_dev_uninstall_honors_no_skill(self):
+        result = self.run_installer(dev=True, no_skill=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         result = self.run_installer(dev=True, no_skill=True, uninstall=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.dest / self.name).exists())
         for agent in AGENTS:
             self.assertEqual((self.home / agent / "skills/cc-uax/SKILL.md").read_text(), "old skill")
+
+    def test_keep_both_release_then_dev(self):
+        self.check_shared_skills(False)
+
+    def test_keep_both_dev_then_release(self):
+        self.check_shared_skills(True)
+
+    def test_preserves_unowned_and_modified_files(self):
+        self.run_channel(False, uninstall=True)
+        self.assertEqual((self.dest / self.name).read_bytes(), self.old_destination)
+        self.assertEqual((self.home / ".claude/skills/cc-uax/SKILL.md").read_text(), "old skill")
+        self.run_channel(False)
+        (self.dest / self.name).write_bytes(b"manual replacement")
+        changed = self.home / ".codex/skills/cc-uax/note.txt"
+        write(changed, "user note")
+        self.run_channel(False, uninstall=True)
+        self.assertEqual((self.dest / self.name).read_bytes(), b"manual replacement")
+        self.assertEqual(changed.read_text(), "user note")
+        self.assertFalse((self.home / ".agents/skills/cc-uax").exists())
+
+    def test_unrelated_marker_conflict_rolls_back(self):
+        marker = self.home / ".agents/skills/cc-uax.cc-uax-owner"
+        write(marker, "unrelated file")
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("owner file", result.stdout + result.stderr)
+        self.assertEqual(marker.read_text(), "unrelated file")
+        marker.unlink()
+        self.assert_restored()
 
     def test_same_install_directory_alias_is_not_removed(self):
         for dev in (False, True):
@@ -281,7 +352,11 @@ done; '''
                     result = fixture.run_installer(dev=dev, fault="skill")
                     self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                     fixture.assert_restored()
-                    self.assertTrue(link.is_junction() if os.name == "nt" else link.is_symlink())
+                    if os.name == "nt":
+                        self.assertTrue(link.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                        self.assertTrue(link.samefile(original))
+                    else:
+                        self.assertTrue(link.is_symlink())
                     self.assertEqual((original / "SKILL.md").read_text(), "old skill")
                 finally:
                     fixture.doCleanups()
@@ -377,7 +452,14 @@ function Move-Item {
 }
 [IO.File]::WriteAllText($env:TEST_ORIGINAL_PATH, $env:PATH)
 try {
-    if ($env:TEST_PIPE -eq '1') { Invoke-Expression ([IO.File]::ReadAllText($env:SCRIPT)) }
+    if ($env:TEST_PIPE -eq '1') {
+        $ProgressPreference = 'Continue'
+        $ErrorActionPreference = 'Continue'
+        if ($env:TEST_UNINSTALL -eq '1') { $env:UNINSTALL = '1' }
+        Invoke-Expression ([IO.File]::ReadAllText($env:SCRIPT))
+        if ($ProgressPreference -ne 'Continue' -or $ErrorActionPreference -ne 'Continue') { throw 'caller preferences changed' }
+        Write-Host 'caller continued'
+    }
     elseif ($env:TEST_UNINSTALL -eq '1') { & $env:SCRIPT -Uninstall }
     else { & $env:SCRIPT }
 } finally { [IO.File]::WriteAllText($env:TEST_PROCESS_PATH, $env:PATH) }
@@ -398,6 +480,25 @@ exit $LASTEXITCODE
         self.assertEqual(self.path_file.read_text(), self.old_path)
         self.assertEqual((self.base / "process-path.txt").read_text(), (self.base / "original-path.txt").read_text())
 
+    def test_installer_does_not_own_existing_path_or_leak_pipeline_preferences(self):
+        existing = f"before;;{self.dest};after"
+        write(self.path_file, existing)
+        for uninstall in (False, True):
+            result = self.run_channel(False, piped=True, uninstall=uninstall)
+            self.assertIn("caller continued", result.stdout)
+            self.assertEqual(self.path_file.read_text(), existing)
+        self.assertFalse((self.dest / self.name).exists())
+
+    def test_path_ownership_survives_reinstall(self):
+        self.run_channel(False)
+        self.run_channel(False)
+        self.run_channel(False, uninstall=True)
+        self.assertEqual(self.path_file.read_text(), self.old_path)
+
+    test_keep_both_dev_then_release = BashInstallers.test_keep_both_dev_then_release
+    test_keep_both_release_then_dev = BashInstallers.test_keep_both_release_then_dev
+    test_preserves_unowned_and_modified_files = BashInstallers.test_preserves_unowned_and_modified_files
+    test_unrelated_marker_conflict_rolls_back = BashInstallers.test_unrelated_marker_conflict_rolls_back
     test_failure_restores_both_channels_and_skills = BashInstallers.test_failure_restores_both_channels_and_skills
     test_success_and_no_skill_and_pipeline = BashInstallers.test_success_and_no_skill_and_pipeline
     test_dev_uninstall_honors_no_skill = BashInstallers.test_dev_uninstall_honors_no_skill

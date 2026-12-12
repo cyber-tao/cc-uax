@@ -1,11 +1,11 @@
 #
 # cc-uax one-line installer for Windows (PowerShell).
 #
-#   irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+#   & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1')))
 #
 # Uninstall (remove the binary, PATH entry, and skills):
 #   .\install.ps1 -Uninstall
-#   $env:UNINSTALL='1'; irm https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1 | iex
+#   & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/cyber-tao/cc-uax/master/install.ps1'))) -Uninstall
 #
 # What it does:
 #   1. Resolves the latest release from GitHub
@@ -28,6 +28,8 @@ param(
     [switch]$KeepBoth,
     [switch]$ReplaceOther
 )
+# Keep preferences and helpers local even when invoked through irm | iex.
+& {
 $ErrorActionPreference = 'Stop'
 # Invoke-WebRequest's progress bar drastically throttles downloads on Windows PowerShell 5.1.
 $ProgressPreference = 'SilentlyContinue'
@@ -42,7 +44,7 @@ function Write-Step($n, $msg) { Write-Host "`n[$n/5] $msg" -ForegroundColor Cyan
 function Write-Ok($msg)      { Write-Host "[OK] $msg" -ForegroundColor Green }
 function Write-Info($msg)    { Write-Host ">> $msg" -ForegroundColor DarkGray }
 function Write-WarnMsg($msg) { Write-Host "!! $msg" -ForegroundColor Yellow }
-function Die($msg)           { Write-Host "[X] $msg" -ForegroundColor Red; exit 1 }
+function Die($msg)           { throw $msg }
 
 function Resolve-InstallDirectory([string]$Path) {
     $resolved = [IO.Path]::GetFullPath($Path)
@@ -111,7 +113,7 @@ function Confirm-RemoveOther([string[]]$Others, [string]$Consequence) {
     Write-Host $Consequence
     $redirected = $false
     try { $redirected = [Console]::IsInputRedirected } catch { $redirected = $true }
-    if ($redirected) {
+    if ($redirected -or -not $PSCommandPath) {
         Write-WarnMsg 'stdin is not a TTY; keeping both. Re-run with -ReplaceOther (or $env:REPLACE_OTHER=1) to remove the other copy.'
         return $false
     }
@@ -141,9 +143,67 @@ function Show-PathWinner {
     }
 }
 
+# A sidecar beside the destination participates in the same rename/rollback
+# transaction. A modified or unrecognized installation is never uninstalled.
+function Get-Owner([string]$Path) {
+    $marker = Get-Item -LiteralPath "$Path.cc-uax-owner" -Force -ErrorAction SilentlyContinue
+    if (-not $marker -or $marker.PSIsContainer -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return '' }
+    return [IO.File]::ReadAllText($marker.FullName).TrimEnd()
+}
+
+function Set-Owner([string]$Path, [string]$Owner) {
+    $marker = "$Path.cc-uax-owner"
+    if ((Get-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue) -and
+        (Get-Owner $Path) -notmatch '^(dev|(dev|release) [0-9A-Fa-f]{64}( path .+)?)$') {
+        throw "refusing to replace unrecognized owner file: $marker"
+    }
+    Backup-InstallPath $marker
+    [IO.File]::WriteAllText($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($marker), $Owner)
+}
+
+function Get-BinaryOwner([string]$Path, [string]$Channel) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return '' }
+    $state = Get-Owner $Path
+    if ($state -notmatch "^$Channel [0-9A-Fa-f]{64}( path .+)?$") { return '' }
+    $hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
+    if ($state.Split(' ')[1] -ne $hash) { return '' }
+    # A copied executable and marker cannot grant ownership of a different PATH entry.
+    if ($state -match ' path (.+)$' -and (Test-SamePath $Matches[1] (Split-Path -Parent $item.FullName))) {
+        return "$Channel $hash path"
+    }
+    return "$Channel $hash"
+}
+
+# Remove just one literal entry we originally prepended. Equivalent paths
+# added by the user later (including aliases) are not ours.
+function Remove-OwnedPath([string]$Value, [string]$Directory) {
+    $removed = $false
+    $remaining = foreach ($entry in $Value.Split(';')) {
+        if (-not $removed -and ($entry.Replace('/', '\') -eq $Directory.Replace('/', '\'))) {
+            $removed = $true
+        } else { $entry }
+    }
+    return ($remaining -join ';')
+}
+
+function Get-SkillDigest([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "unexpected link in skill: $Path" }
+    if (-not $item.PSIsContainer) { return "file $((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash)" }
+    $entries = foreach ($child in (Get-ChildItem -LiteralPath $Path -Force | Sort-Object Name)) {
+        "$($child.Name) $(Get-SkillDigest $child.FullName)"
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($entries -join [char]10))
+        return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+    } finally { $sha.Dispose() }
+}
+
 function Test-Candidate([string]$Path) {
     $versionText = & $Path --version
-    if ($LASTEXITCODE -ne 0 -or "$versionText" -notmatch '^cc-uax\s+\S+') {
+    if ($LASTEXITCODE -ne 0 -or "$versionText" -notmatch ("^cc-uax\s+" + [regex]::Escape($Version) + "(?:\s|$)")) {
         throw "candidate self-check failed: $Path"
     }
 }
@@ -191,69 +251,55 @@ function Complete-Install {
 
 # == uninstall ===============================================================
 if ($DoUninstall) {
-    Write-Host "`ncc-uax uninstall" -ForegroundColor Cyan
-    $removed = $false
-
     $bin = Join-Path $InstallDir 'cc-uax.exe'
-    if (Test-Path $bin) {
-        Remove-Item $bin -Force
+    $owner = Get-BinaryOwner $bin 'release'
+    if ($owner) {
+        Remove-Item -LiteralPath $bin -Force
+        Remove-Item -LiteralPath "$bin.cc-uax-owner" -Force
         Write-Ok "removed $bin"
-        $removed = $true
-        # Drop the install dir only if it is now empty.
-        if ((Test-Path $InstallDir) -and -not (Get-ChildItem -Force $InstallDir)) {
-            Remove-Item $InstallDir -Force
-            Write-Ok "removed empty dir $InstallDir"
-        }
-    } else {
-        Write-WarnMsg "binary not found: $bin"
-    }
-
-    # Reverse the install-time user PATH edit, but only when our dir is actually
-    # present -- and keep unrelated (including empty) segments untouched.
-    $userPath = [System.Environment]::GetEnvironmentVariable('PATH', 'User')
-    if ($userPath -and ($userPath.Split(';') | Where-Object { Test-PathEntry $_ $InstallDir })) {
-        $kept = $userPath.Split(';') | Where-Object { -not (Test-PathEntry $_ $InstallDir) }
-        [System.Environment]::SetEnvironmentVariable('PATH', ($kept -join ';'), 'User')
-        Write-Ok "removed $InstallDir from user PATH"
-        $removed = $true
-    }
-
-    if ($NoSkill) {
-        Write-WarnMsg 'NO_SKILL=1 -- leaving skills in place'
-    } else {
-        foreach ($dir in @(
-                (Join-Path $env:USERPROFILE '.claude\skills\cc-uax'),
-                (Join-Path $env:USERPROFILE '.codex\skills\cc-uax'),
-                (Join-Path $env:USERPROFILE '.agents\skills\cc-uax')
-            )) {
-            if (Test-Path $dir) {
-                Remove-SkillDest $dir
-                Write-Ok "removed $dir"
-                $removed = $true
+        if ($owner.EndsWith(' path')) {
+            $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+            $kept = Remove-OwnedPath $userPath $InstallDir
+            if ($kept -ne $userPath) {
+                [Environment]::SetEnvironmentVariable('PATH', $kept, 'User')
+                $env:PATH = Remove-OwnedPath $env:PATH $InstallDir
             }
         }
+    } elseif (Test-Path -LiteralPath $bin) {
+        Write-WarnMsg "keeping unowned or modified binary: $bin"
     }
-
-    Write-Host ''
-    if ($removed) { Write-Host 'cc-uax uninstalled.' -ForegroundColor Green }
-    else { Write-Host 'nothing to uninstall.' -ForegroundColor Yellow }
-    Write-Host ''
-    exit 0
+    if (-not $NoSkill) {
+        foreach ($agent in @('.claude','.codex','.agents')) {
+            $dir = Join-Path $env:USERPROFILE "$agent\skills\cc-uax"
+            $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+            if (-not $item) { continue }
+            $state = Get-Owner $dir
+            $owned = $false
+            if ($state -match '^release [0-9A-Fa-f]{64}$' -and $item.PSIsContainer) {
+                try { $owned = $state -eq "release $(Get-SkillDigest $dir)" }
+                catch { Write-WarnMsg "could not verify skill: $_" }
+            }
+            if ($owned) {
+                Remove-SkillDest $dir
+                Remove-Item -LiteralPath "$dir.cc-uax-owner" -Force
+                Write-Ok "removed $dir"
+            } else { Write-WarnMsg "keeping unowned or modified skill: $dir" }
+        }
+    }
+    return
 }
 
 $removeOther = $false
 $otherBins = @(Get-OtherInstallBins $InstallDir)
 if ($otherBins.Count -gt 0) {
     $consequence = @"
-This installer prepends $InstallDir to User PATH, so the new release
-binary will run instead of the cargo/dev copy. Keeping both leaves an
-unused binary in ~/.cargo/bin. Uninstalling removes that binary;
-this installer then refreshes skills.
+PATH order determines whether cc-uax runs the release or the checkout build.
+Replacement removes only a verified checkout binary after self-check.
 "@
     if (Confirm-RemoveOther $otherBins $consequence) {
         $removeOther = $true
     } else {
-        Write-WarnMsg 'keeping both -- the release copy will win on PATH after install.'
+        Write-WarnMsg 'keeping both -- check cc-uax --version after install.'
     }
 }
 
@@ -334,7 +380,9 @@ try {
     $pathChanged = $false
     try {
         New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-        Backup-InstallPath (Join-Path $InstallDir 'cc-uax.exe')
+        $installed = Join-Path $InstallDir 'cc-uax.exe'
+        $pathOwned = (Get-BinaryOwner $installed 'release') -like '* path'
+        Backup-InstallPath $installed
         Copy-Item -LiteralPath $StagedExe -Destination (Join-Path $InstallDir 'cc-uax.exe') -Force
         Write-Ok "binary -> $InstallDir\cc-uax.exe"
 
@@ -349,6 +397,7 @@ try {
                 Write-WarnMsg "User PATH is too long to auto-modify; add $InstallDir manually."
             } else {
                 $pathChanged = $true
+                $pathOwned = $true
                 [System.Environment]::SetEnvironmentVariable('PATH', $newPath, 'User')
                 # Reflect in the current process so `cc-uax` works in this session.
                 $env:PATH = "$InstallDir;$env:PATH"
@@ -369,13 +418,21 @@ try {
                 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dir) | Out-Null
                 Backup-InstallPath $dir
                 Copy-Item -LiteralPath $SkillSrc -Destination $dir -Recurse -Force
+                Set-Owner $dir "release $(Get-SkillDigest $dir)"
                 Write-Ok "skill -> $dir"
             }
         }
 
         Test-Candidate (Join-Path $InstallDir 'cc-uax.exe')
+        $state = "release $((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash)"
+        if ($pathOwned) { $state += " path $InstallDir" }
+        Set-Owner $installed $state
         if ($removeOther) {
-            foreach ($bin in $otherBins) { Backup-InstallPath $bin }
+            foreach ($bin in $otherBins) {
+                if (-not (Get-BinaryOwner $bin 'dev')) { Write-WarnMsg "keeping unowned or modified binary: $bin"; continue }
+                Backup-InstallPath $bin
+                Backup-InstallPath "$bin.cc-uax-owner"
+            }
         }
         Test-Candidate (Join-Path $InstallDir 'cc-uax.exe')
     } catch {
@@ -393,3 +450,5 @@ Write-Host "cc-uax $Version installed." -ForegroundColor Green
 Show-PathWinner
 Write-Host "Open a NEW terminal, then run:  cc-uax --version" -ForegroundColor DarkGray
 Write-Host ""
+
+}

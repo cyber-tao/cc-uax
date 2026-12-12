@@ -139,7 +139,7 @@ test_candidate() {
     local version_text
     version_text="$("$1" --version)" || die "candidate self-check failed: $1"
     case "$version_text" in
-        "cc-uax "?*) ;;
+        "cc-uax $VERSION_NUM"|"cc-uax $VERSION_NUM "*) ;;
         *) die "candidate returned an invalid version: $1" ;;
     esac
 }
@@ -184,6 +184,60 @@ finish_install() {
     exit "$status"
 }
 
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    else
+        die "required command not found: sha256sum or shasum"
+    fi
+}
+
+# Sidecars are part of the rename/rollback transaction. Never remove a
+# different channel's files or a binary the user replaced by hand.
+owner_of() {
+    [ -f "$1.cc-uax-owner" ] && [ ! -L "$1.cc-uax-owner" ] || return 1
+    cat "$1.cc-uax-owner"
+}
+
+set_owner() {
+    local marker="$1.cc-uax-owner" owner
+    if [ -e "$marker" ] || [ -L "$marker" ]; then
+        owner="$(owner_of "$1")" || die "unrecognized owner file: $marker"
+        [[ "$owner" =~ ^(dev|(dev|release)\ [0-9A-Fa-f]{64}(\ path\ .+)?)$ ]] ||
+            die "refusing to replace unrecognized owner file: $marker"
+    fi
+    backup_install_path "$marker"
+    printf '%s\n' "$2" > "$1.cc-uax-owner"
+}
+
+owns_binary() {
+    local owner digest
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    owner="$(owner_of "$1")" || return 1
+    digest="$(sha256_file "$1")" || return 1
+    owner="$(printf '%s' "$owner" | tr 'A-F' 'a-f')"
+    [[ "$owner" == "$2 $digest" || "$owner" == "$2 $digest path "* ]]
+}
+
+skill_digest() (
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    cd "$1" || return 1
+    find . -print | LC_ALL=C sort | while IFS= read -r entry; do
+        if [ -L "$entry" ]; then
+            return 1
+        elif [ -f "$entry" ]; then
+            digest="$(sha256_file "$entry")" || return 1
+            printf 'file %s %s\n' "$digest" "$entry"
+        elif [ -d "$entry" ]; then
+            printf 'dir %s\n' "$entry"
+        else
+            return 1
+        fi
+    done | sha256_file -
+)
+
 show_path_winner() {
     if command -v cc-uax >/dev/null 2>&1; then
         printf "${C_DIM}PATH will run:${C_NC} %s\n" "$(command -v cc-uax)"
@@ -194,28 +248,28 @@ show_path_winner() {
 if [ "$UNINSTALL" = "1" ]; then
     printf "\n${C_BLUE}cc-uax uninstall${C_NC}\n"
     removed=0
-    found_bin=0
     for name in cc-uax cc-uax.exe; do
         if [ -e "${INSTALL_DIR}/${name}" ] || [ -L "${INSTALL_DIR}/${name}" ]; then
-            rm -f "${INSTALL_DIR}/${name}"
+            if ! owns_binary "${INSTALL_DIR}/${name}" release; then
+                warn "keeping unowned or modified binary: ${INSTALL_DIR}/${name}"
+                continue
+            fi
+            rm -f "${INSTALL_DIR}/${name}" "${INSTALL_DIR}/${name}.cc-uax-owner"
             ok "removed ${INSTALL_DIR}/${name}"
             removed=1
-            found_bin=1
         fi
     done
-    if [ "$found_bin" = "1" ]; then
-        # Drop the install dir only if it is now empty (never touch a shared bin dir).
-        rmdir "$INSTALL_DIR" 2>/dev/null && ok "removed empty ${INSTALL_DIR}" || true
-    else
-        warn "binary not found: ${INSTALL_DIR}/cc-uax"
-    fi
-
     if [ "$NO_SKILL" = "1" ]; then
         warn "NO_SKILL=1 — leaving skills in place"
     else
         for dir in "${HOME}/.claude/skills/cc-uax" "${HOME}/.codex/skills/cc-uax" "${HOME}/.agents/skills/cc-uax"; do
             if [ -d "$dir" ] || [ -L "$dir" ]; then
+                if ! digest="$(skill_digest "$dir")" || [ "$(owner_of "$dir")" != "release $digest" ]; then
+                    warn "keeping unowned or modified skill: $dir"
+                    continue
+                fi
                 remove_skill_dest "$dir"
+                rm -f "$dir.cc-uax-owner"
                 ok "removed ${dir}"
                 removed=1
             fi
@@ -256,16 +310,6 @@ need_cmd tar
 need_cmd awk
 need_cmd sed
 need_cmd tr
-
-sha256_file() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | awk '{print $1}'
-    elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$1" | awk '{print $1}'
-    else
-        die "required command not found: sha256sum or shasum"
-    fi
-}
 
 INSTALL_TMP="$(mktemp -d 2>/dev/null || die "cannot create temp dir")"
 trap finish_install EXIT
@@ -366,14 +410,23 @@ else
         backup_install_path "$dest"
         mkdir -p "$dest"
         cp -R "${SKILL_SRC}/." "$dest/"
+        digest="$(skill_digest "$dest")" || die "cannot fingerprint skill: $dest"
+        set_owner "$dest" "release $digest"
         ok "skill → ${dest}"
     done
 fi
 
 test_candidate "${INSTALL_DIR}/cc-uax"
+digest="$(sha256_file "$INSTALL_DIR/cc-uax")"
+set_owner "$INSTALL_DIR/cc-uax" "release $digest"
 if [ "$remove_other" = "1" ]; then
     while IFS= read -r old_bin; do
+        if ! owns_binary "$old_bin" dev; then
+            warn "keeping unowned or modified binary: $old_bin"
+            continue
+        fi
         backup_install_path "$old_bin"
+        backup_install_path "$old_bin.cc-uax-owner"
     done <<< "$other_list"
 fi
 test_candidate "${INSTALL_DIR}/cc-uax"

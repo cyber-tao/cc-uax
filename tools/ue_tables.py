@@ -1156,7 +1156,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     for path, generated in outputs:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(generated, encoding="utf-8", newline="\n")
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(generated)
         print("wrote %s" % display_path(path))
     return 0
 
