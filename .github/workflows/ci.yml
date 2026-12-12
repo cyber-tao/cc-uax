@@ -42,6 +42,14 @@ jobs:
       # a UE source tree nor a corpus.
       - name: Tools tests
         run: python3 -m unittest discover -s tools
+
+  python-minimum:
+    name: Python 3.9 compatibility
+    # setup-python provides 3.9 for Ubuntu 24.04, but not 26.04.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
