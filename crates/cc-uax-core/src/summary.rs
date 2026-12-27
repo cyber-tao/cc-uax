@@ -102,6 +102,19 @@ pub struct PackageFileSummary {
 }
 
 impl PackageFileSummary {
+    /// Both the prefix probe and the full parser must agree on the bounds of
+    /// the tables. A partial probe can know the file length before it has read
+    /// the whole header.
+    pub(crate) fn header_size(&self, summary_end: u64, available: u64) -> Result<usize> {
+        usize::try_from(self.total_header_size)
+            .ok()
+            .filter(|&size| (summary_end..=available).contains(&(size as u64)))
+            .ok_or_else(|| anyhow::anyhow!(
+                "TotalHeaderSize {} is outside the package bounds (summary ends at {summary_end}, available bytes={available})",
+                self.total_header_size
+            ))
+    }
+
     pub fn filter_editor_only(&self) -> bool {
         self.package_flags & PKG_FILTER_EDITOR_ONLY != 0
     }
@@ -162,22 +175,20 @@ impl PackageFileSummary {
                 "package is unversioned (no version info, typically a cooked package); this tool targets versioned editor assets",
             ));
         }
-        if legacy_file_version >= -7 {
-            // A UE4-format package serializes no FileVersionUE5, so every UE5
-            // gate stays closed.
-            if file_version_ue4 < ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE {
-                return Err(out_of_scope(format!(
-                    "FileVersionUE4={file_version_ue4} is older than the oldest loadable package version ({})",
-                    ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE
-                )));
-            }
-            if file_version_ue4 > ue4::VER_UE4_AUTOMATIC_VERSION {
-                return Err(out_of_scope(format!(
-                    "package FileVersionUE4={file_version_ue4} is newer than this parser understands (highest known is {})",
-                    ue4::VER_UE4_AUTOMATIC_VERSION
-                )));
-            }
-        } else {
+        // FPackageFileVersion compares the UE4 half even in a UE5 summary.
+        if file_version_ue4 < ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE {
+            return Err(out_of_scope(format!(
+                "FileVersionUE4={file_version_ue4} is older than the oldest loadable package version ({})",
+                ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE
+            )));
+        }
+        if file_version_ue4 > ue4::VER_UE4_AUTOMATIC_VERSION {
+            return Err(out_of_scope(format!(
+                "package FileVersionUE4={file_version_ue4} is newer than this parser understands (highest known is {})",
+                ue4::VER_UE4_AUTOMATIC_VERSION
+            )));
+        }
+        if legacy_file_version <= -8 {
             if file_version_ue5 < ue5::INITIAL_VERSION {
                 return Err(out_of_scope(format!(
                     "unsupported package FileVersionUE5={file_version_ue5}; this tool targets UE5.0–5.9 packages (FileVersionUE5 >= {})",
@@ -194,12 +205,6 @@ impl PackageFileSummary {
                 return Err(out_of_scope(format!(
                     "package FileVersionUE5={file_version_ue5} is newer than this parser understands (highest known is {})",
                     ue5::AUTOMATIC_VERSION
-                )));
-            }
-            if file_version_ue4 > ue4::VER_UE4_AUTOMATIC_VERSION {
-                return Err(out_of_scope(format!(
-                    "package FileVersionUE4={file_version_ue4} is newer than this parser understands (highest known is {})",
-                    ue4::VER_UE4_AUTOMATIC_VERSION
                 )));
             }
         }

@@ -24,12 +24,10 @@ pub(super) fn parse_anim_struct(
         // FAnimationAttributeIdentifier::Serialize returns true and writes:
         //   Ar << Name << BoneName << BoneIndex << ScriptStructPath.
         "AnimationAttributeIdentifier" => {
-            let name = ctx
-                .names
-                .resolve_raw(r.read_raw_name_within(value_end, "attribute name")?);
+            let name = ctx.names.read_checked(r, value_end, "attribute name")?;
             let bone_name = ctx
                 .names
-                .resolve_raw(r.read_raw_name_within(value_end, "attribute bone name")?);
+                .read_checked(r, value_end, "attribute bone name")?;
             let bone_index = r.read_i32_within(value_end, "attribute bone index")?;
             let script_struct_path = parse_soft_object(r, ctx, value_end)?;
             json!({
@@ -133,7 +131,7 @@ fn skip_bulk_array(
 fn parse_smart_name(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
     let display_name = ctx
         .names
-        .resolve_raw(r.read_raw_name_within(value_end, "SmartName display name")?);
+        .read_checked(r, value_end, "SmartName display name")?;
     let mut out = crate::structured_value::Map::new();
     out.insert("@struct", json!("SmartName"));
     out.insert("display_name", json!(display_name));

@@ -42,6 +42,11 @@ impl Package {
     pub(crate) fn parse(data: &[u8]) -> Result<Package> {
         let mut r = Reader::new(data);
         let summary = PackageFileSummary::parse(&mut r)?;
+        // A physical slice bounds seeks and skips as well as primitive reads.
+        // An extent failure can send us the entire file including bulk data.
+        let header_size = summary.header_size(r.pos(), r.len())?;
+        let data = &data[..header_size];
+        let mut r = Reader::new(data);
 
         let ue4 = summary.file_version_ue4;
         let ue5 = summary.file_version_ue5;
@@ -312,8 +317,7 @@ fn parse_soft_object_path_table(
         Err(err) => return (out, Some(format!("{err:#}"))),
     }
     out.reserve(count as usize);
-    // The header declares no end offset for this table, so the file end is the
-    // only bound the entries have.
+    // The table has no separate end offset. The reader ends at TotalHeaderSize.
     let table_end = r.len();
     for i in 0..count {
         match read_soft_object_path(r, names, file_version_ue4, file_version_ue5, table_end) {
@@ -383,7 +387,7 @@ fn read_package_metadata_table(r: &mut Reader, package: &Package, offset: i32) -
         anyhow::bail!("package metadata offset {offset} is negative");
     }
     r.seek(offset as u64)?;
-    // The header declares no end for this table; the file end bounds it.
+    // The table has no separate end offset. The reader ends at TotalHeaderSize.
     let end = r.len();
     let object_count = r.read_i32_within(end, "object metadata map count")?;
     let root_count = r.read_i32_within(end, "root metadata map count")?;

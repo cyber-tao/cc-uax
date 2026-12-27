@@ -39,14 +39,7 @@ pub(crate) fn parse_value(
         "Int64Property" => json!(r.read_i64_within(value_end, "Int64Property")?),
         "ByteProperty" => {
             if has_enum_param(ty) {
-                let raw = r.read_raw_name_within(value_end, "ByteProperty enum")?;
-                if is_legacy_unnamed_enum(ty) && !ctx.names.is_valid(raw) {
-                    bail!(
-                        "ByteProperty enum name index {} is outside the name table",
-                        raw.index
-                    );
-                }
-                json!(ctx.names.resolve_raw(raw))
+                json!(ctx.names.read_checked(r, value_end, "ByteProperty enum")?)
             } else {
                 json!(r.read_u8_within(value_end, "ByteProperty")?)
             }
@@ -56,14 +49,7 @@ pub(crate) fn parse_value(
         "UInt64Property" => json!(r.read_u64_within(value_end, "UInt64Property")?),
         "FloatProperty" => json!(r.read_f32_within(value_end, "FloatProperty")? as f64),
         "DoubleProperty" => json!(r.read_f64_within(value_end, "DoubleProperty")?),
-        "EnumProperty" => json!(
-            ctx.names
-                .resolve_raw(r.read_raw_name_within(value_end, "EnumProperty")?)
-        ),
-        "NameProperty" => json!(
-            ctx.names
-                .resolve_raw(r.read_raw_name_within(value_end, "NameProperty")?)
-        ),
+        "EnumProperty" | "NameProperty" => json!(ctx.names.read_checked(r, value_end, &ty.name)?),
         "StrProperty" => json!(r.read_fstring_within(value_end, "StrProperty")?),
         "Utf8StrProperty" | "AnsiStrProperty" => {
             json!(r.read_narrow_string_within(value_end, &ty.name)?)
@@ -83,9 +69,7 @@ pub(crate) fn parse_value(
         }
         "DelegateProperty" => {
             let object = r.read_i32_within(value_end, "delegate object")?;
-            let function = ctx
-                .names
-                .resolve_raw(r.read_raw_name_within(value_end, "delegate function")?);
+            let function = ctx.names.read_checked(r, value_end, "delegate function")?;
             json!({ "object": (ctx.resolve_object)(object), "function": function })
         }
         // UE4 up to 4.22 names the inline form MulticastDelegateProperty
@@ -99,9 +83,7 @@ pub(crate) fn parse_value(
             let mut arr = Vec::with_capacity(count as usize);
             for _ in 0..count {
                 let object = r.read_i32_within(value_end, "delegate object")?;
-                let function = ctx
-                    .names
-                    .resolve_raw(r.read_raw_name_within(value_end, "delegate function")?);
+                let function = ctx.names.read_checked(r, value_end, "delegate function")?;
                 arr.push(json!({ "object": (ctx.resolve_object)(object), "function": function }));
             }
             Value::Array(arr)
@@ -122,10 +104,7 @@ pub(crate) fn parse_value(
             validate_count(count, remaining, RAW_NAME_BYTES, "FieldPath segment")?;
             let mut path = Vec::with_capacity(count as usize);
             for _ in 0..count {
-                path.push(
-                    ctx.names
-                        .resolve_raw(r.read_raw_name_within(value_end, "FieldPath segment")?),
-                );
+                path.push(ctx.names.read_checked(r, value_end, "FieldPath segment")?);
             }
             if path.len() == 1 && path[0] == "None" {
                 path.clear();
@@ -231,12 +210,6 @@ fn parse_container_elements(
 /// Placeholder enum name for a legacy container whose `ByteProperty` elements
 /// turn out to be enum names: the tag never recorded which enum.
 const LEGACY_UNNAMED_ENUM: &str = "<enum>";
-
-fn is_legacy_unnamed_enum(ty: &TypeName) -> bool {
-    ty.params
-        .first()
-        .is_some_and(|param| param.name == LEGACY_UNNAMED_ENUM)
-}
 
 fn is_bare_byte(ty: &TypeName) -> bool {
     ty.name == "ByteProperty" && ty.params.is_empty()

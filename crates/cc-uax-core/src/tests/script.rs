@@ -134,6 +134,22 @@ fn push_field_path(script: &mut Vec<u8>, names: &[i32]) {
 }
 
 #[test]
+fn invalid_script_names_fail_with_or_without_operation_capture() {
+    let package = package();
+    let mut ctx = bytecode_ctx(&package, ue5::AUTOMATIC_VERSION);
+    for capture in [false, true] {
+        ctx.capture_operations = capture;
+        let mut literal = vec![EX_NameConst];
+        push_raw_name(&mut literal, 999);
+        assert!(fails_with(&literal, &ctx).contains("invalid FName"));
+        let mut variable = vec![EX_LocalVariable];
+        push_field_path(&mut variable, &[2]);
+        put_i32(&mut variable, 9, -1); // negative suffix on a valid name
+        assert!(fails_with(&variable, &ctx).contains("invalid FName"));
+    }
+}
+
+#[test]
 fn consumes_every_expression_and_agrees_with_both_declared_sizes() {
     let package = package();
     let mut script = Vec::new();

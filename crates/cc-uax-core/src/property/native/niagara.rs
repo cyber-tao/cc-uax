@@ -61,7 +61,7 @@ fn niagara_modern(ctx: &ParseCtx) -> bool {
 }
 
 fn read_name(r: &mut Reader, names: &NameMap) -> Result<String> {
-    Ok(names.resolve_raw(r.read_raw_name()?))
+    names.read_checked(r, r.limit(), "Niagara name")
 }
 
 fn parse_niagara_gpu_param_info(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
@@ -173,7 +173,9 @@ fn parse_niagara_variable_references(
 /// where TypeDefHandle serializes a full FNiagaraTypeDefinition via tagged
 /// properties. Leaves the reader positioned right after the type definition.
 fn parse_niagara_variable_base(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Map> {
-    let name = ctx.names.resolve_raw(r.read_raw_name()?);
+    let name = ctx
+        .names
+        .read_checked(r, value_end, "Niagara variable name")?;
     // VarData or an offset can follow in the same window, so the block need not
     // end at `value_end` — but it still has to have parsed.
     let type_def = parse_properties_report(r, ctx, value_end, "/niagara_type_definition");

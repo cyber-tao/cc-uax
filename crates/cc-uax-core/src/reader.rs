@@ -108,6 +108,12 @@ pub struct RawName {
     pub number: i32,
 }
 
+impl RawName {
+    pub fn is_valid_for(self, count: usize) -> bool {
+        self.number >= 0 && usize::try_from(self.index).is_ok_and(|index| index < count)
+    }
+}
+
 pub struct Reader<'a> {
     cur: Cursor<&'a [u8]>,
     len: u64,

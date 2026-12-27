@@ -107,7 +107,8 @@ fn parse_expression_input(r: &mut Reader, ctx: &ParseCtx) -> Result<Map> {
     // FString before it (`SerializeExpressionInput`).
     let input_name =
         if ctx.serialization.framework_object_version >= FFrameworkObjectVersion::PinsStoreFName {
-            ctx.names.resolve_raw(r.read_raw_name()?)
+            ctx.names
+                .read_checked(r, r.limit(), "material input name")?
         } else {
             r.read_fstring()?
         };

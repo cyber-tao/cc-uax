@@ -110,6 +110,106 @@ fn diagnostic_with_code<'a>(
 }
 
 #[test]
+fn ue5_format_rejects_the_ue4_half_below_the_floor_before_reading_the_layout() {
+    use crate::version::{ue4, ue5};
+    let oldest = ue4::VER_UE4_OLDEST_LOADABLE_PACKAGE;
+    for (legacy, version) in [(-8, ue5::DATA_RESOURCES), (-9, ue5::AUTOMATIC_VERSION)] {
+        let short = version_only_header(legacy, oldest - 1, version, 0);
+        let error = PackageView::parse(&short).err().unwrap();
+        assert!(error.is_out_of_scope(), "{error}");
+        assert!(error.to_string().contains("FileVersionUE4"));
+        let current = version_only_header(legacy, oldest, version, 0);
+        assert_malformed_table(&current, "read");
+    }
+}
+
+#[test]
+fn metadata_and_soft_path_tables_must_fit_before_the_header_boundary() {
+    let (mut data, at) = write_summary(&SummarySpec::ue5(
+        crate::version::ue5::AUTOMATIC_VERSION,
+        (5, 9),
+        -9,
+    ));
+    let table = data.len() as i32;
+    put_i32(&mut data, at.metadata_offset, table);
+    data.extend([0; 8]); // empty object and root metadata counts
+    put_i32(&mut data, at.total_header_size, table + 8);
+    assert!(
+        Package::parse(&data)
+            .unwrap()
+            .package_metadata_error
+            .is_none()
+    );
+    put_i32(&mut data, at.total_header_size, table + 7);
+    assert!(
+        Package::parse(&data)
+            .unwrap()
+            .package_metadata_error
+            .is_some()
+    );
+
+    let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, (5, 9));
+    builder.name("None");
+    let mut data = builder.build();
+    let table = data.len() as i32;
+    put_i32(&mut data, 76, 1);
+    put_i32(&mut data, 80, table);
+    push_raw_name(&mut data, 0);
+    push_raw_name(&mut data, 0);
+    push_fstring(&mut data, "subpath");
+    let end = data.len() as i32;
+    put_i32(&mut data, 44, end);
+    assert_eq!(Package::parse(&data).unwrap().soft_object_paths.len(), 1);
+    put_i32(&mut data, 44, end - 1);
+    let package = Package::parse(&data).unwrap();
+    assert!(package.soft_object_paths.is_empty());
+    assert!(package.soft_object_path_error.is_some());
+}
+
+#[test]
+fn tables_cannot_borrow_bytes_beyond_the_declared_header() {
+    let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, (5, 9));
+    builder.soft_package_references.push("/Game/Outside".into());
+    let valid = builder.build();
+    let summary = Package::parse(&valid).unwrap().summary;
+    for end in [
+        summary.soft_package_references_offset,
+        summary.total_header_size - 1,
+    ] {
+        let mut data = valid.clone();
+        put_i32(&mut data, 44, end);
+        let view = PackageView::parse(&data).unwrap();
+        assert!(view.references().soft.is_empty());
+        let report = view.analyze(AssetView::References);
+        assert_eq!(report.status, AnalysisStatus::Partial);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "soft_package_reference_table_error")
+        );
+    }
+    for size in [-1, 0, 1, summary.total_header_size + 1] {
+        let mut broken = valid.clone();
+        put_i32(&mut broken, 44, size);
+        assert_malformed_table(&broken, "TotalHeaderSize");
+    }
+    // The name string fits but its trailing hash straddles the boundary.
+    let mut broken = valid;
+    put_i32(&mut broken, 44, summary.soft_package_references_offset - 1);
+    assert!(PackageView::parse(&broken).is_err());
+
+    let mut data = indexed_package_for_validation((5, 9));
+    let summary = Package::parse(&data).unwrap().summary;
+    let end = data.len() as i32;
+    for cut in [summary.export_offset - 1, end - 1] {
+        put_i32(&mut data, 44, cut);
+        assert!(PackageView::parse(&data).is_err());
+        assert!(crate::package_read_extent(&data, data.len() as u64).is_err());
+    }
+}
+
+#[test]
 fn package_rejects_pre_ue5_version() {
     let mut data = Vec::new();
     push_u32(&mut data, 0x9E2A_83C1);
@@ -659,7 +759,7 @@ fn filtered_import_object_name_sentinel_is_not_a_package_dependency() {
         builder.name("None");
         builder.script_class("/Script/Engine", "Actor");
         let external = builder.name("/Game/External");
-        let mut bytes = builder.build_declaring_header_size();
+        let mut bytes = builder.build();
         let package = Package::parse(&bytes).unwrap();
         let second_package_field = package.summary.import_offset as usize + 40 + 28;
         put_i32(
@@ -794,6 +894,7 @@ fn soft_object_path_count_beyond_the_file_is_rejected_before_reading() {
     ] {
         let mut data = base.clone();
         data.resize(table_offset + extra_bytes, 0);
+        put_i32(&mut data, 44, (table_offset + extra_bytes) as i32);
         put_i32(&mut data, 76, count);
         put_i32(&mut data, 80, table_offset as i32);
 
@@ -828,6 +929,8 @@ fn invalid_soft_object_names_do_not_resolve_through_placeholders() {
     push_raw_name(&mut data, 0);
     push_raw_name(&mut data, 1);
     push_fstring(&mut data, "");
+    let header_end = data.len() as i32;
+    put_i32(&mut data, 44, header_end);
     for (offset, invalid) in [(0, 2), (4, -1), (8, 2), (12, -1)] {
         let mut broken = data.clone();
         put_i32(&mut broken, table + offset, invalid);
@@ -1687,6 +1790,8 @@ fn soft_package_references_are_parsed_and_filtered() {
     put_i32(&mut data, 72, name_offset);
     put_i32(&mut data, 132, 2);
     put_i32(&mut data, 136, soft_offset);
+    let header_end = data.len() as i32;
+    put_i32(&mut data, 44, header_end);
 
     let package = Package::parse(&data).expect("package with soft refs should parse");
     assert!(package.soft_package_reference_error.is_none());

@@ -34,16 +34,7 @@ pub fn package_read_extent(head: &[u8], file_len: u64) -> Result<ReadExtent, Pac
 fn extent(head: &[u8], file_len: u64) -> anyhow::Result<ReadExtent> {
     let mut r = Reader::new(head);
     let summary = PackageFileSummary::parse_with_file_len(&mut r, file_len)?;
-    let header = u64::try_from(summary.total_header_size)
-        .ok()
-        .filter(|&size| size > 0)
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "TotalHeaderSize {} is not a usable header length",
-                summary.total_header_size
-            )
-        })?
-        .min(file_len);
+    let header = summary.header_size(r.pos(), file_len)? as u64;
     if (head.len() as u64) < header {
         return Ok(ReadExtent::NeedHeader(header));
     }
@@ -72,6 +63,7 @@ fn extent(head: &[u8], file_len: u64) -> anyhow::Result<ReadExtent> {
         }
     }
 
+    let mut r = Reader::new(&head[..header as usize]);
     let exports = ObjectExport::parse_table(
         &mut r,
         summary.export_offset,

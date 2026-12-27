@@ -53,7 +53,11 @@ pub(super) fn parse_gameplay_struct(
             validate_count(count, remaining, 8, "GameplayTagContainer tag")?;
             let mut tags = Vec::with_capacity(count as usize);
             for _ in 0..count {
-                tags.push(json!(ctx.names.resolve_raw(r.read_raw_name()?)));
+                tags.push(json!(ctx.names.read_checked(
+                    r,
+                    value_end,
+                    "gameplay tag"
+                )?));
             }
             json!({ "tags": tags })
         }
@@ -74,7 +78,7 @@ pub(super) fn parse_gameplay_struct(
 fn parse_locator_fragment(r: &mut Reader, ctx: &ParseCtx, value_end: u64) -> Result<Value> {
     let fragment_type = ctx
         .names
-        .resolve_raw(r.read_raw_name_within(value_end, "locator fragment type")?);
+        .read_checked(r, value_end, "locator fragment type")?;
     if fragment_type == "None" {
         return Ok(json!({
             "@struct": "UniversalObjectLocatorFragment",

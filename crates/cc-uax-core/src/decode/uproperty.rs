@@ -130,8 +130,10 @@ pub(crate) fn decode_uproperty(
     }
     reader.ensure_within(end, 8, "UProperty PropertyFlags")?;
     let flags = reader.read_u64()?;
-    let rep_notify = reader.read_raw_name_within(end, "UProperty RepNotifyFunc")?;
-    let rep_notify_func = ctx.package.names.resolve_raw(rep_notify);
+    let rep_notify_func = ctx
+        .package
+        .names
+        .read_checked(reader, end, "UProperty RepNotifyFunc")?;
     if ctx.release_object_version >= FReleaseObjectVersion::PropertiesSerializeRepCondition {
         reader.read_u8_within(end, "UProperty BlueprintReplicationCondition")?;
     }

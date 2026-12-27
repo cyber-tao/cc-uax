@@ -71,7 +71,7 @@ fn parse_per_platform(
         let remaining = value_end.saturating_sub(r.pos());
         validate_count(count, remaining, 8 + kind.size_bytes(), "PerPlatform map")?;
         for _ in 0..count {
-            let key = names.resolve_raw(r.read_raw_name()?);
+            let key = names.read_checked(r, value_end, "per-platform key")?;
             let value = read_scalar(r, kind)?;
             per_platform.push(json!({ "platform": key, "value": value }));
             ensure_within_value(r, value_end, "PerPlatform map entry")?;

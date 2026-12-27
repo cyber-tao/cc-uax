@@ -34,7 +34,7 @@ Stable public core types include `PackageView<'a>`, `AssetAnalysis`, `DecodedVal
 
 ## API migration from earlier schemas
 
-Asset schema 19 and project schema 20 describe the current report semantics. The index schema 34 invalidates older analysis summaries. SQLite `user_version` remains 5. The scanner verifies ownership before writing and checks the table layout and tool identity of unmarked older caches.
+Asset schema 20 and project schema 21 describe the current report semantics. The index schema 35 invalidates older analysis summaries. SQLite `user_version` remains 5. The scanner verifies ownership before writing and checks the table layout and tool identity of unmarked older caches.
 
 `ProjectIndex::resolve_class_default_fields(&[String])` returns `Result<BTreeMap<String, Vec<DefaultValueResolution>>, DefaultFieldError>`. Propagate or handle `InvalidArrayDimension` and `BudgetExceeded`; a failed query must not become successful empty defaults. The 65,536-query budget covers the whole supplied class list. The CLI records these errors as `stage=focus`, retains the report, and applies strict exit `2` or `--allow-partial` exit `0`.
 

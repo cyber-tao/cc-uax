@@ -234,7 +234,7 @@ fn package_with_bulk_tail() -> (Vec<u8>, u64, u64) {
         payload: vec![0xAB; 24],
         script_range: None,
     });
-    let mut data = builder.build_declaring_header_size();
+    let mut data = builder.build();
     let header_end = u64::try_from(summary_of(&data).total_header_size).unwrap();
     let export_end = data.len() as u64;
     data.extend_from_slice(&[0xEE; TRAILING_BULK_BYTES]);

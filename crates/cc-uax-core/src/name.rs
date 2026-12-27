@@ -39,12 +39,11 @@ impl NameMap {
     /// Whether `raw` names an entry of this table with a non-negative suffix.
     /// Lets a decoder that is guessing a layout reject bytes that are not a name.
     pub fn is_valid(&self, raw: RawName) -> bool {
-        self.get(raw.index).is_some() && raw.number >= 0
+        raw.is_valid_for(self.names.len())
     }
 
-    /// A reference or metadata key must identify a real name. The placeholder
-    /// used for display by `resolve_raw` is never a usable dependency.
-    pub fn read_checked(&self, reader: &mut Reader, end: u64, field: &str) -> Result<String> {
+    /// Validate even when the caller does not materialize a display string.
+    pub fn read_checked_raw(&self, reader: &mut Reader, end: u64, field: &str) -> Result<RawName> {
         let offset = reader.pos();
         let raw = reader.read_raw_name_within(end, field)?;
         if !self.is_valid(raw) {
@@ -55,7 +54,12 @@ impl NameMap {
                 self.names.len()
             );
         }
-        Ok(self.resolve_raw(raw))
+        Ok(raw)
+    }
+
+    /// The display placeholder from `resolve_raw` must never become decoded evidence.
+    pub fn read_checked(&self, reader: &mut Reader, end: u64, field: &str) -> Result<String> {
+        Ok(self.resolve_raw(self.read_checked_raw(reader, end, field)?))
     }
 
     pub fn resolve(&self, index: i32, number: i32) -> String {

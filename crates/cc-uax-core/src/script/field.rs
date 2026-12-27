@@ -181,8 +181,7 @@ fn read_metadata(reader: &mut Reader, end: u64, ctx: &FieldContext<'_>) -> Resul
 }
 
 fn read_name(reader: &mut Reader, end: u64, ctx: &FieldContext<'_>, what: &str) -> Result<String> {
-    let raw = reader.read_raw_name_within(end, what)?;
-    Ok(ctx.package.names.resolve_raw(raw))
+    ctx.package.names.read_checked(reader, end, what)
 }
 
 fn read_object(reader: &mut Reader, end: u64, ctx: &FieldContext<'_>) -> Result<Option<String>> {

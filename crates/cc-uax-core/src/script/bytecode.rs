@@ -921,10 +921,8 @@ fn xfer_name(
 ) -> Result<String> {
     let serialized = reader.pos();
     let vm = summary.icode;
-    reader.ensure_within(end, RAW_NAME_BYTES, "script name")?;
-    let raw = reader.read_raw_name()?;
+    let value = ctx.package.names.read_checked(reader, end, "script name")?;
     summary.icode += ctx.layout.name_icode_bytes;
-    let value = ctx.package.names.resolve_raw(raw);
     summary.operand(serialized, vm, reader.pos(), || {
         ScriptBytecodeOperandValue::Name {
             value: value.clone(),
@@ -1012,7 +1010,10 @@ fn xfer_field_path(
     )?;
     let mut path = ctx.capture_operations.then(Vec::new);
     for _ in 0..names {
-        let name = reader.read_raw_name()?;
+        let name = ctx
+            .package
+            .names
+            .read_checked_raw(reader, end, "script field path")?;
         if let Some(path) = &mut path {
             path.push(ctx.package.names.resolve_raw(name));
         }

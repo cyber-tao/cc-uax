@@ -510,6 +510,11 @@ fn edgraph_pin_type_map_container_decodes() {
         v["serialize_as_single_precision_float"].as_bool(),
         Some(true)
     );
+
+    put_i32(&mut value, 4, -1); // category FName suffix
+    let bad = build_struct_property(2, 5, &value);
+    let entries = parse_properties(&mut Reader::new(&bad), &ctx, bad.len() as u64);
+    assert!(entries[0].value.is_opaque());
 }
 
 #[test]

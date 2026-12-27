@@ -3447,6 +3447,27 @@ fn smart_name_uid_and_guid_follow_the_anim_phys_version() {
 }
 
 #[test]
+fn smart_name_with_an_invalid_name_cannot_be_a_decoded_value() {
+    let mut payload = smart_name_payload(Some(7), true);
+    put_i32(&mut payload, 0, 999);
+    let parsed = parse_anim_struct_value(
+        "SmartName",
+        crate::version::ue4::VER_UE4_AUTOMATIC_VERSION,
+        crate::version::ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME,
+        SerializationPolicy::default(),
+        &[],
+        &payload,
+    );
+    assert!(parsed.entries[0].value.is_opaque());
+    assert!(
+        parsed
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("invalid FName"))
+    );
+}
+
+#[test]
 fn smart_name_truncated_before_its_guid_fails() {
     let parse = parse_anim_struct_value(
         "SmartName",

@@ -375,8 +375,10 @@ fn decode_class(
     )?;
     let mut functions = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        let raw = reader.read_raw_name()?;
-        let name = ctx.package.names.resolve_raw(raw);
+        let name = ctx
+            .package
+            .names
+            .read_checked(reader, end, "FuncMap name")?;
         let target = read_object(reader, end, ctx, "FuncMap entry")?.unwrap_or_default();
         functions.push((name, target));
     }
@@ -384,10 +386,10 @@ fn decode_class(
     reader.ensure_within(end, 4, "ClassFlags")?;
     let class_flags = reader.read_u32()?;
     let class_within = read_object(reader, end, ctx, "ClassWithin")?;
-    let class_config_name = {
-        let raw = reader.read_raw_name_within(end, "ClassConfigName")?;
-        ctx.package.names.resolve_raw(raw)
-    };
+    let class_config_name = ctx
+        .package
+        .names
+        .read_checked(reader, end, "ClassConfigName")?;
     let interfaces_first =
         ctx.file_version_ue4 < ue4::VER_UE4_UCLASS_SERIALIZE_INTERFACES_AFTER_LINKING;
     let mut interfaces = Vec::new();
@@ -400,7 +402,9 @@ fn decode_class(
     }
 
     reader.read_bool32_within(end, "bDeprecatedForceScriptOrder")?;
-    reader.read_raw_name_within(end, "UClass reserved name")?;
+    ctx.package
+        .names
+        .read_checked_raw(reader, end, "UClass reserved name")?;
     if ctx.file_version_ue4 >= ue4::VER_UE4_ADD_COOKED_TO_UCLASS {
         reader.read_bool32_within(end, "bCooked")?;
     }

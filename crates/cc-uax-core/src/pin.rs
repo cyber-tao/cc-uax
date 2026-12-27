@@ -331,7 +331,7 @@ pub(crate) fn parse_user_defined_pins_report(
             // From `FFrameworkObjectVersion::PinsStoreFName` on, pin names serialize
             // as FName rather than FString.
             let name = if framework_version >= FFrameworkObjectVersion::PinsStoreFName {
-                ctx.names.resolve_raw(r.read_raw_name()?)
+                ctx.names.read_checked(r, end, "user pin name")?
             } else {
                 r.read_fstring()?
             };
@@ -453,7 +453,7 @@ fn parse_pin(r: &mut Reader, end: u64, ctx: &ParseCtx, vc: &PinSerCtx) -> Result
     // `UEdGraphPin::Serialize`: PinName is an FName from
     // `FFrameworkObjectVersion::PinsStoreFName`, an FString before it.
     let name = if vc.framework_version >= FFrameworkObjectVersion::PinsStoreFName {
-        ctx.names.resolve_raw(r.read_raw_name()?)
+        ctx.names.read_checked(r, end, "pin name")?
     } else {
         r.read_fstring()?
     };
@@ -576,7 +576,7 @@ pub(crate) fn parse_pin_type(r: &mut Reader, ctx: &ParseCtx, vc: &PinSerCtx) -> 
         if vc.file_version_ue4 >= ue4::VER_UE4_MEMBERREFERENCE_IN_PINTYPE {
             (
                 r.read_i32()?,
-                ctx.names.resolve_raw(r.read_raw_name()?),
+                ctx.names.read_checked(r, r.limit(), "pin member name")?,
                 r.read_guid()?,
             )
         } else {
@@ -622,8 +622,8 @@ fn read_pin_category_pair(
     vc: &PinSerCtx,
 ) -> Result<(String, String)> {
     if vc.framework_version >= FFrameworkObjectVersion::PinsStoreFName {
-        let category = ctx.names.resolve_raw(r.read_raw_name()?);
-        let sub_category = ctx.names.resolve_raw(r.read_raw_name()?);
+        let category = ctx.names.read_checked(r, r.limit(), "pin category")?;
+        let sub_category = ctx.names.read_checked(r, r.limit(), "pin subcategory")?;
         Ok((category, sub_category))
     } else {
         let category = r.read_fstring()?;

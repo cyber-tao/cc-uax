@@ -71,7 +71,7 @@ fn parse_managed_array_collection(r: &mut Reader, ctx: &ParseCtx, value_end: u64
     for _ in 0..group_count {
         let name = ctx
             .names
-            .resolve_raw(r.read_raw_name_within(value_end, "ManagedArrayCollection group name")?);
+            .read_checked(r, value_end, "ManagedArrayCollection group name")?;
         r.read_i32_within(value_end, "ManagedArrayCollection group info version")?;
         let size = r.read_i32_within(value_end, "ManagedArrayCollection group size")?;
         groups.push(json!({ "name": name, "size": size }));
@@ -342,7 +342,9 @@ fn read_property_bag_descs(
     for _ in 0..count {
         let value_type_object = r.read_i32()?;
         let id = r.read_guid()?;
-        let name = ctx.names.resolve_raw(r.read_raw_name()?);
+        let name = ctx
+            .names
+            .read_checked(r, value_end, "property bag descriptor name")?;
         let value_type = r.read_u8()?;
 
         let mut container_types = Vec::new();
@@ -371,7 +373,8 @@ fn read_property_bag_descs(
                 "property bag meta",
             )?;
             for _ in 0..meta_count {
-                let _key = r.read_raw_name()?;
+                ctx.names
+                    .read_checked_raw(r, value_end, "property bag metadata key")?;
                 let _value = r.read_fstring()?;
             }
             // From `MetaClass` on, the per-desc metadata gains a trailing MetaClass

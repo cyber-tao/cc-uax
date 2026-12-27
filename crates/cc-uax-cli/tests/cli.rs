@@ -93,6 +93,12 @@ fn exit_codes_separate_run_failure_from_evidence_gaps() {
 
     // 0: an out-of-scope package is unsupported evidence, not a failure.
     std::fs::write(content.join("Legacy.uasset"), too_old_ue4_package()).unwrap();
+    let mut below_floor = minimal_package();
+    below_floor[12..16].copy_from_slice(&213i32.to_le_bytes());
+    below_floor.truncate(24); // no later field may be read
+    let path = content.join("OldVersionPair.uasset");
+    std::fs::write(&path, below_floor).unwrap();
+    assert_eq!(code(&["asset", path.to_str().unwrap()]), 1);
     let output = bin()
         .args(["project", &project, "--no-cache"])
         .output()
@@ -100,7 +106,7 @@ fn exit_codes_separate_run_failure_from_evidence_gaps() {
     assert_eq!(output.status.code(), Some(0));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["status"], "partial");
-    assert_eq!(report["analysis"]["unsupported_assets"], 1);
+    assert_eq!(report["analysis"]["unsupported_assets"], 2);
     assert!(report.get("failures").is_none(), "{report}");
 
     // 2: a mapped package that is not readable at all is a hard scan failure, and
@@ -853,6 +859,8 @@ fn build_minimal_package(soft_object_path_count: i32) -> Vec<u8> {
     }
     push_i64(&mut bytes, 0);
     push_i32(&mut bytes, 0);
+    let header_end = bytes.len() as i32;
+    bytes[44..48].copy_from_slice(&header_end.to_le_bytes());
     bytes
 }
 

@@ -57,6 +57,8 @@ pub fn minimal_package() -> Vec<u8> {
     }
     push_i64(&mut data, 0);
     push_i32(&mut data, 0);
+    let header_end = data.len() as i32;
+    put_i32(&mut data, 44, header_end);
     data
 }
 
@@ -83,6 +85,7 @@ pub fn ue4_package_with_soft_refs(targets: &[&str]) -> Vec<u8> {
     push_i32(&mut d, 522); // file_version_ue4
     push_i32(&mut d, 0); // licensee
     push_i32(&mut d, 0); // custom version count
+    let header_size_pos = d.len();
     push_i32(&mut d, 0); // total_header_size
     push_fstring(&mut d, "TestPkg"); // package_name
     push_u32(&mut d, 0x8000_0000); // package_flags = FilterEditorOnly
@@ -140,6 +143,8 @@ pub fn ue4_package_with_soft_refs(targets: &[&str]) -> Vec<u8> {
         push_i32(&mut d, index as i32); // name index
         push_i32(&mut d, 0); // name number
     }
+    let header_end = d.len() as i32;
+    put_i32(&mut d, header_size_pos, header_end);
     d
 }
 

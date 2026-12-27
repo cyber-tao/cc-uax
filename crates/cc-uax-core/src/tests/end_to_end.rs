@@ -145,6 +145,109 @@ fn a_tagged_export_round_trips_through_every_version_gate() {
 }
 
 #[test]
+fn invalid_tag_and_value_names_never_become_complete_properties() {
+    for version in [ue5::DATA_RESOURCES, ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME] {
+        for field in ["tag", "type", "value"] {
+            for (bad_index, bad_number) in [(999, 0), (0, -1)] {
+                let mut builder = PackageBuilder::new(version, (5, 3));
+                let actor = builder.script_class("/Script/Engine", "Actor");
+                let name = builder.name("Test") as i32;
+                let ty = builder.name("NameProperty") as i32;
+                let none = builder.name("None") as i32;
+                let mut payload = Vec::new();
+                let append = |bytes: &mut Vec<u8>, label: &str, index: i32| {
+                    if field == label {
+                        push_i32(bytes, bad_index);
+                        push_i32(bytes, bad_number);
+                    } else {
+                        push_raw_name(bytes, index);
+                    }
+                };
+                let modern = version >= ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME;
+                if modern {
+                    payload.push(0);
+                }
+                append(&mut payload, "tag", name);
+                append(&mut payload, "type", ty);
+                if modern {
+                    push_i32(&mut payload, 0);
+                    push_i32(&mut payload, 8);
+                    payload.push(0);
+                } else {
+                    push_i32(&mut payload, 8);
+                    push_i32(&mut payload, 0);
+                    push_legacy_tag_tail(&mut payload, version);
+                }
+                append(&mut payload, "value", name);
+                push_raw_name(&mut payload, none);
+                let end = payload.len() as u64;
+                push_i32(&mut payload, 0);
+                let object_name = builder.name("Actor_0");
+                builder.exports.push(ExportSpec {
+                    class_index: actor,
+                    outer_index: 0,
+                    object_name,
+                    payload,
+                    script_range: Some((0, end)),
+                });
+                let bytes = builder.build();
+                let view = PackageView::parse(&bytes).unwrap();
+                for report in [view.analyze(AssetView::Full), view.analyze_for_index()] {
+                    assert_eq!(report.status, AnalysisStatus::Partial, "{version} {field}");
+                    assert!(!report.diagnostics.is_empty());
+                    assert_eq!(report.coverage.unclassified_bytes, 0);
+                    assert!(
+                        report.exports[0]
+                            .properties
+                            .iter()
+                            .all(|p| p.value.as_opaque().is_some())
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tag_only_properties_reject_nonempty_values_and_keep_the_next_tag_aligned() {
+    for (ty, flag) in [("BoolProperty", 0x10), ("IntProperty", 0x20)] {
+        let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 9));
+        let actor = builder.script_class("/Script/Engine", "Actor");
+        let object_name = builder.name("Actor_0");
+        let mut payload = vec![0];
+        push_raw_name(&mut payload, builder.name("Broken") as i32);
+        push_raw_name(&mut payload, builder.name(ty) as i32);
+        push_i32(&mut payload, 0);
+        push_i32(&mut payload, 4);
+        payload.push(flag);
+        push_i32(&mut payload, 123);
+        let (next, _) = int_property_payload(&mut builder, 42);
+        payload.extend_from_slice(&next[1..]);
+        let end = payload.len() as u64 - 4;
+        builder.exports.push(ExportSpec {
+            class_index: actor,
+            outer_index: 0,
+            object_name,
+            payload,
+            script_range: Some((0, end)),
+        });
+        let bytes = builder.build();
+        let report = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+        assert_eq!(report.status, AnalysisStatus::Partial);
+        let props = &report.exports[0].properties;
+        assert_eq!(props[0].value.as_opaque().unwrap().byte_range.size, 4);
+        assert_eq!(props[1].value, 42);
+        assert_eq!(report.coverage.unclassified_bytes, 0);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "property_value_fallback")
+        );
+    }
+}
+
+#[test]
 fn declared_property_ranges_require_a_terminator_at_the_exact_end() {
     for (mut payload, expected_diagnostic) in [
         (vec![0; 9], None), // control byte and a complete None

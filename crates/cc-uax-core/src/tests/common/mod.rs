@@ -94,6 +94,8 @@ impl SummarySpec {
 #[derive(Default, Clone, Copy)]
 pub struct SummaryOffsets {
     pub total_header_size: usize,
+    pub asset_registry_offset: usize,
+    pub metadata_offset: usize,
     pub name_count: usize,
     pub name_offset: usize,
     pub export_count: usize,
@@ -187,6 +189,7 @@ pub fn write_summary(spec: &SummarySpec) -> (Vec<u8>, SummaryOffsets) {
         }
     }
     if ue5v >= ue5::METADATA_SERIALIZATION_OFFSET {
+        at.metadata_offset = d.len();
         push_i32(&mut d, 0); // metadata_offset
     }
     push_i32(&mut d, 0); // depends_offset
@@ -231,6 +234,7 @@ pub fn write_summary(spec: &SummarySpec) -> (Vec<u8>, SummaryOffsets) {
     if legacy > -7 {
         push_i32(&mut d, 0); // num_texture_allocations
     }
+    at.asset_registry_offset = d.len();
     push_i32(&mut d, 0); // asset_registry_data_offset
     push_i64(&mut d, 0); // bulk_data_start_offset
     if ue4v >= ue4::VER_UE4_WORLD_LEVEL_INFO {
@@ -254,6 +258,8 @@ pub fn write_summary(spec: &SummarySpec) -> (Vec<u8>, SummaryOffsets) {
     if ue5v >= ue5::DATA_RESOURCES {
         push_i32(&mut d, 0); // data_resource_offset
     }
+    let end = d.len() as i32;
+    put_i32(&mut d, at.total_header_size, end);
     (d, at)
 }
 
@@ -355,8 +361,8 @@ pub struct ExportSpec {
 /// The summary comes from [`write_summary`] and the table rows are written under
 /// the same gates `NameMap::parse`, `ObjectImport::parse_table` and
 /// `ObjectExport::parse_table` read them under. `FilterEditorOnly` is set by
-/// default and the engine version is `major.minor`. `TotalHeaderSize` stays zero
-/// unless [`PackageBuilder::build_declaring_header_size`] is used.
+/// default and the engine version is `major.minor`. `TotalHeaderSize` ends
+/// exactly where the first export payload starts.
 pub struct PackageBuilder {
     pub legacy_file_version: i32,
     pub file_version_ue4: i32,
@@ -443,21 +449,15 @@ impl PackageBuilder {
     }
 
     pub fn build(&self) -> Vec<u8> {
-        self.assemble(false, false)
-    }
-
-    /// Like [`PackageBuilder::build`], with `TotalHeaderSize` set to where the
-    /// export data starts, as UE writes it.
-    pub fn build_declaring_header_size(&self) -> Vec<u8> {
-        self.assemble(true, false)
+        self.assemble(false)
     }
 
     pub fn build_with_offset_table(&self) -> Vec<u8> {
         assert_eq!(self.legacy_file_version, -9);
-        self.assemble(true, true)
+        self.assemble(true)
     }
 
-    fn assemble(&self, declare_header_size: bool, with_offset_table: bool) -> Vec<u8> {
+    fn assemble(&self, with_offset_table: bool) -> Vec<u8> {
         use crate::version::{ue4, ue5};
         let ue4v = self.file_version_ue4;
         let ue5v = self.file_version_ue5;
@@ -617,9 +617,7 @@ impl PackageBuilder {
                 "this version serializes no soft package reference table"
             );
         }
-        if declare_header_size {
-            put_i32(&mut d, at.total_header_size, payload_base as i32);
-        }
+        put_i32(&mut d, at.total_header_size, payload_base as i32);
         d
     }
 }

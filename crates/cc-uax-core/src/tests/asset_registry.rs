@@ -22,6 +22,7 @@ fn registry_package(dependency_data: &[u8]) -> (Vec<u8>, PackageFileSummary) {
         PackageFileSummary::parse(&mut Reader::new(&build_minimal_package())).unwrap();
     summary.asset_registry_data_offset = REGISTRY_OFFSET as i32;
     summary.total_header_size = HEADER_SIZE as i32;
+    summary.name_count = 1;
     summary.file_version_ue4 = 522;
     summary.file_version_ue5 = 1012;
     summary.package_flags = 0;
@@ -108,6 +109,67 @@ fn flags_that_run_past_the_header_are_an_error() {
     summary.total_header_size = (DEPENDENCY_OFFSET + 8) as i32;
 
     assert!(read_dependency_flags(&bytes, &summary, 40, 0).is_err());
+}
+
+#[test]
+fn invalid_dependency_offsets_and_build_names_are_diagnostics_not_missing_flags() {
+    use crate::version::ue5;
+    let (bytes, summary) = registry_package(&flags_data(&[], &[]));
+    for offset in [-2i64, 0, REGISTRY_OFFSET as i64] {
+        let mut broken = bytes.clone();
+        broken[REGISTRY_OFFSET..REGISTRY_OFFSET + 8].copy_from_slice(&offset.to_le_bytes());
+        assert!(
+            read_dependency_flags(&broken, &summary, 0, 0).is_err(),
+            "{offset}"
+        );
+    }
+    for (index, number) in [(0, -1), (-1, 0), (1, 0)] {
+        let mut data = flags_data(&[], &[]);
+        for word in [1, index, number, 3] {
+            push_i32(&mut data, word);
+        }
+        let (bytes, mut summary) = registry_package(&data);
+        summary.file_version_ue5 = ue5::ASSETREGISTRY_PACKAGEBUILDDEPENDENCIES - 1;
+        assert!(read_dependency_flags(&bytes, &summary, 0, 0).is_ok());
+        summary.file_version_ue5 += 1;
+        let err = read_dependency_flags(&bytes, &summary, 0, 0).unwrap_err();
+        assert!(err.to_string().contains("invalid FName"), "{err}");
+    }
+}
+
+#[test]
+fn bad_build_dependency_name_downgrades_package_tables_in_the_final_report() {
+    use crate::{AnalysisStatus, AssetView, CapabilityKind, PackageView};
+    let mut spec = SummarySpec::ue5(crate::version::ue5::AUTOMATIC_VERSION, (5, 9), -9);
+    spec.package_flags = 0;
+    let (mut bytes, at) = write_summary(&spec);
+    let registry = bytes.len() as i32;
+    put_i32(&mut bytes, at.asset_registry_offset, registry);
+    push_i64(&mut bytes, i64::from(registry) + 12);
+    push_i32(&mut bytes, 0); // asset registry entries
+    bytes.extend(flags_data(&[], &[]));
+    push_i32(&mut bytes, 1);
+    push_raw_name(&mut bytes, 0); // name table is empty
+    push_i32(&mut bytes, 3);
+    let end = bytes.len() as i32;
+    put_i32(&mut bytes, at.total_header_size, end);
+    let view = PackageView::parse(&bytes).unwrap();
+    for report in [
+        view.analyze(AssetView::References),
+        view.analyze_for_index(),
+    ] {
+        assert_eq!(report.status, AnalysisStatus::Partial);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "asset_registry_dependency_data_invalid"
+                    && d.message.contains("invalid FName"))
+        );
+        assert!(report.capabilities.iter().any(
+            |c| c.kind == CapabilityKind::PackageTables && c.status == AnalysisStatus::Partial
+        ));
+    }
 }
 
 #[test]

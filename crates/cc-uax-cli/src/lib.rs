@@ -17,6 +17,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+/// Bumped to 21 for bounded package headers and corrected version and evidence classification.
 /// Bumped to 20 for external-package dependency ownership and corrected focused values.
 /// Bumped to 19 for corrected reachability, default-field and coverage semantics.
 /// Bumped to 18 for bounded default queries with Focus failures, independent cook
@@ -56,7 +57,7 @@ use std::process::ExitCode;
 /// capability histograms are not comparable with earlier reports.
 ///
 /// Public so tests assert against the constant rather than a copied literal.
-pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 20;
+pub const PROJECT_REPORT_SCHEMA_VERSION: u32 = 21;
 
 pub fn run(cli: Cli) -> ExitCode {
     let result = match &cli.command {

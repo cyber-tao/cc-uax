@@ -66,7 +66,7 @@ pub(super) fn read_inner_array_struct_name(
 ) -> Result<String> {
     let name = ctx
         .names
-        .resolve_raw(r.read_raw_name_within(end_limit, "inner array tag name")?);
+        .read_checked(r, end_limit, "inner array tag name")?;
     if name == "None" || name.is_empty() {
         bail!("inner array property tag is a None terminator");
     }
@@ -245,7 +245,7 @@ impl TypeName {
         let mut remaining: i64 = 1;
         let mut guard = 0usize;
         while remaining > 0 {
-            let name = names.resolve_raw(r.read_raw_name_within(end_limit, "type name node")?);
+            let name = names.read_checked(r, end_limit, "type name node")?;
             let inner = r.read_i32_within(end_limit, "type name parameter count")?;
             if !(0..=4096).contains(&inner) {
                 bail!("type name inner parameter count out of range: {inner}");
@@ -309,6 +309,14 @@ struct PropertyTag {
 
 impl PropertyTag {
     fn decode_payload(&self, r: &mut Reader, ctx: &ParseCtx, end: u64) -> Result<Value> {
+        // Binary bools store their value in the tag. A skipped property
+        // writes no value at all (FPropertyTag::SerializeTaggedProperty).
+        if (self.is_skipped || self.type_name.name == "BoolProperty") && self.size != 0 {
+            bail!(
+                "tag-only property declares {} payload bytes, expected zero",
+                self.size
+            );
+        }
         if self.is_skipped {
             return Ok(json!({ "@skipped": true }));
         }
@@ -709,8 +717,7 @@ fn read_property_tag(
     end_limit: u64,
     owner: BlockOwner<'_>,
 ) -> Result<Option<PropertyTag>> {
-    let name_raw = r.read_raw_name_within(end_limit, "tag name")?;
-    let name = ctx.names.resolve_raw(name_raw);
+    let name = ctx.names.read_checked(r, end_limit, "tag name")?;
     if name == "None" || name.is_empty() {
         return Ok(None);
     }
@@ -765,9 +772,7 @@ fn read_legacy_property_tag(
     name: String,
     owner: BlockOwner<'_>,
 ) -> Result<PropertyTag> {
-    let property_type = ctx
-        .names
-        .resolve_raw(r.read_raw_name_within(end_limit, "tag type")?);
+    let property_type = ctx.names.read_checked(r, end_limit, "tag type")?;
     let size = r.read_i32_within(end_limit, "tag size")?;
     let array_index = r.read_i32_within(end_limit, "tag array index")?;
     let (mut type_name, bool_val) = read_legacy_type_name(r, ctx, end_limit, &property_type)?;
@@ -1179,11 +1184,7 @@ fn read_legacy_type_name(
     end_limit: u64,
     property_type: &str,
 ) -> Result<(TypeName, bool)> {
-    let name = |r: &mut Reader, field: &str| -> Result<String> {
-        Ok(ctx
-            .names
-            .resolve_raw(r.read_raw_name_within(end_limit, field)?))
-    };
+    let name = |r: &mut Reader, field: &str| ctx.names.read_checked(r, end_limit, field);
     let ty = match property_type {
         "StructProperty" => {
             let struct_name = name(r, "tag struct name")?;

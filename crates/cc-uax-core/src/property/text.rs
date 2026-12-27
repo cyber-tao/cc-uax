@@ -195,9 +195,7 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
         }
         11 => {
             // StringTableEntry: TableId (FName) + Key (FString).
-            let table_id = ctx
-                .names
-                .resolve_raw(r.read_raw_name_within(end, "FText string table id")?);
+            let table_id = ctx.names.read_checked(r, end, "FText string table id")?;
             let key = r.read_fstring_within(end, "FText string table key")?;
             Ok(json!({
                 "history": "StringTableEntry", "table_id": table_id, "key": key, "flags": flags
@@ -205,9 +203,7 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
         }
         12 => {
             // TextGenerator: GeneratorTypeID (FName), then a TArray<uint8> blob when named.
-            let type_id = ctx
-                .names
-                .resolve_raw(r.read_raw_name_within(end, "FText generator type id")?);
+            let type_id = ctx.names.read_checked(r, end, "FText generator type id")?;
             let mut o = Map::new();
             o.insert("history", json!("TextGenerator"));
             o.insert("generator_type_id", json!(type_id.clone()));
