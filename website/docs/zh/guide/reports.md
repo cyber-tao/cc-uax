@@ -84,6 +84,14 @@ description: 如何阅读 cc-uax 的资产报告和项目报告，不要把缺�
 - RigVM 的 link 同时保存源/目标 pin 路径。不要把编辑器镜像图再算一遍。
 - StateTree 和 PCG 节点带有提炼字段和稳定 `index`。完整带标签属性在对应 `exports[]` 项上。
 
+### 包归属与保存值
+
+导入对象的 Outer 路径可以指向关卡，而对象实际保存在外部包中。依赖边和 `editor_only` 优先采用导入链上第一个显式 `PackageName`，缺失时再使用最外层的包导入行。UE5.8 起，过滤编辑器数据的包可能用 `ObjectName` 占位，这个值不代表包名。StateTree 的 `editor_data_index` 为负数时指向导入对象，不能据此计入本包状态。
+
+UE5.3 会为已设值的 Optional 保存内层属性标签，UE5.4 起直接保存值。可覆盖的 Map 可以保存整表替换值。若差量依赖缺失的默认值，报告会保留未解码证据，不能据此推断 Map 为空。
+
+UE5.2 和 UE5.3 都写入文件版本 1009。解析器依据保存版本判断 `Gender` 格式参数是否携带实际值。旧包只保存类型时，报告显示 `{"type":"Gender","value_serialized":false}`。无法确定布局时，报告会保留未解码证据。文本生成器的非空自定义载荷也会标为未解码，包括引脚中的文本。
+
 ## 派生的 Blueprint 证据
 
 - **语义记录指向导出项。** 对于 `blueprint_semantics`，先查找满足 `exports[].index == evidence.export_index` 的项，再沿 `evidence.property_path` 读取其 `properties`。编号从 1 开始，不要直接用作数组下标。若条目或属性被省略，请补查后再引用。

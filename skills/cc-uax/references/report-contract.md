@@ -137,8 +137,11 @@ Read the exit code before opening a report. `-o FILE` / `--output FILE` creates 
 
 Inherent partial or unsupported evidence — known-opaque compiled RigVM, Blueprint or Niagara bytecode, a legacy set/map tag without an inner struct name — keeps a truthful non-complete `status` and exits zero. A package whose file version lies outside the supported range is different: it is out of scope, so `asset` exits 1 with an error document while `project` indexes it as `unsupported`. `--allow-partial` downgrades a hard scan failure to a zero exit; it does not erase `status`, coverage gaps, or `failures`. A panic inside a decoder is contained to its package: `project` records it as a `parse`-stage failure (`decoder panicked: ...`) for that package, and `asset` reports it as the exit-1 error document.
 
+## Property and metadata validation
 
 Property tags and their values require valid name indices and nonnegative suffix numbers. A skipped tag and a binary BoolProperty carry no separate value bytes. Unexpected payloads are retained as opaque evidence with diagnostics.
+
+Both package metadata and legacy `MetaData` exports check each `FName` key and the complete `FString` within the enclosing header or export window. A count that cannot fit even one name and string length per entry invalidates the map before its first key is read.
 
 ## Text values
 
@@ -148,7 +151,7 @@ A named `TextGenerator` with nonempty serialized contents retains `generator_typ
 
 ## Container values
 
-A set optional in a versioned UE5.3 package has an inner tagged value. From `PROPERTY_TAG_COMPLETE_TYPE_NAME` (UE5.4), the value follows the presence flag directly. A map marked for experimental overridable serialization may store a full replacement, including an empty replacement. A delta that requires unavailable defaults is opaque and must not be interpreted as an empty map.
+When a versioned UE5.3 package stores an optional with a value, an inner property tag precedes that value. From `PROPERTY_TAG_COMPLETE_TYPE_NAME` (UE5.4), the value follows the presence flag directly. A map marked for experimental overridable serialization may store a full replacement, including an empty replacement. A delta that requires unavailable defaults is opaque and must not be interpreted as an empty map.
 
 ## Saved Blueprint semantics and compiled details
 

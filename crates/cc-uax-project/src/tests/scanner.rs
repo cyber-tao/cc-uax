@@ -874,27 +874,42 @@ fn cache_identity_change_discards_stored_analysis() {
     let warm = scanner.scan(options()).unwrap();
     assert_eq!(warm.stats.cache_hits, 1);
 
-    // Simulate the same binary version with a different analysis meaning.
-    let connection = rusqlite::Connection::open(&cache_file).unwrap();
-    connection
-        .execute(
-            "INSERT OR REPLACE INTO cache_meta (key, value) VALUES ('tool_version', ?1)",
-            ["1.4.0/asset-0/project-0"],
-        )
-        .unwrap();
-    drop(connection);
+    // Keep the crate version and file stamp fixed. Each schema alone must
+    // invalidate old evidence and the freshly decoded scan must be reusable.
+    let asset = cc_uax_core::ASSET_ANALYSIS_SCHEMA_VERSION;
+    let index = crate::PROJECT_INDEX_SCHEMA_VERSION;
+    for (old_asset, old_index) in [(asset - 1, index), (asset, index - 1)] {
+        let old = format!(
+            "{}/asset-{old_asset}/project-{old_index}",
+            env!("CARGO_PKG_VERSION")
+        );
+        let connection = rusqlite::Connection::open(&cache_file).unwrap();
+        assert_eq!(
+            connection
+                .execute(
+                    "UPDATE cache_meta SET value = ?1 WHERE key = 'tool_version'",
+                    [old],
+                )
+                .unwrap(),
+            1
+        );
+        drop(connection);
 
-    let reset = scanner.scan(options()).unwrap();
-    assert_eq!(reset.stats.cache_hits, 0);
-    assert_eq!(reset.stats.cache_misses, 1);
-    assert!(
-        reset
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("cache identity changed")),
-        "{:#?}",
-        reset.diagnostics
-    );
+        let reset = scanner.scan(options()).unwrap();
+        assert_eq!(reset.stats.cache_hits, 0);
+        assert_eq!(reset.stats.cache_misses, 1);
+        assert!(
+            reset
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("cache identity changed")),
+            "{:#?}",
+            reset.diagnostics
+        );
+        let replay = scanner.scan(options()).unwrap();
+        assert_eq!(replay.stats.cache_hits, 1);
+        assert_eq!(replay.analysis, reset.analysis);
+    }
 
     std::fs::remove_dir_all(root).unwrap();
 }

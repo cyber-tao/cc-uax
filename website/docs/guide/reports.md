@@ -84,6 +84,14 @@ Use package path plus adapter and graph/model identity as the namespace. Display
 - RigVM links store source and target pin paths. Do not double-count the editor mirror graph.
 - StateTree and PCG nodes carry distilled fields plus a stable `index`. Read full tagged properties from the matching `exports[]` entry.
 
+### Package ownership and saved values
+
+An imported object can belong to an external package while its saved outer path names a world. For dependency edges and `editor_only`, follow the first explicit `PackageName` on the import chain, then fall back to the package row. The filtered UE5.8+ placeholder equal to `ObjectName` carries no package identity. A negative StateTree `editor_data_index` identifies an import and cannot provide local states.
+
+When an optional has a value, UE5.3 writes an inner property tag before it. UE5.4 and later store the value directly. Overridable maps can save a complete replacement. A delta that needs unavailable defaults remains opaque, so it cannot establish an empty map.
+
+UE5.2 and UE5.3 both write file version 1009. The saving release determines whether a `Gender` format argument has a stored value. Earlier packages can record just its type, shown as `{"type":"Gender","value_serialized":false}`. If the layout is ambiguous, the report retains opaque evidence. A text generator's nonempty custom payload also stays opaque, including in pin text.
+
 ## Derived Blueprint evidence
 
 - **Semantic records point at exports.** For `blueprint_semantics`, find the entry where `exports[].index == evidence.export_index`, then follow `evidence.property_path` in its `properties`. Package indices start at 1. Never use them as zero-based array offsets. Retrieve elided exports or values before citing the setting.

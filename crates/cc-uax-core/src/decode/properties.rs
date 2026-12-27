@@ -3,11 +3,12 @@ use super::member::distill_member;
 use super::window::{ExportSerialWindow, preview_range};
 use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::model::{OpaqueByteRange, OpaqueReason, OpaqueValue};
+use crate::package::read_metadata_values;
 use crate::property::{
     BlockOwner, ParseCtx, PropertyParse, PropertyParseStatus, parse_object_properties_report,
 };
-use crate::reader::{RAW_NAME_BYTES, Reader};
-use crate::structured_value::{Map, Value, json};
+use crate::reader::{Reader, validate_dynamic_count};
+use crate::structured_value::{Value, json};
 use crate::version::FEditorObjectVersion;
 
 #[allow(clippy::too_many_arguments)]
@@ -193,7 +194,7 @@ fn parse_package_metadata_tail(
     ctx: &ParseCtx,
     end: u64,
 ) -> anyhow::Result<Value> {
-    // UDEPRECATED_MetaData::Serialize (UE5.3–5.8) runs `Super::Serialize` first,
+    // UDEPRECATED_MetaData::Serialize runs `Super::Serialize` first,
     // so the maps do not start at the property terminator: UObject::Serialize
     // appends PossiblySerializeObjectGuid after the tagged properties (Obj.cpp),
     // and only then does UMetaData write
@@ -204,27 +205,31 @@ fn parse_package_metadata_tail(
     skip_object_guid_field(reader, end)?;
 
     let object_count = reader.read_i32_within(end, "object metadata count")?;
-    validate_metadata_count(object_count, reader, end, "object metadata")?;
+    const MIN_OBJECT_ENTRY_BYTES: u64 = 4 + 4; // FPackageIndex + inner map count
+    validate_dynamic_count(
+        object_count,
+        end.saturating_sub(reader.pos()),
+        MIN_OBJECT_ENTRY_BYTES,
+        "object metadata",
+    )?;
 
     let mut object_metadata = Vec::with_capacity(object_count as usize);
     for _ in 0..object_count {
         let object = (ctx.resolve_object)(reader.read_i32_within(end, "metadata object")?);
-        let values = parse_metadata_name_string_map(reader, ctx, end)?;
+        let count = reader.read_i32_within(end, "metadata value count")?;
+        let values = read_metadata_values(reader, ctx.names, end, count)?;
         object_metadata.push(json!({ "object": object, "values": values }));
     }
 
     // The root map exists only from FEditorObjectVersion::RootMetaDataSupport on;
     // a package without that custom version writes nothing here.
-    let mut root_metadata = Map::new();
-    if ctx.serialization.editor_version >= FEditorObjectVersion::RootMetaDataSupport {
-        let root_count = reader.read_i32_within(end, "root metadata count")?;
-        validate_metadata_count(root_count, reader, end, "root metadata")?;
-        for _ in 0..root_count {
-            let key = ctx.names.read_checked(reader, end, "root metadata key")?;
-            let value = reader.read_fstring_within(end, "root metadata value")?;
-            root_metadata.insert(key, json!(value));
-        }
-    }
+    let root_count =
+        if ctx.serialization.editor_version >= FEditorObjectVersion::RootMetaDataSupport {
+            reader.read_i32_within(end, "root metadata count")?
+        } else {
+            0
+        };
+    let root_metadata = read_metadata_values(reader, ctx.names, end, root_count)?;
 
     Ok(json!({
         "object_metadata": object_metadata,
@@ -238,36 +243,6 @@ fn parse_package_metadata_tail(
 /// payload is opaque.
 fn skip_object_guid_field(reader: &mut Reader, end: u64) -> anyhow::Result<()> {
     super::read_object_guid_field(reader, end).map(|_| ())
-}
-
-fn parse_metadata_name_string_map(
-    reader: &mut Reader,
-    ctx: &ParseCtx,
-    end: u64,
-) -> anyhow::Result<Value> {
-    let count = reader.read_i32_within(end, "metadata value count")?;
-    validate_metadata_count(count, reader, end, "metadata value")?;
-    let mut map = Map::new();
-    for _ in 0..count {
-        let key = ctx.names.read_checked(reader, end, "metadata key")?;
-        let value = reader.read_fstring_within(end, "metadata value")?;
-        map.insert(key, json!(value));
-    }
-    Ok(Value::Object(map))
-}
-
-fn validate_metadata_count(
-    count: i32,
-    reader: &Reader,
-    end: u64,
-    label: &str,
-) -> anyhow::Result<()> {
-    crate::reader::validate_dynamic_count(
-        count,
-        end.saturating_sub(reader.pos()),
-        RAW_NAME_BYTES,
-        label,
-    )
 }
 
 #[cfg(test)]
@@ -401,6 +376,43 @@ mod metadata_tests {
 
     // An FString whose payload runs past the window must fail rather than read
     // into the following export's bytes.
+    #[test]
+    fn metadata_maps_require_a_name_and_length_before_reading_any_entry() {
+        let names = NameMap {
+            names: vec!["ToolTip".to_string()],
+        };
+        let ctx = metadata_ctx(&names, FEditorObjectVersion::RootMetaDataSupport);
+        for root in [false, true] {
+            let mut bytes = Vec::new();
+            push_i32(&mut bytes, 0); // no object GUID
+            push_i32(&mut bytes, i32::from(!root));
+            if !root {
+                push_i32(&mut bytes, 1); // object index
+            }
+            push_i32(&mut bytes, 1); // root or object metadata entry count
+            let entry_start = bytes.len() as u64;
+            push_name(&mut bytes, 0);
+            push_i32(&mut bytes, 0); // empty FString
+            let end = bytes.len() as u64;
+            let mut reader = Reader::new(&bytes);
+            let err = parse_package_metadata_tail(&mut reader, &ctx, end - 1).unwrap_err();
+            assert_eq!(reader.pos(), entry_start, "{err:#}");
+            assert!(err.to_string().contains("count out of range"));
+            if !root {
+                push_i32(&mut bytes, 0); // empty root map
+            }
+            let parsed =
+                parse_package_metadata_tail(&mut Reader::new(&bytes), &ctx, bytes.len() as u64)
+                    .unwrap();
+            let values = if root {
+                &parsed["root_metadata"]
+            } else {
+                &parsed["object_metadata"][0]["values"]
+            };
+            assert_eq!(values["ToolTip"].as_str(), Some(""));
+        }
+    }
+
     #[test]
     fn package_metadata_value_cannot_read_past_the_window() {
         let names = NameMap {

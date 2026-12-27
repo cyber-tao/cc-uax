@@ -409,15 +409,11 @@ fn read_package_metadata_table(r: &mut Reader, package: &Package, offset: i32) -
     let mut object_metadata = Vec::with_capacity(object_count as usize);
     for _ in 0..object_count {
         let object = read_linker_soft_object_path(r, package, end)?;
-        let values = read_name_string_map(r, &package.names, end)?;
+        let count = r.read_i32_within(end, "metadata value count")?;
+        let values = read_metadata_values(r, &package.names, end, count)?;
         object_metadata.push(json!({ "object": object, "values": values }));
     }
-    let mut root_metadata = crate::structured_value::Map::new();
-    for _ in 0..root_count {
-        let key = package.names.read_checked(r, end, "root metadata key")?;
-        let value = r.read_fstring_within(end, "root metadata value")?;
-        root_metadata.insert(key, json!(value));
-    }
+    let root_metadata = read_metadata_values(r, &package.names, end, root_count)?;
     Ok(json!({
         "object_metadata": object_metadata,
         "root_metadata": root_metadata,
@@ -448,8 +444,15 @@ fn read_linker_soft_object_path(r: &mut Reader, package: &Package, end: u64) -> 
     )
 }
 
-fn read_name_string_map(r: &mut Reader, names: &NameMap, end: u64) -> Result<Value> {
-    let count = r.read_i32_within(end, "metadata value count")?;
+/// The header table stores both outer counts up front, whereas UMetaData
+/// writes the root count after the objects. The FName/FString entries match.
+pub(crate) fn read_metadata_values(
+    r: &mut Reader,
+    names: &NameMap,
+    end: u64,
+    count: i32,
+) -> Result<Value> {
+    let end = end.min(r.limit());
     crate::reader::validate_dynamic_count(
         count,
         end.saturating_sub(r.pos()),
