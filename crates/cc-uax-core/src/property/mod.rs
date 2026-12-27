@@ -5,6 +5,7 @@ mod text;
 mod value;
 
 use crate::diagnostic::{Diagnostic, DiagnosticCode};
+use crate::model::OpaqueByteRange;
 use crate::name::NameMap;
 use crate::pin::PinSerCtx;
 use crate::reader::Reader;
@@ -381,6 +382,23 @@ pub(crate) fn ensure_within_value(r: &Reader, value_end: u64, label: &str) -> Re
         bail!("{label} overran declared value window");
     }
     Ok(())
+}
+
+/// Keep only the bounded preview, advancing over the entire validated range.
+fn opaque_byte_range(r: &mut Reader, start: u64, end: u64) -> Result<OpaqueByteRange> {
+    let size = end
+        .checked_sub(start)
+        .ok_or_else(|| anyhow::anyhow!("reversed opaque range"))?;
+    r.seek(start)?;
+    r.ensure_within(r.limit(), size, "opaque value")?;
+    let preview = r.read_bytes(size.min(PREVIEW_MAX as u64) as usize)?;
+    r.seek(end)?;
+    Ok(OpaqueByteRange {
+        start,
+        end,
+        size,
+        preview: to_hex(&preview),
+    })
 }
 
 pub(crate) fn to_hex(bytes: &[u8]) -> String {

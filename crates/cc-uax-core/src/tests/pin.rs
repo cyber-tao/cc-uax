@@ -692,7 +692,9 @@ fn ue50_to_ue53_k2_nodes_decode_bool_tags_none_guid_and_pins() {
         push_fstring(&mut data, "");
         push_fstring(&mut data, "");
         push_i32(&mut data, 0);
+        let text_start = data.len();
         push_empty_ftext(&mut data);
+        let text_end = data.len();
         push_i32(&mut data, 0);
         push_i32(&mut data, 0);
         push_i32(&mut data, 1);
@@ -711,6 +713,41 @@ fn ue50_to_ue53_k2_nodes_decode_bool_tags_none_guid_and_pins() {
         assert_eq!(analysis.graphs.len(), 1);
         assert_eq!(analysis.graphs[0].nodes[0].pins[0].name, "MyPin");
         assert_ne!(analysis.status, AnalysisStatus::Unsupported);
+
+        let mut generated = Vec::new();
+        push_u32(&mut generated, 0);
+        generated.push(12); // TextGenerator
+        push_raw_name(&mut generated, 0);
+        push_i32(&mut generated, 3);
+        generated.extend([1, 2, 3]);
+        data.splice(text_start..text_end, generated);
+        package.exports[0].serial_size = data.len() as i64;
+        for view in [AssetView::Logic, AssetView::Full] {
+            let report = analyze_package(&package, &data, view);
+            assert_eq!(report.status, AnalysisStatus::Partial);
+            assert_eq!(report.coverage.opaque_value_bytes, 3);
+            assert_eq!(report.coverage.unclassified_bytes, 0);
+            assert!(
+                report
+                    .capabilities
+                    .iter()
+                    .filter(|c| c.kind == crate::CapabilityKind::TaggedProperties)
+                    .all(|c| c.status == AnalysisStatus::Complete)
+            );
+            assert!(
+                report
+                    .known_opaque
+                    .iter()
+                    .any(|region| region.path.ends_with("/pins/0/default_text/payload"))
+            );
+            assert!(
+                report
+                    .capabilities
+                    .iter()
+                    .any(|c| c.kind == crate::CapabilityKind::EdGraphLogic
+                        && c.status == AnalysisStatus::Partial)
+            );
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 use super::typed::{
     array, boolean, collect_property_bag_gaps, float, nested_properties, nested_property, object,
-    object_ref_index, object_ref_indices, object_ref_path, property, resolved_object_refs, string,
+    object_ref_index, object_ref_indices, object_ref_path, property, resolved_object_refs,
+    saved_object_index, string,
 };
 use crate::diagnostic::{Diagnostic, DiagnosticCode};
 use crate::graph_models::{
@@ -69,8 +70,9 @@ pub(crate) fn build_state_tree_graphs(exports: &[AssetExport]) -> StateTreeAdapt
         .map(|graph| {
             // Keep the saved index even if it names the wrong class or tree.
             // Only a verified editor object can own the states counted below.
-            let editor_data_index = property(graph, "EditorData").and_then(object_ref_index);
+            let editor_data_index = property(graph, "EditorData").and_then(saved_object_index);
             let editor_data = editor_data_index
+                .filter(|index| *index > 0)
                 .and_then(|index| by_index.get(&index).copied())
                 .filter(|export| {
                     export.class == STATE_TREE_EDITOR_DATA_CLASS
@@ -410,8 +412,8 @@ mod tests {
 
     #[test]
     fn only_resolved_editor_data_owned_by_the_tree_contributes_states_and_coverage() {
-        for invalid in [2, 5, 99] {
-            // wrong class, another tree's editor, missing export
+        for invalid in [-1, 2, 5, 99] {
+            // Import, wrong class, another tree's editor, missing export.
             let exports = vec![
                 export(
                     1,

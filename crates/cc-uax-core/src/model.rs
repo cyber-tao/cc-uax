@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 21 for release-specific text arguments, opaque generator contents
+/// and saved StateTree import indices.
 /// Bumped to 20 for bounded header tables, FName validation and tag-only payload checks.
 /// Bumped to 19 for legacy optional tags, overridable map replacements and
 /// explicit external import ownership.
@@ -47,7 +49,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 20;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 21;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.

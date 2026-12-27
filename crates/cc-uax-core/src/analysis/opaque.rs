@@ -8,6 +8,7 @@ use crate::decode::rigvm::is_rigvm_link_class;
 use crate::decode::{
     DecodeReport, DecodedExport, is_niagara_compiled_class, is_script_bytecode_class,
 };
+use crate::graph_models::LogicGraph;
 use crate::model::{KnownOpaque, KnownOpaqueKind, OpaqueByteRange};
 use crate::property::{PropertyParseStatus, property_path_segment};
 use crate::structured_value::Value;
@@ -148,6 +149,51 @@ pub(super) fn collect_known_opaque(
         }
     }
     opaque
+}
+
+/// Pin FTexts are serialized outside the tagged property block on modern
+/// nodes. Deprecated pin objects can expose the same bytes in both places.
+pub(super) fn collect_pin_text_gaps(graphs: &[LogicGraph], opaque: &mut Vec<KnownOpaque>) -> usize {
+    let mut gaps = Vec::new();
+    for node in graphs.iter().flat_map(|graph| &graph.nodes) {
+        for (index, pin) in node.pins.iter().enumerate() {
+            for (field, text) in [
+                ("friendly_name", &pin.friendly_name),
+                ("default_text", &pin.default_text),
+            ] {
+                if let Some(text) = text
+                    && text.get("history").is_some()
+                {
+                    collect_opaque_value(
+                        text,
+                        &format!("/exports/{}/pins/{index}/{field}", node.index),
+                        Some("FText"),
+                        KnownOpaqueKind::PropertyValue,
+                        &mut gaps,
+                    );
+                }
+            }
+        }
+    }
+    if gaps.is_empty() {
+        return 0;
+    }
+    let count = gaps.len();
+    let mut seen: BTreeSet<_> = opaque
+        .iter()
+        .filter_map(|region| {
+            region
+                .byte_range
+                .as_ref()
+                .map(|range| (range.start, range.end))
+        })
+        .collect();
+    opaque.extend(gaps.into_iter().filter(|gap| {
+        gap.byte_range
+            .as_ref()
+            .is_some_and(|range| seen.insert((range.start, range.end)))
+    }));
+    count
 }
 
 pub(super) fn collect_opaque_value(

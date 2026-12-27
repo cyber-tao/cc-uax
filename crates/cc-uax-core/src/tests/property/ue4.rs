@@ -65,6 +65,25 @@ fn base_text(v: &mut Vec<u8>, source: &str) {
 }
 
 #[test]
+fn text_gender_type_only_exists_from_ue413() {
+    let mut data = Vec::new();
+    push_u32(&mut data, 0);
+    data.push(2); // OrderedFormat
+    base_text(&mut data, "{0}");
+    push_i32(&mut data, 1);
+    data.push(5);
+    for (release, supported) in [((4, 12), false), ((4, 13), true), ((4, 27), true)] {
+        let index = crate::version::RELEASES
+            .iter()
+            .position(|&r| r == release)
+            .unwrap();
+        let (result, pos) = parse_text_at(&data, ue4::LATEST_BY_RELEASE[index], editor(-1));
+        assert_eq!(result.is_ok(), supported, "{release:?}");
+        assert_eq!(pos, data.len() as u64);
+    }
+}
+
+#[test]
 fn text_below_the_history_version_is_source_namespace_key_then_flags() {
     let mut v = Vec::new();
     push_fstring(&mut v, "Src");

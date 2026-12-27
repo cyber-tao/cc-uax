@@ -18,6 +18,9 @@ mod write_target;
 /// change to what a cached `AssetAnalysisSummary` means must bump it or a warm
 /// scan will replay summaries built under the old meaning.
 ///
+/// 36: FText generator and pin gaps, format arguments and StateTree editor
+/// evidence change per-asset summaries and focused reports.
+///
 /// 35: stricter header, registry, property and FName checks change cached
 /// package classifications, diagnostics and references.
 ///
@@ -120,7 +123,7 @@ mod write_target;
 /// 5: cached summaries built before native-only payload classification, decoder
 /// span accounting, the import-data prefix decoder, the TextConst layout gate and
 /// the widened graph-node list carry different statuses and counters.
-pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 35;
+pub const PROJECT_INDEX_SCHEMA_VERSION: u32 = 36;
 
 pub use analysis_summary::{
     AnalysisDiagnosticSummary, AssetAnalysisSummary, CapabilitySummary, GraphSummary,

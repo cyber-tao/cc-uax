@@ -39,11 +39,17 @@ pub(super) fn float(value: &DecodedValue) -> Option<f64> {
 }
 
 pub(super) fn object_ref_index(value: &DecodedValue) -> Option<i32> {
+    saved_object_index(value).filter(|value| *value > 0)
+}
+
+/// Preserve import indices for evidence without allowing them to resolve
+/// against this package's export table. Zero is the null FPackageIndex.
+pub(super) fn saved_object_index(value: &DecodedValue) -> Option<i32> {
     object(value)
         .and_then(|value| value.get("index"))
         .and_then(integer)
         .and_then(|value| i32::try_from(value).ok())
-        .filter(|value| *value > 0)
+        .filter(|value| *value != 0)
 }
 
 pub(super) fn object_ref_path(value: &DecodedValue) -> Option<&str> {

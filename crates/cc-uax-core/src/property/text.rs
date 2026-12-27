@@ -1,8 +1,10 @@
-use super::{PREVIEW_MAX, ParseCtx, to_hex, validate_count};
+use super::{ParseCtx, opaque_byte_range, validate_count};
+use crate::model::{OpaqueReason, OpaqueValue};
 use crate::reader::Reader;
 use crate::structured_value::{Map, Value, json};
 use crate::version::{
-    FEditorObjectVersion, FFortniteMainBranchObjectVersion, FUE5ReleaseStreamObjectVersion, ue4,
+    FEditorObjectVersion, FFortniteMainBranchObjectVersion, FUE5ReleaseStreamObjectVersion,
+    ReleaseEra, ue4,
 };
 use anyhow::{Result, bail};
 
@@ -207,7 +209,7 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
             let mut o = Map::new();
             o.insert("history", json!("TextGenerator"));
             o.insert("generator_type_id", json!(type_id.clone()));
-            if type_id != "None" && !type_id.is_empty() {
+            if !type_id.eq_ignore_ascii_case("None") && !type_id.is_empty() {
                 let count = r.read_i32_within(end, "FText generator contents count")?;
                 validate_count(
                     count,
@@ -215,11 +217,24 @@ pub(crate) fn parse_text(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
                     1,
                     "FText generator contents",
                 )?;
-                let bytes = r.read_bytes(count as usize)?;
                 o.insert("contents_size", json!(count));
-                if !bytes.is_empty() {
-                    let n = bytes.len().min(PREVIEW_MAX);
-                    o.insert("contents", json!(to_hex(&bytes[..n])));
+                if count > 0 {
+                    // TextHistory.cpp resolves a registered generator and calls
+                    // its serializer. A byte preview cannot establish its value.
+                    let start = r.pos();
+                    let range = opaque_byte_range(r, start, start + count as u64)?;
+                    o.insert("contents", json!(range.preview.clone()));
+                    o.insert(
+                        "payload",
+                        Value::opaque(OpaqueValue {
+                            reason: OpaqueReason::RegistryDependentPayload,
+                            message: format!(
+                                "FText generator {type_id} requires its registered serializer"
+                            ),
+                            type_name: Some(type_id),
+                            byte_range: range,
+                        }),
+                    );
                 }
             }
             o.insert("flags", json!(flags));
@@ -234,11 +249,29 @@ fn parse_format_argument(r: &mut Reader, ctx: &ParseCtx, end: u64, depth: usize)
     Ok(match arg_type {
         // Int
         0 => json!(r.read_i64_within(end, "FText argument int")?),
-        // UInt / Gender (Gender is stored as a UInt)
-        1 | 5 => json!(r.read_u64_within(end, "FText argument uint")?),
+        1 => json!(r.read_u64_within(end, "FText argument uint")?),
         2 => json!(r.read_f32_within(end, "FText argument float")? as f64),
         3 => json!(r.read_f64_within(end, "FText argument double")?),
         4 => parse_text(r, ctx, end, depth + 1)?,
+        // FFormatArgumentValue differs from the one-byte FFormatArgumentData
+        // below. Before 5.3 the serializer wrote just the type, not its value.
+        // EFormatArgumentType did not define Gender before UE4.13.
+        5 if ctx.file_version_ue5 == 0
+            && crate::version::release_era(ctx.file_version_ue4, (4, 12), (4, 13))
+                == ReleaseEra::Before =>
+        {
+            bail!("FText Gender argument predates its introduction in UE4.13")
+        }
+        5 => match ctx
+            .serialization
+            .format_argument_gender_era(ctx.file_version_ue5)
+        {
+            ReleaseEra::Before => json!({ "type": "Gender", "value_serialized": false }),
+            ReleaseEra::After => json!(r.read_u64_within(end, "FText argument Gender")?),
+            ReleaseEra::Ambiguous => {
+                bail!("ambiguous FText Gender layout without a known saving release")
+            }
+        },
         other => bail!("unknown FText format argument type: {other}"),
     })
 }

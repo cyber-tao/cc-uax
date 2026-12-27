@@ -274,6 +274,7 @@ mod tests {
 
     fn latest_policy() -> SerializationPolicy {
         SerializationPolicy {
+            saving_engine: *crate::version::RELEASES.last().unwrap(),
             niagara_version: FNiagaraCustomVersion::LatestVersion,
             fortnite_main_version: FFortniteMainBranchObjectVersion::LatestVersion,
             instanced_struct_version: FInstancedStructCustomVersion::LatestVersion,

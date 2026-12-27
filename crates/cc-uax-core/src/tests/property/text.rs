@@ -429,6 +429,180 @@ fn format_argument_data_unknown_type_fails() {
 }
 
 #[test]
+fn gender_argument_layout_follows_the_saving_release_not_just_the_file_version() {
+    use crate::version::ue5;
+    use crate::{AnalysisStatus, AssetView, PackageView};
+    // Place a second argument after Gender so a wrong width cannot pass by
+    // consuming an adjacent int's tag and payload.
+    for (version, engine, has_value) in [
+        (ue5::LARGE_WORLD_COORDINATES, (5, 0), false),
+        (ue5::DATA_RESOURCES - 1, (5, 1), false),
+        (ue5::DATA_RESOURCES, (5, 2), false),
+        (ue5::DATA_RESOURCES, (5, 3), true),
+        (ue5::DATA_RESOURCES, (0, 0), true),
+        (ue5::DATA_RESOURCES, (0, 0), false),
+    ] {
+        for named in [false, true] {
+            let mut builder = PackageBuilder::new(version, engine);
+            let class_index = builder.script_class("/Script/Engine", "Actor");
+            let mut text = Vec::new();
+            push_u32(&mut text, 0);
+            text.push(if named { 1 } else { 2 });
+            push_base_ftext(&mut text, "{0} {1}");
+            push_i32(&mut text, 2);
+            if named {
+                push_fstring(&mut text, "Gender");
+            }
+            text.push(5);
+            if has_value {
+                push_u64(&mut text, 2);
+            }
+            if named {
+                push_fstring(&mut text, "Count");
+            }
+            text.push(0);
+            push_i64(&mut text, 42);
+            let mut payload = Vec::new();
+            push_legacy_tag_header(
+                &mut payload,
+                builder.name("Message") as i32,
+                builder.name("TextProperty") as i32,
+                text.len() as i32,
+            );
+            push_legacy_tag_tail(&mut payload, version);
+            payload.extend(text);
+            push_raw_name(&mut payload, builder.name("None") as i32);
+            push_i32(&mut payload, 0);
+            let object_name = builder.name("Actor_0");
+            builder.exports.push(ExportSpec {
+                class_index,
+                outer_index: 0,
+                object_name,
+                payload,
+                script_range: None,
+            });
+            let bytes = builder.build();
+            let report = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+            let value = &report.exports[0].properties[0].value;
+            if engine == (0, 0) {
+                assert_eq!(report.status, AnalysisStatus::Partial);
+                assert!(value.as_opaque().unwrap().message.contains("Gender"));
+                continue;
+            }
+            assert_eq!(
+                report.status,
+                AnalysisStatus::Complete,
+                "{engine:?}: {:?}",
+                report.diagnostics
+            );
+            let arg = |idx: usize| {
+                let item = &value["arguments"][idx];
+                if named { &item["value"] } else { item }
+            };
+            if has_value {
+                assert_eq!(arg(0).as_u64(), Some(2));
+            } else {
+                assert_eq!(arg(0)["type"].as_str(), Some("Gender"));
+                assert_eq!(arg(0)["value_serialized"].as_bool(), Some(false));
+            }
+            assert_eq!(arg(1).as_i64(), Some(42));
+        }
+    }
+}
+
+#[test]
+fn generator_empty_and_truncated_payloads_follow_the_declared_value_window() {
+    let mut data = Vec::new();
+    push_u32(&mut data, 0);
+    data.push(12);
+    push_raw_name(&mut data, 2); // None carries no size or contents
+    assert!(parse_text_property_value(&data).get("payload").is_none());
+    put_i32(&mut data, 5, 0); // named generator
+    push_i32(&mut data, 0);
+    let empty = parse_text_property_value(&data);
+    assert_eq!(empty["contents_size"].as_i64(), Some(0));
+    assert!(empty.get("payload").is_none());
+    for count in [-1, 1, i32::MAX] {
+        put_i32(&mut data, 13, count);
+        let value = parse_text_property_value(&data);
+        assert!(value.is_opaque());
+        assert_eq!(
+            value.as_opaque().unwrap().byte_range.size,
+            data.len() as u64
+        );
+    }
+}
+
+#[test]
+fn generator_contents_have_an_exact_opaque_range_and_downgrade_coverage() {
+    use crate::version::ue5;
+    use crate::{AnalysisStatus, AssetView, CapabilityKind, PackageView};
+    let mut builder = PackageBuilder::new(ue5::AUTOMATIC_VERSION, (5, 9));
+    let class_index = builder.script_class("/Script/Engine", "Actor");
+    let object_name = builder.name("Actor_0");
+    let mut text = Vec::new();
+    push_u32(&mut text, 0);
+    text.push(12);
+    push_raw_name(&mut text, builder.name("CustomGenerator") as i32);
+    push_i32(&mut text, 80);
+    text.extend([0xab; 80]);
+    let mut payload = vec![0];
+    push_raw_name(&mut payload, builder.name("Message") as i32);
+    push_raw_name(&mut payload, builder.name("TextProperty") as i32);
+    push_i32(&mut payload, 0);
+    push_i32(&mut payload, text.len() as i32);
+    payload.push(0);
+    payload.extend(text);
+    push_raw_name(&mut payload, builder.name("None") as i32);
+    let end = payload.len() as u64;
+    push_i32(&mut payload, 0);
+    builder.exports.push(ExportSpec {
+        class_index,
+        outer_index: 0,
+        object_name,
+        payload,
+        script_range: Some((0, end)),
+    });
+    let bytes = builder.build();
+    let view = PackageView::parse(&bytes).unwrap();
+    for report in [
+        view.analyze(AssetView::Full),
+        view.analyze(AssetView::Properties),
+        view.analyze_for_index(),
+    ] {
+        assert_eq!(report.status, AnalysisStatus::Partial);
+        assert_eq!(report.coverage.unclassified_bytes, 0);
+        assert_eq!(report.coverage.opaque_value_bytes, 80);
+        assert_eq!(report.known_opaque.len(), 1);
+        let region = &report.known_opaque[0];
+        assert_eq!(region.path, "/exports/1/properties/Message/payload");
+        assert_eq!(region.type_name.as_deref(), Some("CustomGenerator"));
+        assert_eq!(
+            region.reason,
+            OpaqueReason::RegistryDependentPayload.description()
+        );
+        let range = region.byte_range.as_ref().unwrap();
+        assert_eq!(range.start, bytes.len() as u64 - 12 - 80);
+        assert_eq!(range.end, range.start + 80);
+        assert_eq!(range.preview, "ab".repeat(crate::property::PREVIEW_MAX));
+        assert!(
+            report
+                .capabilities
+                .iter()
+                .any(|c| c.kind == CapabilityKind::TaggedProperties
+                    && c.status == AnalysisStatus::Partial)
+        );
+        if report.view != AssetView::Full {
+            continue;
+        }
+        let saved = &report.exports[0].properties[0].value;
+        assert_eq!(saved["contents_size"].as_i64(), Some(80));
+        assert_eq!(saved["contents"].as_str(), Some(range.preview.as_str()));
+        assert_eq!(saved["payload"].as_opaque().unwrap().byte_range, *range);
+    }
+}
+
+#[test]
 fn format_argument_value_gender_stays_u64() {
     // FFormatArgumentValue Gender is stored as UInt (u64). Do not confuse with
     // FFormatArgumentData Gender, which is uint8.
@@ -443,4 +617,6 @@ fn format_argument_value_gender_stays_u64() {
     assert!(ok);
     assert_eq!(pos, v.len() as u64);
     assert_eq!(value["arguments"][0].as_u64(), Some(2));
+    let (_, _, truncated) = parse_text_bytes(&v[..v.len() - 1], modern_policy(), true);
+    assert!(!truncated);
 }

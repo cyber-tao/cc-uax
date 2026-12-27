@@ -1,6 +1,6 @@
-use crate::model::{OpaqueByteRange, OpaqueReason, OpaqueValue};
+use crate::model::{OpaqueReason, OpaqueValue};
 use crate::property::{
-    PREVIEW_MAX, ParseCtx, PropertyParseStatus, entries_to_values, parse_properties_report, to_hex,
+    ParseCtx, PropertyParseStatus, entries_to_values, opaque_byte_range, parse_properties_report,
     validate_count,
 };
 use crate::reader::Reader;
@@ -251,20 +251,10 @@ pub(super) fn opaque_range(
     type_name: &str,
     message: String,
 ) -> Result<Value> {
-    let size = end.saturating_sub(start);
-    r.seek(start)?;
-    let preview_len = size.min(PREVIEW_MAX as u64) as usize;
-    let preview = r.read_bytes(preview_len)?;
-    r.seek(end)?;
     Ok(Value::opaque(OpaqueValue {
         reason,
         message,
         type_name: Some(type_name.to_owned()),
-        byte_range: OpaqueByteRange {
-            start,
-            end,
-            size,
-            preview: to_hex(&preview),
-        },
+        byte_range: opaque_byte_range(r, start, end)?,
     }))
 }

@@ -8,15 +8,15 @@ use crate::summary::PackageFileSummary;
 
 pub use generated::*;
 
-/// Which side of a release boundary a `FileVersionUE4` puts a package on, for a
+/// Which side of a release boundary the package versions establish, for a
 /// layout change that shipped in `first_after` and was absent from `last_before`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseEra {
-    /// At or below the last version `last_before` wrote: saved by it or earlier.
+    /// Serialized with the earlier layout.
     Before,
-    /// Above everything `first_after` wrote: saved after it.
+    /// Serialized with the later layout.
     After,
-    /// Between the two: a mainline build that may be on either side.
+    /// The file version alone cannot decide, e.g. two releases share it.
     Ambiguous,
 }
 
@@ -53,13 +53,14 @@ pub fn field_path_has_owner(fortnite_main_version: i32, release_object_version: 
         || release_object_version >= FReleaseObjectVersion::FFieldPathOwnerSerialization
 }
 
-/// Custom-version values that select native struct serialization layouts.
+/// Saving release and custom versions that select serialization layouts.
 ///
 /// Unreal returns `-1` when a package does not contain a requested custom
 /// version. Keeping that value is important: for all policies below, a missing
 /// GUID selects the legacy layout rather than the first versioned layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SerializationPolicy {
+    pub saving_engine: (u16, u16),
     pub niagara_version: i32,
     pub fortnite_main_version: i32,
     pub instanced_struct_version: i32,
@@ -76,6 +77,20 @@ pub struct SerializationPolicy {
 }
 
 impl SerializationPolicy {
+    /// Text.cpp only started writing Gender's uint64 in 5.3. Both 5.2 and
+    /// 5.3 wrote DATA_RESOURCES, so that file version needs SavedByEngineVersion.
+    pub fn format_argument_gender_era(&self, file_version_ue5: i32) -> ReleaseEra {
+        match file_version_ue5.cmp(&ue5::DATA_RESOURCES) {
+            std::cmp::Ordering::Less => ReleaseEra::Before,
+            std::cmp::Ordering::Greater => ReleaseEra::After,
+            std::cmp::Ordering::Equal => match self.saving_engine {
+                (5, 2) => ReleaseEra::Before,
+                (5, 3) => ReleaseEra::After,
+                _ => ReleaseEra::Ambiguous,
+            },
+        }
+    }
+
     pub fn field_path_has_owner(&self) -> bool {
         field_path_has_owner(self.fortnite_main_version, self.release_object_version)
     }
@@ -84,6 +99,7 @@ impl SerializationPolicy {
 impl Default for SerializationPolicy {
     fn default() -> Self {
         Self {
+            saving_engine: (0, 0),
             niagara_version: -1,
             fortnite_main_version: -1,
             instanced_struct_version: -1,
@@ -168,6 +184,7 @@ impl VersionContext {
 
     pub(crate) fn serialization_policy(&self) -> SerializationPolicy {
         SerializationPolicy {
+            saving_engine: (self.engine_major, self.engine_minor),
             niagara_version: self.niagara,
             fortnite_main_version: self.fortnite_main,
             instanced_struct_version: self.instanced_struct,

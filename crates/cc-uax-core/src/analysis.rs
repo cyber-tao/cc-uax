@@ -202,7 +202,10 @@ fn analyze_package_of_file(
         || overridable_serialization
         || opaque_property_values > 0
         || incomplete_property_values > 0;
-    let graph_partial_reason = graph_coverage.partial_reason(&graphs);
+    // Pin text is graph evidence. Attribute it after counting property gaps
+    // so a generator on a pin alone cannot downgrade tagged properties.
+    let pin_text_gaps = opaque::collect_pin_text_gaps(&graphs, &mut known_opaque);
+    let graph_partial_reason = graph_coverage.partial_reason(&graphs, pin_text_gaps);
 
     let mut capabilities = build_capabilities(
         &report,

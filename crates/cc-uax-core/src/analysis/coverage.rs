@@ -68,13 +68,21 @@ impl GraphCoverage {
     /// Why the EdGraph evidence is incomplete, naming every cause that fired, or
     /// `None` when it is whole.
     ///
-    /// Three different things make this capability partial and only one of them
-    /// is about nodes, so reporting the node ratio alone produced the reading
+    /// Reporting only the node ratio produced the reading
     /// "26/26 graph nodes decoded" on an asset that was partial because of its
     /// links. Status and explanation come from this one function so they cannot
     /// describe different situations.
-    pub(super) fn partial_reason(&self, graphs: &[LogicGraph]) -> Option<String> {
+    pub(super) fn partial_reason(
+        &self,
+        graphs: &[LogicGraph],
+        pin_text_gaps: usize,
+    ) -> Option<String> {
         let mut causes = Vec::new();
+        if pin_text_gaps > 0 {
+            causes.push(format!(
+                "{pin_text_gaps} pin text payload(s) require a registered serializer"
+            ));
+        }
         if self.nodes_decoded < self.nodes_total {
             causes.push(format!(
                 "{} of {} graph node(s) did not decode",

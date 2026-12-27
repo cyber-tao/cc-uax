@@ -7,7 +7,7 @@ description: cc-uax 的两个工作流——分析单个资产，或扫描整个
 
 `asset` 分析单个文件，`project` 扫描项目。两个命令都支持 `--compact`、`--max-output-bytes <BYTES>`、`-o` / `--output <FILE>` 和 `--overwrite`。可用 `cc-uax asset --help` 和 `cc-uax project --help` 查看完整参数。
 
-`cc-uax --version` 会输出包版本、二进制所构建自的 git 提交的 12 位十六进制修订号（没有 git 元数据的构建显示为 `unknown`；不带 dirty 标记），以及它所写出的资产、项目和索引 schema 版本。当前契约为 `asset schema 20, project schema 21, index schema 35`。保存报告时请一并保留实际的版本输出，以便把报告追溯到对应的二进制。
+`cc-uax --version` 会输出包版本、二进制所构建自的 git 提交的 12 位十六进制修订号（没有 git 元数据的构建显示为 `unknown`；不带 dirty 标记），以及它所写出的资产、项目和索引 schema 版本。当前契约为 `asset schema 21, project schema 22, index schema 36`。保存报告时请一并保留实际的版本输出，以便把报告追溯到对应的二进制。
 
 ## 安全写入报告
 
