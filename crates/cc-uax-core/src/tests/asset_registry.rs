@@ -214,6 +214,46 @@ fn a_package_is_editor_only_only_when_no_dependency_on_it_is_used_in_game() {
 }
 
 #[test]
+fn explicit_import_package_owns_its_descendants_even_without_a_package_row() {
+    let names = NameMap {
+        names: [
+            "None",
+            "Package",
+            "Actor",
+            "/Game/World",
+            "/Game/External",
+            "Actor1",
+            "Component",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    };
+    let mut external = package_import(5, -1);
+    external.package_name = Some(raw_name(4));
+    let mut imports = vec![package_import(3, 0), external, package_import(6, -2)];
+    imports[2].package_name = Some(raw_name(0)); // NAME_None falls back to the outer
+    let refs = asset_references(
+        &names,
+        &imports,
+        &[],
+        Some(&flags(&[false, false, true], &[])),
+    );
+    assert_eq!(refs.assets, ["/Game/External", "/Game/World"]);
+    assert_eq!(refs.editor_only, ["/Game/World"]);
+    imports.push(package_import(4, 0));
+    let refs = asset_references(
+        &names,
+        &imports,
+        &[],
+        Some(&flags(&[false, true, false, false], &[])),
+    );
+    assert_eq!(refs.editor_only, ["/Game/World"]);
+    let refs = asset_references(&names, &imports, &[], None);
+    assert_eq!(refs.assets, ["/Game/External", "/Game/World"]);
+    assert!(refs.editor_only.is_empty());
+}
+
+#[test]
 fn a_nested_import_counts_for_its_outermost_package() {
     // /Game/A, and Tex inside it.
     let imports = [package_import(3, 0), package_import(5, -1)];

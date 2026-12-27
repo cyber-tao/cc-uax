@@ -34,7 +34,7 @@ cc-uax-cli ──> cc-uax-project ──> cc-uax-core
 
 ## 从旧版 schema 迁移 API
 
-资产 schema 18 和项目 schema 19 表示当前报告语义。索引 schema 33 会使旧的分析摘要失效。SQLite 的 `user_version` 仍为 5。写入前会检查缓存归属，旧版未标记的缓存还需核验表结构与工具身份。
+资产 schema 19 和项目 schema 20 表示当前报告语义。索引 schema 34 会使旧的分析摘要失效。SQLite 的 `user_version` 仍为 5。写入前会检查缓存归属，旧版未标记的缓存还需核验表结构与工具身份。
 
 `ProjectIndex::resolve_class_default_fields(&[String])` 返回 `Result<BTreeMap<String, Vec<DefaultValueResolution>>, DefaultFieldError>`。调用方须传播或处理 `InvalidArrayDimension` 和 `BudgetExceeded`，不能把查询失败变成成功的空默认值。65,536 条查询预算覆盖传入的整个类列表。CLI 将这些错误记录为 `stage=focus`，保留报告，strict 模式退出 `2`，`--allow-partial` 退出 `0`。
 

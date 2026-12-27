@@ -7,6 +7,122 @@ use crate::property::{
     parse_properties, parse_properties_report, parse_struct_properties_report,
 };
 use crate::reader::Reader;
+use crate::version::ue5;
+
+#[test]
+fn property_level_map_overrides_distinguish_replacements_from_deltas() {
+    let names = NameMap {
+        names: ["Values", "MapProperty", "IntProperty", "None"]
+            .map(str::to_owned)
+            .to_vec(),
+    };
+    let parse = |experimental: bool, contents: &[i32]| {
+        let mut d = vec![0]; // no object-level override
+        push_raw_name(&mut d, 0);
+        push_raw_name(&mut d, 1);
+        push_i32(&mut d, 2);
+        for _ in 0..2 {
+            push_raw_name(&mut d, 2);
+            push_i32(&mut d, 0);
+        }
+        push_i32(&mut d, (contents.len() * 4) as i32);
+        d.extend_from_slice(&[0x04, 0x02, 0]); // extensions, OverridableInformation, None
+        push_i32(&mut d, i32::from(experimental));
+        for &word in contents {
+            push_i32(&mut d, word);
+        }
+        push_raw_name(&mut d, 3);
+        let ctx = legacy_struct_array_ctx(&names, ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME);
+        parse_object_properties_report(
+            &mut Reader::new(&d),
+            &ctx,
+            d.len() as u64,
+            "/properties",
+            BlockOwner::Unknown,
+        )
+    };
+    for parsed in [parse(true, &[1, 42, 0]), parse(false, &[0, 1, 42, 0])] {
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let pairs = parsed.entries[0].value.as_array().unwrap();
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0]["key"].as_i64(), Some(42));
+        assert_eq!(pairs[0]["value"].as_i64(), Some(0));
+    }
+    assert!(
+        parse(true, &[0]).entries[0]
+            .value
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    for contents in [&[-1, 0, 0, 0][..], &[1, 42], &[-2]] {
+        let parsed = parse(true, contents);
+        assert!(!parsed.diagnostics.is_empty());
+        assert_eq!(
+            parsed.entries[0].value.as_opaque().unwrap().byte_range.size,
+            contents.len() as u64 * 4
+        );
+    }
+}
+
+#[test]
+fn legacy_optional_reads_a_bounded_inner_property_tag() {
+    let names = NameMap {
+        names: [
+            "Opt",
+            "OptionalProperty",
+            "IntProperty",
+            "Inner",
+            "None",
+            "BoolProperty",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    };
+    for version in [
+        ue5::DATA_RESOURCES,
+        ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME - 1,
+    ] {
+        let ctx = legacy_struct_array_ctx(&names, version);
+        let parse = |inner: i32, payload: &[u8]| {
+            let mut d = Vec::new();
+            push_legacy_tag_header(&mut d, 0, 1, payload.len() as i32);
+            push_raw_name(&mut d, inner);
+            push_legacy_tag_tail(&mut d, version);
+            d.extend_from_slice(payload);
+            push_raw_name(&mut d, 4);
+            let parsed = parse_legacy_container(&d, &ctx);
+            assert_eq!(parsed.decoded_end, Some(d.len() as u64));
+            parsed
+        };
+        let mut value = Vec::new();
+        push_i32(&mut value, 1);
+        push_legacy_tag_header(&mut value, 3, 2, 4);
+        push_legacy_tag_tail_with_guid(&mut value, version);
+        push_i32(&mut value, 42);
+        let parsed = parse(2, &value);
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        assert_eq!(parsed.entries[0].value.as_i64(), Some(42));
+        assert!(parse(2, &[0; 4]).entries[0].value.is_null());
+        for cut in [4, 12, value.len() - 1] {
+            assert!(
+                parse(2, &value[..cut]).entries[0]
+                    .value
+                    .as_opaque()
+                    .is_some()
+            );
+        }
+        assert!(parse(5, &value).entries[0].value.as_opaque().is_some());
+        value.push(0);
+        assert!(parse(2, &value).entries[0].value.as_opaque().is_some());
+        let mut boolean = Vec::new();
+        push_i32(&mut boolean, 1);
+        push_legacy_tag_header(&mut boolean, 3, 5, 0);
+        boolean.push(1); // BoolVal, no separate value payload
+        push_legacy_tag_tail(&mut boolean, version);
+        assert_eq!(parse(5, &boolean).entries[0].value.as_bool(), Some(true));
+    }
+}
 
 #[test]
 fn optional_property_decodes_set_and_unset() {

@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::AddAssign;
 
+/// Bumped to 19 for legacy optional tags, overridable map replacements and
+/// explicit external import ownership.
 /// Bumped to 18 for exact tagged export ranges, validated soft names, logic-view
 /// redirectors, nested bag accounting, StateTree ownership and case-insensitive
 /// editor-only dependency classification.
@@ -44,7 +46,7 @@ use std::ops::AddAssign;
 /// `decoder_gap`; `coverage` gained `property_exports_native_only`; exports
 /// gained `source_files`; and nested decode failures started reaching
 /// `diagnostics` and the tagged-property capability.
-pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 18;
+pub const ASSET_ANALYSIS_SCHEMA_VERSION: u32 = 19;
 
 /// serde `skip_serializing_if` helper: drop `false` booleans from the rendered
 /// report so only set flags are emitted.
@@ -911,7 +913,7 @@ pub struct AssetReferences {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub soft: Vec<String>,
     /// The packages above that UE recorded as not used in game: none of the imports
-    /// that name them (by outermost package) and none of the soft package
+    /// that name them (explicit package first, then the outer chain) and none of the soft package
     /// references to them has its bit set in the `ImportUsedInGame` /
     /// `SoftPackageUsedInGame` bit arrays an editor save writes after the asset
     /// registry tags (`WritePackageData`, SavePackageUtilities.cpp; read back by

@@ -350,10 +350,13 @@ fn legacy_property_tags_decode_type_metadata() {
     push_i32(&mut d, 3);
     push_i32(&mut d, 4);
 
-    push_legacy_tag_header(&mut d, 16, 17, 8);
+    // Legacy FOptionalProperty stores presence + a 26-byte value tag + int32.
+    push_legacy_tag_header(&mut d, 16, 17, 34);
     push_raw_name(&mut d, 11); // InnerType
     push_legacy_tag_tail(&mut d, fv);
     push_i32(&mut d, 1); // optional is set
+    push_legacy_tag_header(&mut d, 16, 11, 4);
+    push_legacy_tag_tail(&mut d, fv);
     push_i32(&mut d, 77);
 
     push_legacy_tag_header(&mut d, 18, 11, 4);

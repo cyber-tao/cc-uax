@@ -33,8 +33,6 @@ pub use rejection::{PackageParseError, PackageRejection};
 pub(crate) use diagnostic::{ByteRangePreview, Diagnostic, Severity};
 #[cfg(test)]
 pub(crate) use package::Package;
-#[cfg(test)]
-pub(crate) use references::collect_package_references;
 
 #[cfg(test)]
 mod tests;

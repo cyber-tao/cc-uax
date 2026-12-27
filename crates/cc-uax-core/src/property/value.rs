@@ -3,7 +3,7 @@ use super::native::{
     parse_native_struct,
 };
 use super::native_structs::NATIVE_SERIALIZER_STRUCTS;
-use super::tag::read_inner_array_struct_name;
+use super::tag::{read_inner_array_struct_name, read_legacy_optional_value};
 use super::text::parse_text;
 use super::{
     PREVIEW_MAX, ParseCtx, PropertyEntry, PropertyParseStatus, TypeName, ensure_within_value,
@@ -15,6 +15,14 @@ use crate::reader::{RAW_NAME_BYTES, Reader};
 use crate::structured_value::{Value, json};
 use crate::version::{ue4, ue5};
 use anyhow::{Result, bail};
+
+/// FMapProperty uses its own extension independently of the object's
+/// overridable-serialization control byte.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MapLayout {
+    Standard,
+    Overridable,
+}
 
 pub(crate) fn parse_value(
     r: &mut Reader,
@@ -133,13 +141,15 @@ pub(crate) fn parse_value(
             // FOptionalProperty::SerializeItem encodes presence via the binary
             // structured-archive optional field (a 4-byte UBOOL), then the inner
             // value when set (UE5.7 serializes the value directly).
-            let inner = ty
-                .param(0)
-                .ok_or_else(|| anyhow::anyhow!("OptionalProperty missing inner type"))?;
-            if r.read_bool32_within(value_end, "OptionalProperty presence")? {
-                parse_value(r, inner, ctx, prefer_native, value_end)?
-            } else {
+            if !r.read_bool32_within(value_end, "OptionalProperty presence")? {
                 Value::Null
+            } else if ctx.file_version_ue5 < ue5::PROPERTY_TAG_COMPLETE_TYPE_NAME {
+                read_legacy_optional_value(r, ctx, ty.param(0), value_end)?
+            } else {
+                let inner = ty
+                    .param(0)
+                    .ok_or_else(|| anyhow::anyhow!("OptionalProperty missing inner type"))?;
+                parse_value(r, inner, ctx, prefer_native, value_end)?
             }
         }
         "StructProperty" => {
@@ -154,24 +164,34 @@ pub(crate) fn parse_value(
             )?
         }
         "ArrayProperty" | "SetProperty" | "MapProperty" => {
-            if has_legacy_bare_byte_slot(ctx, ty) {
-                return parse_legacy_byte_container(r, ty, ctx, prefer_native, value_end);
-            }
-            parse_container(r, ty, ctx, prefer_native, value_end)?
+            parse_container(r, ty, ctx, prefer_native, MapLayout::Standard, value_end)?
         }
         _ => bail!("unknown property type: {}", ty.name),
     };
     Ok(v)
 }
 
-/// The `TArray`/`TSet`/`TMap` arms of [`parse_value`]. Kept apart so the legacy
-/// byte-width probe can decode a container under an assumed layout without
-/// re-entering its own dispatch.
 fn parse_container(
     r: &mut Reader,
     ty: &TypeName,
     ctx: &ParseCtx,
     prefer_native: bool,
+    layout: MapLayout,
+    value_end: u64,
+) -> Result<Value> {
+    if has_legacy_bare_byte_slot(ctx, ty) {
+        return parse_legacy_byte_container(r, ty, ctx, prefer_native, layout, value_end);
+    }
+    parse_container_elements(r, ty, ctx, prefer_native, layout, value_end)
+}
+
+/// The legacy byte-width probe must not re-enter its own dispatch.
+fn parse_container_elements(
+    r: &mut Reader,
+    ty: &TypeName,
+    ctx: &ParseCtx,
+    prefer_native: bool,
+    layout: MapLayout,
     value_end: u64,
 ) -> Result<Value> {
     match ty.name.as_str() {
@@ -202,7 +222,7 @@ fn parse_container(
             let val_ty = ty
                 .param(1)
                 .ok_or_else(|| anyhow::anyhow!("MapProperty missing value type"))?;
-            parse_map(r, key_ty, val_ty, ctx, prefer_native, value_end)
+            parse_map(r, key_ty, val_ty, ctx, prefer_native, layout, value_end)
         }
         _ => bail!("{} is not a container property", ty.name),
     }
@@ -248,6 +268,7 @@ fn parse_legacy_byte_container(
     ty: &TypeName,
     ctx: &ParseCtx,
     prefer_native: bool,
+    map_layout: MapLayout,
     value_end: u64,
 ) -> Result<Value> {
     let start = r.pos();
@@ -282,7 +303,8 @@ fn parse_legacy_byte_container(
         }
         let _ = r.seek(start);
         ctx.nested_diagnostics.borrow_mut().truncate(mark);
-        let decoded = parse_container(r, &candidate, ctx, prefer_native, value_end);
+        let decoded =
+            parse_container_elements(r, &candidate, ctx, prefer_native, map_layout, value_end);
         let diagnostics = ctx.nested_diagnostics.borrow_mut().split_off(mark);
         if let Ok(value) = decoded
             && r.pos() == value_end
@@ -440,10 +462,18 @@ fn parse_map(
     val_ty: &TypeName,
     ctx: &ParseCtx,
     prefer_native: bool,
+    layout: MapLayout,
     value_end: u64,
 ) -> Result<Value> {
-    discard_removed_elements(r, key_ty, ctx, prefer_native, value_end, "Map removed key")?;
+    // FMapProperty::SerializeItem starts an override with Replaced, not Removed.
+    // INDEX_NONE introduces a delta against defaults we do not have here.
+    if layout == MapLayout::Standard {
+        discard_removed_elements(r, key_ty, ctx, prefer_native, value_end, "Map removed key")?;
+    }
     let count = r.read_i32_within(value_end, "map element count")?;
+    if layout == MapLayout::Overridable && count == -1 {
+        bail!("overridable map delta requires the source defaults");
+    }
     let remaining_in_value = value_end.saturating_sub(r.pos());
     validate_count(count, remaining_in_value, 2, "Map element")?;
     let mut arr = Vec::with_capacity(count as usize);
@@ -460,13 +490,17 @@ fn parse_map(
 /// Decodes the value of a whole property. Only here is a struct's window known
 /// to be exactly the tag's `Size`, which is what lets [`parse_struct`] re-read a
 /// failed native decode as a strict tagged block.
-pub(crate) fn parse_property_value(
+pub(super) fn parse_property_value(
     r: &mut Reader,
     ty: &TypeName,
     ctx: &ParseCtx,
     prefer_native: bool,
+    layout: MapLayout,
     value_end: u64,
 ) -> Result<Value> {
+    if ty.name == "MapProperty" {
+        return parse_container(r, ty, ctx, prefer_native, layout, value_end);
+    }
     if ty.name == "StructProperty" {
         let struct_name = ty.param(0).map(|p| p.name.as_str()).unwrap_or("");
         return parse_struct(

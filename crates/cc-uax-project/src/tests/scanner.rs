@@ -8,6 +8,31 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+#[test]
+fn external_imports_contribute_forward_and_reverse_edges_on_both_cache_paths() {
+    let root = temp_project("external_imports");
+    std::fs::write(
+        root.join("Content/Source.uasset"),
+        super::common::package_with_references(&[], Some("/Game/External")),
+    )
+    .unwrap();
+    std::fs::write(root.join("Content/External.uasset"), minimal_package()).unwrap();
+    let scanner = ProjectScanner::new(ProjectLayout::discover(&root).unwrap());
+    let options = ScanOptions {
+        mode: ScanMode::Strict,
+        cache: CachePathPolicy::CustomFile(root.join("cache/index.sqlite")),
+    };
+    for hits in [0, 2] {
+        let index = scanner.scan(options.clone()).unwrap();
+        assert!(index.failures.is_empty(), "{:?}", index.failures);
+        assert_eq!(index.stats.cache_hits, hits);
+        assert!(index.forward["/Game/Source"].contains("/Game/External"));
+        assert!(index.forward["/Game/Source"].contains("/Game/World"));
+        assert!(index.reverse["/Game/External"].contains("/Game/Source"));
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn scan_options(mode: ScanMode) -> ScanOptions {
     ScanOptions {
         mode,

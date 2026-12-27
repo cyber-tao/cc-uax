@@ -178,6 +178,10 @@ fn push_fstring(bytes: &mut Vec<u8>, value: &str) {
 /// target paths and the soft-package-reference table points at them, so a project
 /// scan sees real cross-package adjacency without any external assets.
 pub fn package_with_soft_refs(targets: &[&str]) -> Vec<u8> {
+    package_with_references(targets, None)
+}
+
+pub fn package_with_references(targets: &[&str], external: Option<&str>) -> Vec<u8> {
     let mut d = Vec::new();
     push_u32(&mut d, 0x9E2A_83C1); // tag
     push_i32(&mut d, -8); // legacy_file_version
@@ -201,7 +205,9 @@ pub fn package_with_soft_refs(targets: &[&str]) -> Vec<u8> {
     push_i32(&mut d, 0); // gatherable_text_data_offset
     push_i32(&mut d, 0); // export_count
     push_i32(&mut d, 0); // export_offset
+    let import_count_pos = d.len();
     push_i32(&mut d, 0); // import_count
+    let import_offset_pos = d.len();
     push_i32(&mut d, 0); // import_offset
     for _ in 0..4 {
         push_i32(&mut d, 0); // cell export/import counts+offsets (fv >= 1015)
@@ -218,7 +224,7 @@ pub fn package_with_soft_refs(targets: &[&str]) -> Vec<u8> {
     push_i32(&mut d, 0); // import_type_hierarchies_offset
     push_i32(&mut d, 0); // generation_count
     push_u16(&mut d, 5); // engine_version major/minor/patch
-    push_u16(&mut d, 7);
+    push_u16(&mut d, if external.is_some() { 8 } else { 7 });
     push_u16(&mut d, 0);
     push_u32(&mut d, 0); // changelist
     push_fstring(&mut d, ""); // branch
@@ -250,6 +256,43 @@ pub fn package_with_soft_refs(targets: &[&str]) -> Vec<u8> {
         push_u32(&mut d, 0); // name hash (skipped by the parser)
     }
 
+    if let Some(external) = external {
+        // UE5.8 filtered imports: a package with ObjectName as the placeholder
+        // and an actor with an explicit external package but no row for it.
+        let base = targets.len() as i32;
+        let names = [
+            "/Script/CoreUObject",
+            "Package",
+            "/Game/World",
+            "Actor",
+            "Actor1",
+            external,
+        ];
+        put_i32(&mut d, name_count_pos, base + names.len() as i32);
+        for name in names {
+            push_fstring(&mut d, name);
+            push_u32(&mut d, 0);
+        }
+        let offset = d.len() as i32;
+        put_i32(&mut d, import_count_pos, 2);
+        put_i32(&mut d, import_offset_pos, offset);
+        for (class, outer, name, package) in [(1, 0, 2, 2), (3, -1, 4, 5)] {
+            for field in [
+                base,
+                0,
+                base + class,
+                0,
+                outer,
+                base + name,
+                0,
+                base + package,
+                0,
+                0,
+            ] {
+                push_i32(&mut d, field);
+            }
+        }
+    }
     // Soft package reference table: one RawName (index, number) per target.
     put_i32(&mut d, soft_ref_count_pos, targets.len() as i32);
     let soft_ref_offset = d.len() as i32;

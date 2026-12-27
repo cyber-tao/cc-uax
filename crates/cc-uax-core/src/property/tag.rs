@@ -1,4 +1,4 @@
-use super::value::{NativeStructUndecoded, parse_property_value};
+use super::value::{MapLayout, NativeStructUndecoded, parse_property_value};
 use super::{
     BlockOwner, OVERRIDABLE_SERIALIZATION_BIT, PREVIEW_MAX, ParseCtx, PropertyEntry, PropertyParse,
     PropertyParseStatus, property_path_segment, to_hex,
@@ -39,8 +39,8 @@ pub struct TypeName {
 /// key/value struct is recoverable only from the declaring type: the package's own
 /// generated class, or the source-verified [`LEGACY_CONTAINER_TYPES`].
 fn has_unnamed_inner_struct(ty: &TypeName, file_version_ue4: i32) -> bool {
-    let element_struct_name_is_in_payload =
-        ty.name == "ArrayProperty" && file_version_ue4 >= ue4::VER_UE4_INNER_ARRAY_TAG_INFO;
+    let element_struct_name_is_in_payload = ty.name == "OptionalProperty"
+        || (ty.name == "ArrayProperty" && file_version_ue4 >= ue4::VER_UE4_INNER_ARRAY_TAG_INFO);
     ty.params.iter().any(|param| {
         (!element_struct_name_is_in_payload
             && param.name == "StructProperty"
@@ -304,6 +304,62 @@ struct PropertyTag {
     is_binary_native: bool,
     bool_val: bool,
     is_skipped: bool,
+    map_layout: MapLayout,
+}
+
+impl PropertyTag {
+    fn decode_payload(&self, r: &mut Reader, ctx: &ParseCtx, end: u64) -> Result<Value> {
+        if self.is_skipped {
+            return Ok(json!({ "@skipped": true }));
+        }
+        if self.type_name.name == "BoolProperty" {
+            return Ok(json!(self.bool_val));
+        }
+        parse_property_value(
+            r,
+            &self.type_name,
+            ctx,
+            self.is_binary_native,
+            self.map_layout,
+            end,
+        )
+    }
+}
+
+/// Before complete type names, FOptionalProperty::SerializeItem writes a single
+/// FPropertyTag, including its own size and BoolVal, without a None terminator.
+pub(super) fn read_legacy_optional_value(
+    r: &mut Reader,
+    ctx: &ParseCtx,
+    expected: Option<&TypeName>,
+    limit: u64,
+) -> Result<Value> {
+    let depth = ctx.nesting_depth.get();
+    if depth >= super::MAX_NESTED_BLOCK_DEPTH {
+        bail!("optional value exceeds the tagged nesting limit");
+    }
+    let tag = read_property_tag(r, ctx, limit, BlockOwner::Unknown)?
+        .ok_or_else(|| anyhow::anyhow!("missing optional value tag"))?;
+    if let Some(expected) = expected
+        && tag.type_name.name != expected.name
+    {
+        bail!(
+            "optional value tag declares {} instead of {}",
+            tag.type_name.name,
+            expected.name
+        );
+    }
+    let size = u64::try_from(tag.size)?;
+    r.ensure_within(limit, size, "optional value")?;
+    let end = r.pos() + size;
+    ctx.nesting_depth.set(depth + 1);
+    let result = r.with_limit(end, |r| tag.decode_payload(r, ctx, end));
+    ctx.nesting_depth.set(depth);
+    let value = result?;
+    if r.pos() != end {
+        bail!("optional value did not fill its declared {size}-byte window");
+    }
+    Ok(value)
 }
 
 pub(crate) fn parse_properties_report(
@@ -439,22 +495,17 @@ pub(crate) fn parse_properties_report(
         // Only what this property's own decoders push is drained below: an earlier
         // sibling element's entries belong to the enclosing property.
         let nested_mark = ctx.nested_diagnostics.borrow().len();
-        // SkippedSerialize (0x20): the value was intentionally not written (Size == 0),
-        // so there is nothing to decode for this property.
-        let value = if tag.is_skipped {
-            json!({ "@skipped": true })
-        } else if tag.type_name.name == "BoolProperty" {
-            json!(tag.bool_val)
-        } else {
-            let decoded = r.with_limit(aligned, |r| {
-                parse_property_value(r, &tag.type_name, ctx, tag.is_binary_native, aligned)
-            });
+        let value = {
+            let decoded = r.with_limit(aligned, |r| tag.decode_payload(r, ctx, aligned));
             match decoded {
                 Ok(v) if r.pos() == aligned => v,
-                Ok(_) if r.pos() < aligned && is_fixed_width_container(&tag.type_name) => {
-                    // Every element has the same width, so a window the elements do not
-                    // fill means the layout assumption is wrong and the decoded
-                    // elements cannot be trusted; nothing they raised is reported.
+                Ok(_)
+                    if r.pos() < aligned
+                        && (is_fixed_width_container(&tag.type_name)
+                            || tag.type_name.name == "OptionalProperty") =>
+                {
+                    // Fixed widths and the optional's presence/tag fully describe
+                    // the layout. A gap invalidates the decoded value.
                     ctx.nested_diagnostics.borrow_mut().truncate(nested_mark);
                     let consumed_to = r.pos();
                     let gap = aligned - consumed_to;
@@ -462,7 +513,7 @@ pub(crate) fn parse_properties_report(
                     let n = (tag.size as usize).min(PREVIEW_MAX);
                     let preview = r.read_bytes(n).unwrap_or_default();
                     let message = format!(
-                        "decoded property '{}' as {} left {gap} undecoded byte(s): read to {consumed_to}, declared end {aligned}; a container of fixed-width elements must fill its window, so its elements are not trustworthy",
+                        "decoded property '{}' as {} left {gap} undecoded byte(s): read to {consumed_to}, declared end {aligned}; the value must fill its window to be trustworthy",
                         tag.name,
                         tag.type_name.display()
                     );
@@ -689,9 +740,11 @@ fn read_complete_property_tag(
     } else {
         None
     };
-    if flags & TAG_FLAG_HAS_PROPERTY_EXTENSIONS != 0 {
-        parse_extensions(r, end_limit)?;
-    }
+    let map_layout = if flags & TAG_FLAG_HAS_PROPERTY_EXTENSIONS != 0 {
+        parse_extensions(r, end_limit)?
+    } else {
+        MapLayout::Standard
+    };
     Ok(PropertyTag {
         name,
         type_name,
@@ -701,6 +754,7 @@ fn read_complete_property_tag(
         is_binary_native: flags & TAG_FLAG_HAS_BINARY_OR_NATIVE_SERIALIZE != 0,
         bool_val: flags & TAG_FLAG_BOOL_TRUE != 0,
         is_skipped: flags & TAG_FLAG_SKIPPED_SERIALIZE != 0,
+        map_layout,
     })
 }
 
@@ -730,9 +784,12 @@ fn read_legacy_property_tag(
     } else {
         None
     };
-    if ctx.file_version_ue5 >= ue5::PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION {
-        parse_extensions(r, end_limit)?;
-    }
+    let map_layout =
+        if ctx.file_version_ue5 >= ue5::PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION {
+            parse_extensions(r, end_limit)?
+        } else {
+            MapLayout::Standard
+        };
     Ok(PropertyTag {
         name,
         type_name,
@@ -742,6 +799,7 @@ fn read_legacy_property_tag(
         is_binary_native: false,
         bool_val,
         is_skipped: false,
+        map_layout,
     })
 }
 
@@ -1191,7 +1249,7 @@ fn read_legacy_type_name(
     Ok((ty, false))
 }
 
-fn parse_extensions(r: &mut Reader, end_limit: u64) -> Result<()> {
+fn parse_extensions(r: &mut Reader, end_limit: u64) -> Result<MapLayout> {
     // FPropertyTag::SerializePropertyExtensions in a binary archive writes the uint8
     // extension flags directly (SA_ATTRIBUTE has no presence prefix; the 4-byte
     // presence bool exists only for text archives via SA_OPTIONAL_ATTRIBUTE). If
@@ -1202,12 +1260,15 @@ fn parse_extensions(r: &mut Reader, end_limit: u64) -> Result<()> {
     // a trailing bExperimentalExternalObjects bool32 follows.
     const HAS_EXTERNAL_OBJECTS_BIT: u8 = 0x04;
     let ext = r.read_u8_within(end_limit, "tag extension flags")?;
+    let mut layout = MapLayout::Standard;
     if ext & OVERRIDABLE_SERIALIZATION_BIT != 0 {
         let _override_operation = r.read_u8_within(end_limit, "tag override operation")?;
-        let _experimental = r.read_bool32_within(end_limit, "tag overridable logic flag")?;
+        if r.read_bool32_within(end_limit, "tag overridable logic flag")? {
+            layout = MapLayout::Overridable;
+        }
     }
     if ext & HAS_EXTERNAL_OBJECTS_BIT != 0 {
         let _external_objects = r.read_bool32_within(end_limit, "tag external objects flag")?;
     }
-    Ok(())
+    Ok(layout)
 }

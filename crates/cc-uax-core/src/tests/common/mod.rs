@@ -486,6 +486,19 @@ impl PackageBuilder {
         if soft_as_names {
             all_names.extend(self.soft_package_references.iter().cloned());
         }
+        let has_package_name = ue4v >= ue4::VER_UE4_NON_OUTER_PACKAGE_IMPORT
+            && (!filter_editor_only || self.engine >= (5, 8));
+        let none_name = if has_package_name && !filter_editor_only && !self.imports.is_empty() {
+            all_names
+                .iter()
+                .position(|name| name == "None")
+                .unwrap_or_else(|| {
+                    all_names.push("None".to_string());
+                    all_names.len() - 1
+                })
+        } else {
+            0
+        };
 
         let has_hashes = ue4v >= ue4::VER_UE4_NAME_HASHES_SERIALIZED;
         let name_offset = d.len();
@@ -497,15 +510,18 @@ impl PackageBuilder {
         }
 
         let import_offset = d.len();
-        let has_package_name = ue4v >= ue4::VER_UE4_NON_OUTER_PACKAGE_IMPORT
-            && (!filter_editor_only || self.engine >= (5, 8));
         for import in &self.imports {
             push_raw_name(&mut d, import.class_package as i32);
             push_raw_name(&mut d, import.class_name as i32);
             push_i32(&mut d, import.outer_index);
             push_raw_name(&mut d, import.object_name as i32);
             if has_package_name {
-                push_raw_name(&mut d, 0);
+                let package = if filter_editor_only {
+                    import.object_name
+                } else {
+                    none_name
+                };
+                push_raw_name(&mut d, package as i32);
             }
             if ue5v >= ue5::OPTIONAL_RESOURCES {
                 push_i32(&mut d, 0); // bImportOptional

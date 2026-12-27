@@ -653,6 +653,36 @@ fn property_tag_layout_switches_exactly_at_its_version_gate() {
 }
 
 #[test]
+fn filtered_import_object_name_sentinel_is_not_a_package_dependency() {
+    for minor in [8, 9] {
+        let mut builder = PackageBuilder::new(crate::version::ue5::AUTOMATIC_VERSION, (5, minor));
+        builder.name("None");
+        builder.script_class("/Script/Engine", "Actor");
+        let external = builder.name("/Game/External");
+        let mut bytes = builder.build_declaring_header_size();
+        let package = Package::parse(&bytes).unwrap();
+        let second_package_field = package.summary.import_offset as usize + 40 + 28;
+        put_i32(
+            &mut bytes,
+            second_package_field,
+            package.imports[1].object_name.index,
+        );
+        let report = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+        assert_eq!(report.imports[1].package_name, None);
+        assert_eq!(report.references.scripts, ["/Script/Engine"]);
+        assert!(report.references.assets.is_empty());
+
+        put_i32(&mut bytes, second_package_field, external as i32);
+        let report = PackageView::parse(&bytes).unwrap().analyze(AssetView::Full);
+        assert_eq!(
+            report.imports[1].package_name.as_deref(),
+            Some("/Game/External")
+        );
+        assert_eq!(report.references.assets, ["/Game/External"]);
+    }
+}
+
+#[test]
 fn import_package_name_gate_follows_engine_version_for_filtered_packages() {
     // UE5.6/5.7 omit FObjectImport::PackageName for FilterEditorOnly packages, but UE5.8
     // always writes it, and both share FileVersionUE5 = 1018. The engine version is the

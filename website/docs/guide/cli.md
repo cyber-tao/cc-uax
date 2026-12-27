@@ -7,7 +7,7 @@ description: The two cc-uax workflows — analyze one asset, or scan a project.
 
 Use `asset` for a single file or `project` to scan a project. Both accept `--compact`, `--max-output-bytes <BYTES>`, `-o` / `--output <FILE>` and `--overwrite`. See `cc-uax asset --help` and `cc-uax project --help` for all options.
 
-`cc-uax --version` prints the package version, the 12-hex-digit git revision the binary was built from (`unknown` for a build without git metadata; there is no dirty flag) and the asset, project and index schema versions it writes. The current contract is `asset schema 18, project schema 19, index schema 33`. Keep the actual version line with any report you save so it can be traced to its binary.
+`cc-uax --version` prints the package version, the 12-hex-digit git revision the binary was built from (`unknown` for a build without git metadata; there is no dirty flag) and the asset, project and index schema versions it writes. The current contract is `asset schema 19, project schema 20, index schema 34`. Keep the actual version line with any report you save so it can be traced to its binary.
 
 ## Writing reports safely
 

@@ -1,4 +1,4 @@
-use crate::collect_package_references;
+use super::common::test_import;
 use crate::diagnostic::DiagnosticCode;
 use crate::name::NameMap;
 use crate::object::PackageIndex;
@@ -124,21 +124,24 @@ fn diagnostic_json_shape_is_stable() {
 
 #[test]
 fn package_references_partition() {
-    let imports = vec![
-        ("Package", "/Game/Foo/BP_Bar"),
-        ("Package", "/Script/Engine"),
-        ("Class", "Actor"),
-        ("Package", "/Game/Foo/BP_Bar"),
-        ("Package", "/Script/CoreUObject"),
-        ("Package", "/Game/Audio/SC_Test"),
-        ("Package", ""),
-    ];
-
-    let (assets, scripts) = collect_package_references(imports);
-
-    assert_eq!(assets, vec!["/Game/Audio/SC_Test", "/Game/Foo/BP_Bar"]);
-
-    assert_eq!(scripts, vec!["/Script/CoreUObject", "/Script/Engine"]);
+    let names = NameMap {
+        names: [
+            "Package",
+            "Class",
+            "/Game/Foo/BP_Bar",
+            "/Script/Engine",
+            "Actor",
+            "/Script/CoreUObject",
+            "/Game/Audio/SC_Test",
+            "",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    };
+    let imports = [2, 3, 4, 2, 5, 6, 7].map(|name| test_import(i32::from(name == 4), name, 0, 5));
+    let refs = crate::references::asset_references(&names, &imports, &[], None);
+    assert_eq!(refs.assets, ["/Game/Audio/SC_Test", "/Game/Foo/BP_Bar"]);
+    assert_eq!(refs.scripts, ["/Script/CoreUObject", "/Script/Engine"]);
 }
 
 #[test]

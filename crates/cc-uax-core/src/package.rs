@@ -48,7 +48,7 @@ impl Package {
         let filter_editor = summary.filter_editor_only();
 
         let names = NameMap::parse(&mut r, summary.name_offset, summary.name_count, ue4)?;
-        let imports = ObjectImport::parse_table(
+        let mut imports = ObjectImport::parse_table(
             &mut r,
             summary.import_offset,
             summary.import_count,
@@ -65,6 +65,21 @@ impl Package {
             ue5,
         )?;
         validate_table_indices(&names, &imports, &exports)?;
+        // FObjectImport::Serialize (5.8+) reuses ObjectName for an absent
+        // PackageName in filtered packages. Validate both fields before fixup.
+        if filter_editor {
+            for import in &mut imports {
+                if let Some(package) = import.package_name
+                    && package.number == import.object_name.number
+                    && (package.index == import.object_name.index
+                        || names
+                            .resolve_raw(package)
+                            .eq_ignore_ascii_case(&names.resolve_raw(import.object_name)))
+                {
+                    import.package_name = None;
+                }
+            }
+        }
 
         let (soft_object_paths, soft_object_path_error) = parse_soft_object_path_table(
             &mut r,

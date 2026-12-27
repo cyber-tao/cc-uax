@@ -11,14 +11,11 @@ use crate::model::{
 };
 use crate::name::NameMap;
 use crate::object::ObjectImport;
+use crate::reader::RawName;
 use std::collections::{BTreeMap, BTreeSet};
 
 const PACKAGE_CLASS_NAME: &str = "Package";
 const SCRIPT_PATH_PREFIX: &str = "/Script/";
-
-/// Outer-chain step bound when finding an import's outermost package; guards
-/// against cyclic outer references in malformed packages.
-const MAX_OUTER_STEPS: usize = 64;
 
 /// Key an `FSoftObjectPath`-style string carries its package under, as written by
 /// the property decoder for a soft object or class reference.
@@ -38,100 +35,93 @@ pub(crate) fn asset_references(
     soft_package_references: &[String],
     flags: Option<&DependencyFlags>,
 ) -> AssetReferences {
-    let (assets, scripts) = collect_package_references(imports.iter().map(|import| {
-        (
-            names.resolve_raw(import.class_name),
-            names.resolve_raw(import.object_name),
-        )
-    }));
-    let soft: Vec<String> = soft_package_references
-        .iter()
-        .filter(|reference| !reference.is_empty() && reference.as_str() != "None")
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let editor_only = flags
-        .map(|flags| editor_only_packages(names, imports, soft_package_references, flags))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|package| {
-            assets.contains(package) || scripts.contains(package) || soft.contains(package)
-        })
-        .collect();
-    AssetReferences {
-        assets,
-        scripts,
-        soft,
-        editor_only,
-    }
-}
-
-/// Packages that only editor-only dependencies name. Each import counts for its
-/// outermost package and is used in game when its bit is set, a soft package
-/// reference for itself (`LoadDependenciesFromPackageHeader`,
-/// PackageDependencyData.cpp); a package is editor-only when no contributor is
-/// used in game.
-fn editor_only_packages(
-    names: &NameMap,
-    imports: &[ObjectImport],
-    soft_package_references: &[String],
-    flags: &DependencyFlags,
-) -> BTreeSet<String> {
-    // Match the project index's package identity before combining the flags.
-    // Preserve the first spelling (imports before soft references) for display.
-    let mut used_in_game: BTreeMap<String, (String, bool)> = BTreeMap::new();
-    let mut note = |package: String, used: bool| {
-        let (_, in_game) = used_in_game
-            .entry(package.to_ascii_lowercase())
-            .or_insert((package, false));
-        *in_game |= used;
-    };
-    for (index, used) in flags.import_used_in_game.iter().enumerate() {
-        let mut outermost = index;
-        for _ in 0..MAX_OUTER_STEPS {
-            let outer = imports[outermost].outer_index.0;
-            match usize::try_from(-i64::from(outer) - 1) {
-                Ok(next) if outer < 0 && next < imports.len() => outermost = next,
-                _ => break,
-            }
-        }
-        note(names.resolve_raw(imports[outermost].object_name), *used);
-    }
-    for (reference, used) in soft_package_references
-        .iter()
-        .zip(&flags.soft_package_used_in_game)
-    {
-        note(reference.clone(), *used);
-    }
-    used_in_game
-        .into_values()
-        .filter_map(|(package, used)| (!used).then_some(package))
-        .collect()
-}
-
-pub(crate) fn collect_package_references<I, S>(imports: I) -> (Vec<String>, Vec<String>)
-where
-    I: IntoIterator<Item = (S, S)>,
-    S: AsRef<str>,
-{
+    let packages = import_package_names(names, imports);
     let mut assets = BTreeSet::new();
     let mut scripts = BTreeSet::new();
-    for (class, name) in imports {
-        if class.as_ref() != PACKAGE_CLASS_NAME {
+    let mut used_in_game: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    // Keep the first spelling, combining the usage bits across both tables.
+    let mut note = |package: &str, used: bool| {
+        let (_, in_game) = used_in_game
+            .entry(package.to_ascii_lowercase())
+            .or_insert_with(|| (package.to_owned(), false));
+        *in_game |= used;
+    };
+    for (index, package) in packages.into_iter().enumerate() {
+        let Some(package) = package else { continue };
+        let name = names.resolve_raw(package);
+        if name.is_empty() || name.eq_ignore_ascii_case("None") {
             continue;
         }
-        let name = name.as_ref();
-        if name.is_empty() || name == "None" {
-            continue;
+        if let Some(flags) = flags {
+            note(&name, flags.import_used_in_game[index]);
         }
         if name.starts_with(SCRIPT_PATH_PREFIX) {
-            scripts.insert(name.to_owned());
+            scripts.insert(name);
         } else {
-            assets.insert(name.to_owned());
+            assets.insert(name);
         }
     }
-    (assets.into_iter().collect(), scripts.into_iter().collect())
+    let mut soft = BTreeSet::new();
+    for (index, name) in soft_package_references.iter().enumerate() {
+        if name.is_empty() || name.eq_ignore_ascii_case("None") {
+            continue;
+        }
+        if let Some(flags) = flags {
+            note(name, flags.soft_package_used_in_game[index]);
+        }
+        soft.insert(name.clone());
+    }
+    let editor_only: BTreeSet<_> = used_in_game
+        .into_values()
+        .filter_map(|(package, used)| (!used).then_some(package))
+        .collect();
+    AssetReferences {
+        assets: assets.into_iter().collect(),
+        scripts: scripts.into_iter().collect(),
+        soft: soft.into_iter().collect(),
+        editor_only: editor_only.into_iter().collect(),
+    }
+}
+
+/// FPackageDependencyData::GetImportPackageName checks the current import's
+/// explicit external package before walking its outer. Memoize every visited
+/// path so even a long chain of forward references is resolved in linear time.
+fn import_package_names(names: &NameMap, imports: &[ObjectImport]) -> Vec<Option<RawName>> {
+    let mut packages = vec![None; imports.len()];
+    let mut visited = vec![false; imports.len()];
+    let mut path = Vec::new();
+    for start in 0..imports.len() {
+        let mut index = start;
+        while !visited[index] {
+            visited[index] = true;
+            path.push(index);
+            let import = &imports[index];
+            if let Some(name) = import.package_name
+                && !names.resolve_raw(name).eq_ignore_ascii_case("None")
+            {
+                packages[index] = Some(name);
+                break;
+            }
+            let outer = import.outer_index.0;
+            if outer >= 0 {
+                if outer == 0
+                    && names
+                        .resolve_raw(import.class_name)
+                        .eq_ignore_ascii_case(PACKAGE_CLASS_NAME)
+                {
+                    packages[index] = Some(import.object_name);
+                }
+                break;
+            }
+            // Package::parse has already checked all indices and outer cycles.
+            index = (-i64::from(outer) - 1) as usize;
+        }
+        let package = packages[index];
+        for slot in path.drain(..) {
+            packages[slot] = package;
+        }
+    }
+    packages
 }
 
 /// Reduce an object path to the package that owns it: `/Game/A/B.B:Sub` becomes

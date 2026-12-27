@@ -102,6 +102,7 @@ Important version-gated formats include:
 - `FPCGPoint`: legacy tagged properties versus structured field-mask serialization;
 - Niagara, Sequencer, and EdGraph pin fields controlled by their owning custom versions;
 - PropertyTag extensions: `OverridableInformation` (0x02, `FileVersionUE5` ≥ 1011 / UE5.4+) and `HasExternalsObjects` (0x04, UE5.8+);
+- A versioned `OptionalProperty` before `PROPERTY_TAG_COMPLETE_TYPE_NAME` writes an inner property tag when set. Check the inner tag's type and size. For maps, the property-level `ExperimentalOverridableLogic` flag selects `Replaced` even without an object-level override. A replacement contains a count and pairs. A delta requiring unavailable defaults stays opaque.
 - `FText` Base history `DevNotes` when FortniteMain ≥ 260 and the archive is not FilterEditorOnly (UE5.8 editor packages).
 - A CDO is written by `UClass::SerializeDefaultObject` (no UObject GUID); a BlueprintGeneratedClass CDO then writes the FPackageIndex `SparseClassDataStruct` from `FUE5MainStreamObjectVersion::SparseClassDataStructSerialization`, and the struct's tagged payload only when the editor-only `bIsSparseClassDataSerializable` was set, so a valid pointer with nothing after it is complete evidence (`not_serialized`).
 - `UObjectRedirector::Serialize` is `UObject::Serialize` followed by the `DestinationObject` FPackageIndex, unchanged across UE4.0–5.9; the decoded target is `exports[].redirector_destination`.
@@ -156,7 +157,7 @@ Configured roots come from `GameMapsSettings` *and* the `ProjectPackagingSetting
 The index contains:
 
 - asset inventory and canonical package paths, each with its `FileVersionUE5` or `FileVersionUE4`;
-- forward and reverse reference adjacency;
+- forward and reverse reference adjacency. For both package edges and game-usage bits, use the first explicit `FObjectImport::PackageName` on the import chain, falling back to its package row. On filtered 5.8+ packages clear the `ObjectName` placeholder before attribution. Keep the object's saved outer path independent of package ownership;
 - configured-root reachability and resource classification summaries, with each root marked `indexed`, `referenced_only`, or `unresolved` — a resolved name alone never proved the root exists in the scan;
 - read/index/parse failures with paths and stages;
 - World Partition `ExternalActors`/`ExternalObjects` ownership;
